@@ -91,10 +91,10 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
             src={oppCastleImg}
             alt="相手の城"
             style={{
-              width: 60,
-              height: 60,
+              width: 70,
+              height: 70,
               objectFit: 'contain',
-              filter: 'drop-shadow(0 4px 8px rgba(34, 20, 8, 0.38))',
+              filter: 'drop-shadow(0 6px 10px rgba(34, 20, 8, 0.42))',
             }}
           />
         </button>
@@ -291,11 +291,11 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
           src={myCastleImg}
           alt="自分の城"
           style={{
-            width: 64,
-            height: 64,
+            width: 74,
+            height: 74,
             objectFit: 'contain',
             flexShrink: 0,
-            filter: [props.myCastleFilter, 'drop-shadow(0 4px 8px rgba(34, 20, 8, 0.38))'].filter(Boolean).join(' '),
+            filter: [props.myCastleFilter, 'drop-shadow(0 6px 10px rgba(34, 20, 8, 0.42))'].filter(Boolean).join(' '),
           }}
         />
       </div>
