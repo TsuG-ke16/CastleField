@@ -15,6 +15,8 @@ struct PendingDefense {
     kind: String, // "castle" | "soldiers"
     amount: i32,
     source_kind: String,
+    // JS版の pending.spellType に対応。今は読む処理がないが、防御の状態をJS版と同じ形で持っておくために残す（消すと呼び出し側の引数も変わる）
+    #[allow(dead_code)]
     spell_type: Option<String>,
     attacker_soldier_id: Option<String>,
     soldier_ids: Vec<String>,
@@ -378,10 +380,8 @@ impl Game {
         if eff == "wild" {
             return ActionResult::err("適応は合成専用です");
         }
-        if def.kind == "defense" {
-            if eff == "reflectSpell" || eff == "nullifySoldier" {
-                return ActionResult::err("この防御カードは攻撃を受けたときに使います");
-            }
+        if def.kind == "defense" && (eff == "reflectSpell" || eff == "nullifySoldier") {
+            return ActionResult::err("この防御カードは攻撃を受けたときに使います");
         }
 
         let is_free_action = self.is_free_action(def);
@@ -394,10 +394,10 @@ impl Game {
                 return ActionResult::err("盤面の兵士が上限です");
             }
         }
-        if eff == "gainCoins" || def.dice.as_deref() == Some("coin") {
-            if player.coin_cards_this_turn >= self.config.rules.coin_cards_per_turn {
-                return ActionResult::err("コインのカードは1ターンに1枚までです");
-            }
+        if (eff == "gainCoins" || def.dice.as_deref() == Some("coin"))
+            && player.coin_cards_this_turn >= self.config.rules.coin_cards_per_turn
+        {
+            return ActionResult::err("コインのカードは1ターンに1枚までです");
         }
         if eff == "setTime" {
             if def.time.as_deref() == Some("night") && self.time != "day" {
@@ -1145,7 +1145,7 @@ impl Game {
                     }
                 }
                 if !shared {
-                    p.deck.extend(returned_types.drain(..));
+                    p.deck.append(&mut returned_types);
                     shuffle_vec(&mut p.deck, &mut self.rng);
                 }
             }
@@ -1838,7 +1838,7 @@ impl Game {
             if self.phase == "gameOver" {
                 break;
             }
-            let Some(mut s) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() else {
+            let Some(s) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() else {
                 continue;
             };
 
@@ -1867,7 +1867,7 @@ impl Game {
 
             // Ranged archer / mage stays put and shoots
             if matches!(s.role.as_deref(), Some("archer") | Some("mage")) {
-                self.resolve_ranged_shot(pid, &mut s);
+                self.resolve_ranged_shot(pid, &s);
                 if let Some(left) = s.stay_left {
                     let nl = left - 1;
                     if nl <= 0 {
