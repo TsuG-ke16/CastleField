@@ -12,10 +12,10 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import styles from './HomeScreen.module.css';
 
 const FACTIONS: Array<{ id: FactionId; label: string; desc: string; icon: PaintedIconName }> = [
-  { id: 'kingdom', label: '王国', desc: '守りと回復で粘り、光の騎士で押し切る', icon: 'crown' },
-  { id: 'forest', label: '森の同盟', desc: '4大精霊が毎ターン連動し元素反応を起こす', icon: 'wind' },
-  { id: 'demon', label: '魔族軍', desc: '毒・闇侵食・骸骨兵の蘇生で守りを貫く', icon: 'fire' },
-  { id: 'dragon', label: '竜族帝国', desc: '炎と雷の高火力竜で短期決戦を狙う', icon: 'fire' },
+  { id: 'kingdom', label: '王国', desc: '守りと回復で粘り、光の騎士で押し切る', icon: 'faction-kingdom' },
+  { id: 'forest', label: '森の同盟', desc: '4大精霊が毎ターン連動し元素反応を起こす', icon: 'faction-forest' },
+  { id: 'demon', label: '魔族軍', desc: '毒・闇侵食・骸骨兵の蘇生で守りを貫く', icon: 'faction-demon' },
+  { id: 'dragon', label: '竜族帝国', desc: '炎と雷の高火力竜で短期決戦を狙う', icon: 'faction-dragon' },
 ];
 
 const MODES: Array<{ id: ModeId; label: string; headline: string }> = [
@@ -234,7 +234,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               className={styles.prepChip}
               onClick={() => setSheet('faction')}
             >
-              <PaintedIcon name={FACTIONS.find((f) => f.id === selectedFactionId)?.icon || 'crown'} size={26} />
+              <PaintedIcon name={FACTIONS.find((f) => f.id === selectedFactionId)?.icon || 'faction-kingdom'} size={30} />
               <div className={styles.chipTexts}>
                 <span className={styles.chipLabel}>使用陣営</span>
                 <span className={styles.chipValue}>{FACTIONS.find((f) => f.id === selectedFactionId)?.label || '王国'}</span>
@@ -360,7 +360,22 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                           setSheet('none');
                         }}
                       >
-                        <PaintedIcon name={fac.icon} size={18} />
+                        <span
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: '50%',
+                            background: 'radial-gradient(circle at 50% 38%, #ffffff 0%, #f6e7c7 72%, #e2c58a 100%)',
+                            border: '1.5px solid rgba(74, 46, 26, 0.42)',
+                            boxShadow: 'inset 0 2px 4px rgba(74, 46, 26, 0.16), 0 1px 0 rgba(255, 255, 255, 0.72)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <PaintedIcon name={fac.icon} size={30} />
+                        </span>
                         <div style={{ flex: 1, textAlign: 'left' }}>
                           <div>{fac.label}</div>
                           <div style={{ fontSize: 10, opacity: 0.85, fontWeight: 700 }}>{fac.desc}</div>
