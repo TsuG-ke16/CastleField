@@ -167,6 +167,22 @@
     {
       "file": "icons/emblem-castlefield.webp",
       "bytes": 14568
+    },
+    {
+      "file": "icons/faction-kingdom.webp",
+      "bytes": 6584
+    },
+    {
+      "file": "icons/faction-forest.webp",
+      "bytes": 8808
+    },
+    {
+      "file": "icons/faction-demon.webp",
+      "bytes": 6972
+    },
+    {
+      "file": "icons/faction-dragon.webp",
+      "bytes": 7624
     }
   ],
   "models": [
