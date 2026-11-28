@@ -7,6 +7,7 @@ import { PaintedIcon, type PaintedIconName } from '../components/ui/PaintedIcon'
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
+import styles from './MenuScreen.module.css';
 
 const SKIN_FILTER_TABS: Array<{ id: 'all' | 'castle' | 'soldier' | 'back' | 'frame'; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -108,20 +109,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     const filteredSkins = ownedSkins.filter((sid) => skinFilter === 'all' || classifySkin(sid) === skinFilter);
 
     return (
-      <section
-        style={{
-          position: 'relative',
-          zIndex: 10,
-          height: '100%',
-          overflowY: 'auto',
-          padding: '12px 14px 90px',
-          maxWidth: 760,
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
+      <section className={styles.page}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <GameButton size="sm" variant="normal-stone" onClick={() => setSubPage('main')}>
             ← メニュー
@@ -369,20 +357,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     const claimableCoins = claimableList.reduce((sum, m) => sum + m.reward, 0);
 
     return (
-      <section
-        style={{
-          position: 'relative',
-          zIndex: 10,
-          height: '100%',
-          overflowY: 'auto',
-          padding: '12px 14px 90px',
-          maxWidth: 760,
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
+      <section className={styles.page}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <GameButton size="sm" variant="normal-stone" onClick={() => setSubPage('main')}>
             ← メニュー
@@ -403,19 +378,19 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
         </div>
 
         <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center', flexShrink: 0 }}>
-          <div>
+          <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>総試合</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.matchesPlayed}</div>
           </div>
-          <div>
+          <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>勝利</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.wins}</div>
           </div>
-          <div>
+          <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>ガチャ</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.gachaRolls}</div>
           </div>
-          <div>
+          <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>プレイ札</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.cardsPlayed}</div>
           </div>
@@ -483,20 +458,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   if (subPage === 'guide') {
     return (
-      <section
-        style={{
-          position: 'relative',
-          zIndex: 10,
-          height: '100%',
-          overflowY: 'auto',
-          padding: '12px 14px 90px',
-          maxWidth: 760,
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
+      <section className={styles.page}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <GameButton size="sm" variant="normal-stone" onClick={() => setSubPage('main')}>
             ← メニュー
@@ -517,32 +479,46 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
         </div>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>1. 勝利条件と基本ターン</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>1</span>
+            <span>勝利条件と基本ターン</span>
+          </div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.65 }}>
             左・中央・右の3本の道に兵士を送り込み、相手の城HP（初期60）を0にした方の勝ちです。カードはタップまたは上方向スワイプで発動できます。
           </p>
         </ParchmentSheet>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>2. 属性4すくみ相性</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>2</span>
+            <span>属性4すくみ相性</span>
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', padding: '6px 0' }}>
             <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 900 }}>
-              <PaintedIcon name="fire" size={32} />
+              <div className={`${styles.elemWell} ${styles.elemFire}`}>
+                <PaintedIcon name="fire" size={28} />
+              </div>
               <div>火</div>
             </div>
             <span style={{ fontWeight: 900 }}>→</span>
             <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 900 }}>
-              <PaintedIcon name="wind" size={32} />
+              <div className={`${styles.elemWell} ${styles.elemWind}`}>
+                <PaintedIcon name="wind" size={28} />
+              </div>
               <div>風</div>
             </div>
             <span style={{ fontWeight: 900 }}>→</span>
             <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 900 }}>
-              <PaintedIcon name="earth" size={32} />
+              <div className={`${styles.elemWell} ${styles.elemEarth}`}>
+                <PaintedIcon name="earth" size={28} />
+              </div>
               <div>土</div>
             </div>
             <span style={{ fontWeight: 900 }}>→</span>
             <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 900 }}>
-              <PaintedIcon name="water" size={32} />
+              <div className={`${styles.elemWell} ${styles.elemWater}`}>
+                <PaintedIcon name="water" size={28} />
+              </div>
               <div>水</div>
             </div>
             <span style={{ fontWeight: 900 }}>→ 火</span>
@@ -553,28 +529,40 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
         </ParchmentSheet>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>3. 合成進化と防御カード</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>3</span>
+            <span>合成進化と防御カード</span>
+          </div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.65 }}>
             同じカードを2枚選ぶと「合成」で上位レアカードに進化できます（「適応」はどのカードとも合成可能）。「反射」「身代わり」などの防御カードは相手の直接攻撃時に割り込んで発動します。
           </p>
         </ParchmentSheet>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>4. 友達と対戦（合言葉 / 同じ端末）</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>4</span>
+            <span>友達と対戦（合言葉 / 同じ端末）</span>
+          </div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.65 }}>
             「同じ端末」なら1台のスマホを交互に受け渡して対戦でき、「合言葉対戦」では Rust サーバー経由で離れた友達とリアルタイム同期対戦が可能です。
           </p>
         </ParchmentSheet>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>5. マイデッキ編成と共有コード（CF2-）</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>5</span>
+            <span>マイデッキ編成と共有コード（CF2-）</span>
+          </div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.65 }}>
             デッキ画面では4つのマイデッキ枠に名前を付けてコスト上限100以内で編成できます。「採用中のみ」やレア度で絞り込みでき、「共有コード」から現在のデッキを `CF2-` コードとしてコピー・友達の枠へ読み込みできます。
           </p>
         </ParchmentSheet>
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-          <strong style={{ fontSize: 15 }}>6. 省エネ描画とキーボード操作</strong>
+          <div className={styles.guideHead}>
+            <span className={styles.guideBadge}>6</span>
+            <span>省エネ描画とキーボード操作</span>
+          </div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.65 }}>
             バトル中の「対戦メニュー」やメインメニューから「3D / 2D省エネ」や効果音・BGM、さらに「動きを減らす」を切り替えられます。PCでは数字キー `1`〜`9` で手札選択、`Space` / `Enter` でターン終了、`Esc` でメニュー開閉ができます。
           </p>
@@ -585,38 +573,12 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   if (subPage === 'history') {
     return (
-      <section
-        style={{
-          position: 'relative',
-          zIndex: 10,
-          height: '100%',
-          overflowY: 'auto',
-          padding: '12px 14px 90px',
-          maxWidth: 760,
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-        }}
-        aria-label="戦績・対戦履歴"
-      >
+      <section className={styles.page} aria-label="戦績・対戦履歴">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <GameButton size="sm" variant="normal-stone" onClick={() => setSubPage('main')}>
             ← メニュー
           </GameButton>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 20,
-              fontWeight: 900,
-              color: '#fffaf0',
-              WebkitTextStroke: '3px #4a2e1a',
-              paintOrder: 'stroke fill',
-              textShadow: '0 2px 0 #4a2e1a',
-            }}
-          >
-            対戦履歴（直近12戦）
-          </h1>
+          <h1 className={styles.title}>対戦履歴（直近12戦）</h1>
         </div>
 
         {matchHistory.length === 0 ? (
@@ -631,16 +593,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               <ParchmentSheet key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span
-                      style={{
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        fontSize: 11,
-                        fontWeight: 900,
-                        background: m.won ? '#4ea85f' : '#a82a24',
-                        color: '#fffaf0',
-                      }}
-                    >
+                    <span className={m.won ? styles.outcomeWin : styles.outcomeLoss}>
                       {m.won ? '勝利' : '敗北'}
                     </span>
                     <strong style={{ fontSize: 13 }}>
@@ -660,17 +613,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                 {m.log.length > 0 && (
                   <button
                     type="button"
+                    className={styles.logToggleBtn}
                     onClick={() => setExpandedMatchId(expanded ? null : m.id)}
-                    style={{
-                      alignSelf: 'flex-start',
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      fontSize: 11,
-                      fontWeight: 900,
-                      color: '#24479b',
-                      cursor: 'pointer',
-                    }}
                   >
                     {expanded ? '▲ バトルログを閉じる' : `▼ バトルログを見る (${m.log.length}件)`}
                   </button>
@@ -719,85 +663,20 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   ];
 
   return (
-    <section
-      style={{
-        position: 'relative',
-        zIndex: 10,
-        height: '100%',
-        overflowY: 'auto',
-        padding: '12px 14px 90px',
-        maxWidth: 760,
-        margin: '0 auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 14,
-      }}
-      aria-label="王国メニュー"
-    >
-      <h1
-        style={{
-          margin: 0,
-          fontSize: 22,
-          fontWeight: 900,
-          color: '#fffaf0',
-          WebkitTextStroke: '3.5px #4a2e1a',
-          paintOrder: 'stroke fill',
-          textShadow: '0 2px 0 #4a2e1a, 0 4px 10px rgba(74, 46, 26, 0.25)',
-        }}
-      >
-        王国メニュー
-      </h1>
+    <section className={styles.page} aria-label="王国メニュー">
+      <div className={styles.headerRow}>
+        <h1 className={styles.title}>王国メニュー</h1>
+        <span className={`${styles.headerPill} tabular`}>
+          {stats.wins}勝 ・ スキン {ownedSkins.length}種
+        </span>
+      </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div
-          style={{
-            alignSelf: 'flex-start',
-            fontSize: 12,
-            fontWeight: 900,
-            padding: '2px 10px',
-            borderRadius: 999,
-            background: 'rgba(255, 248, 228, 0.94)',
-            border: '1.5px solid #4a2e1a',
-            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.22)',
-          }}
-        >
-          自分の王国
-        </div>
+        <div className={styles.sectionPill}>自分の王国</div>
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {menuRows.map((row) => (
-            <button
-              key={row.label}
-              type="button"
-              onClick={row.action}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                width: '100%',
-                minHeight: 54,
-                padding: '8px 10px',
-                borderRadius: 12,
-                border: '2px solid #c9a25e',
-                background: 'linear-gradient(180deg, #fffef8 0%, #f7e9c8 100%)',
-                boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
-                cursor: 'pointer',
-                textAlign: 'left',
-              }}
-            >
-              <span
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: '50%',
-                  background: 'radial-gradient(circle at 50% 38%, #ffffff 0%, #f6e7c7 72%, #e2c58a 100%)',
-                  border: '1.5px solid rgba(74, 46, 26, 0.36)',
-                  boxShadow: 'inset 0 2px 4px rgba(74, 46, 26, 0.14), 0 1px 0 rgba(255, 255, 255, 0.72)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
+            <button key={row.label} type="button" className={styles.menuRow} onClick={row.action}>
+              <span className={styles.iconWell}>
                 <PaintedIcon name={row.icon} size={30} />
               </span>
               <div style={{ flex: 1 }}>
@@ -827,20 +706,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div
-          style={{
-            alignSelf: 'flex-start',
-            fontSize: 12,
-            fontWeight: 900,
-            padding: '2px 10px',
-            borderRadius: 999,
-            background: 'rgba(255, 248, 228, 0.94)',
-            border: '1.5px solid #4a2e1a',
-            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.22)',
-          }}
-        >
-          お財布（コイン・所持品）
-        </div>
+        <div className={styles.sectionPill}>お財布（コイン・所持品）</div>
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.6 }}>
             {walletMode === 'server'
@@ -919,7 +785,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                 value={codeInput}
                 maxLength={16}
                 onChange={(e) => setCodeInput(e.target.value)}
-                style={{ flex: 1, minWidth: 0, padding: '8px 10px', borderRadius: 10, border: '2px solid #4a2e1a', background: '#fffdf7', fontSize: 14, fontWeight: 800 }}
+                className={styles.codeInput}
               />
               <GameButton
                 size="sm"
@@ -938,22 +804,9 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
         </ParchmentSheet>
 
-        <div
-          style={{
-            alignSelf: 'flex-start',
-            fontSize: 12,
-            fontWeight: 900,
-            padding: '2px 10px',
-            borderRadius: 999,
-            background: 'rgba(255, 248, 228, 0.94)',
-            border: '1.5px solid #4a2e1a',
-            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.22)',
-          }}
-        >
-          環境・外遊び設定
-        </div>
+        <div className={styles.sectionPill}>環境・外遊び設定</div>
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 900 }}>描画品質（外遊び省電力）</div>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
@@ -978,7 +831,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div style={{ fontSize: 14, fontWeight: 900 }}>サウンド効果音</div>
             <GameButton
               size="sm"
@@ -989,7 +842,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div style={{ fontSize: 14, fontWeight: 900 }}>BGM（音楽）</div>
             <GameButton
               size="sm"
@@ -1001,7 +854,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div className={styles.settingRow} style={{ gap: 10 }}>
             <div style={{ fontSize: 14, fontWeight: 900 }}>マスター音量 ({Math.round(volume * 100)}%)</div>
             <input
               type="range"
@@ -1014,7 +867,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 900 }}>初期手札マリガン</div>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
@@ -1030,7 +883,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 900 }}>動きを減らす（酔い・省エネ）</div>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
@@ -1046,7 +899,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 900 }}>初回バトルヒント</div>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
@@ -1065,7 +918,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className={styles.settingRow}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 900 }}>ゲームエンジン（計算コア）</div>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
