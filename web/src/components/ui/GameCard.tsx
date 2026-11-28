@@ -22,6 +22,23 @@ const KIND_LABELS: Record<CardDef['kind'], string> = {
   defense: '防御',
 };
 
+const RARITY_PIPS: Record<string, string> = {
+  uncommon: 'UC',
+  rare: 'R',
+  epic: 'SR',
+  legendary: 'UR',
+  special: 'SP',
+};
+
+const ELEM_TITLES: Record<string, string> = {
+  fire: '火属性',
+  water: '水属性',
+  wind: '風属性',
+  earth: '土属性',
+  light: '光属性',
+  dark: '闇属性',
+};
+
 export function GameCard({
   typeKey,
   card,
@@ -37,6 +54,8 @@ export function GameCard({
   }, [typeKey]);
   const imgSrc = imgFailed ? '/assets/cards/card-infantry.png' : cardTypeToImagePath(typeKey);
   const rarityClass = styles[`rarity-${card.rarity || 'common'}`] || styles['rarity-common'];
+  const rarityPip = RARITY_PIPS[card.rarity || ''];
+  const elem = card.element;
 
   return (
     <motion.div
@@ -68,6 +87,10 @@ export function GameCard({
           <span className={styles.costPill}>MP {card.mpCost}</span>
         ) : card.cost !== undefined ? (
           <span className={styles.costPill}>C{card.cost}</span>
+        ) : rarityPip ? (
+          <span className={`${styles.rarityPip} ${styles[`pip-${card.rarity}`] || ''}`}>
+            {rarityPip}
+          </span>
         ) : null}
       </div>
 
@@ -82,6 +105,20 @@ export function GameCard({
             }
           }}
         />
+        {elem && (
+          <span
+            className={`${styles.elemGem} ${styles[`elem-${elem}`] || ''}`}
+            title={ELEM_TITLES[elem] || elem}
+          >
+            {elem === 'fire' || elem === 'water' || elem === 'wind' || elem === 'earth' ? (
+              <PaintedIcon name={elem} size={13} />
+            ) : elem === 'light' ? (
+              '✦'
+            ) : (
+              '☾'
+            )}
+          </span>
+        )}
       </div>
 
       <div className={styles.namePlate} title={card.name}>
