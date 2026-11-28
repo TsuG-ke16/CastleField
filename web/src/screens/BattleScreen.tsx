@@ -820,8 +820,51 @@ export function BattleScreen() {
 
   if (!gameState || !pMe || !pOpp) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, fontWeight: 900 }}>
-        <div>{playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}</div>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100%',
+          gap: 12,
+          padding: 20,
+          background: 'radial-gradient(circle at 50% 42%, #fff8e2 0%, #c6e6ff 60%, #7ec2f5 100%)',
+        }}
+      >
+        <div
+          style={{
+            width: 88,
+            height: 88,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle at 50% 38%, #ffffff 0%, #f6e7c7 72%, #e2c58a 100%)',
+            border: '2.5px solid #4a2e1a',
+            boxShadow: 'inset 0 2px 6px rgba(74, 46, 26, 0.18), 0 6px 16px rgba(74, 46, 26, 0.25)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <img
+            src="/assets/v2/icons/emblem-castlefield.webp"
+            alt="CastleField"
+            style={{ width: 66, height: 66, objectFit: 'contain' }}
+          />
+        </div>
+        <div
+          style={{
+            padding: '6px 16px',
+            borderRadius: 999,
+            background: 'rgba(255, 250, 236, 0.96)',
+            border: '2px solid #4a2e1a',
+            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.24)',
+            fontSize: 13,
+            fontWeight: 900,
+            color: '#4a2e1a',
+          }}
+        >
+          {playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}
+        </div>
         <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
           キャンセル
         </GameButton>
