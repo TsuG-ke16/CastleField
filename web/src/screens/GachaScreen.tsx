@@ -150,19 +150,24 @@ export function GachaScreen() {
       </div>
 
       <div
-        className={styles.stageBox}
+        className={`${styles.stageBox} ${opening ? styles.stageBoxOpening : ''}`}
         onClick={() => opening && finishOpening()}
         style={{ cursor: opening ? 'pointer' : 'default' }}
       >
-        <GachaChestView opening={opening} quality={quality} />
+        <div className={styles.stageCaption}>{opening ? '宝箱が開く…！' : '王国の秘宝コレクション'}</div>
+        <div className={styles.stageCanvasWrap}>
+          <GachaChestView opening={opening} quality={quality} />
+        </div>
         {opening && (
           <div
             style={{
               position: 'absolute',
               bottom: 10,
+              zIndex: 2,
               padding: '3px 12px',
               borderRadius: 999,
-              background: 'rgba(74, 46, 26, 0.86)',
+              background: 'rgba(74, 46, 26, 0.88)',
+              border: '1.5px solid #ffd98a',
               color: '#ffe37a',
               fontSize: 11,
               fontWeight: 900,
@@ -320,16 +325,18 @@ export function GachaScreen() {
                           style={{ padding: 6, position: 'relative' }}
                         >
                           {owned && <span className={styles.ownedBadge}>所持済</span>}
-                          <img
-                            src={iconFrameImage(id) ?? getSkinPreviewImage(it.slot || id)}
-                            alt={it.name || id}
-                            style={{
-                              width: 38,
-                              height: 38,
-                              objectFit: 'contain',
-                              filter: getSkinFilter(data, id, 'blue'),
-                            }}
-                          />
+                          <div className={styles.showcasePreviewWell}>
+                            <img
+                              src={iconFrameImage(id) ?? getSkinPreviewImage(it.slot || id)}
+                              alt={it.name || id}
+                              style={{
+                                width: 38,
+                                height: 38,
+                                objectFit: 'contain',
+                                filter: getSkinFilter(data, id, 'blue'),
+                              }}
+                            />
+                          </div>
                           <span style={{ fontSize: 11 }}>{it.name || id}</span>
                           <span style={{ fontSize: 9, opacity: 0.75 }}>{RARITY_LABEL[rk] || rk.toUpperCase()}</span>
                         </div>
