@@ -4,6 +4,7 @@ import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import type { RankedChange } from '../engine/rankedClient';
+import styles from './ResultOverlay.module.css';
 
 interface ResultOverlayProps {
   won: boolean;
@@ -120,56 +121,48 @@ export function ResultOverlay({
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxHeight: '92dvh', overflowY: 'auto' }}>
           <RibbonBanner tone={won ? 'victory' : 'defeat'} label={won ? 'あなたの勝ち！' : '敗北…'} />
 
-          <div
-            style={{
-              width: 148,
-              height: 148,
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: won
-                ? 'radial-gradient(circle, rgba(255, 232, 136, 0.82) 0%, rgba(255, 246, 224, 0.16) 72%, transparent 100%)'
-                : 'radial-gradient(circle, rgba(110, 138, 208, 0.42) 0%, rgba(255, 246, 224, 0.08) 72%, transparent 100%)',
-              border: won ? '2px solid rgba(242, 183, 40, 0.55)' : '2px solid rgba(74, 96, 154, 0.35)',
-              boxShadow: won ? 'inset 0 2px 8px rgba(255, 255, 255, 0.75)' : 'inset 0 2px 6px rgba(20, 34, 72, 0.18)',
-              flexShrink: 0,
-            }}
+          <motion.div
+            initial={{ scale: 0.78, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ delay: 0.08, type: 'spring', stiffness: 320, damping: 22 }}
+            className={`${styles.mascotStage} ${won ? styles.mascotStageWin : styles.mascotStageLoss}`}
           >
             <img
               src={won ? '/assets/v2/renders/result-victory-v2.webp' : '/assets/v2/renders/result-defeat-v2.webp'}
               alt=""
-              style={{ width: 132, height: 132, objectFit: 'contain' }}
+              className={styles.mascotImg}
             />
-          </div>
+          </motion.div>
 
           {rankedChange !== undefined && <RankedPanel change={rankedChange} />}
 
-          <div
-            style={{
-              width: '100%',
-              background: 'linear-gradient(180deg, #fffdf5 0%, #f6e4ba 100%)',
-              border: '2px solid #8a562d',
-              borderRadius: 12,
-              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.2)',
-              padding: '10px 14px',
-              display: 'grid',
-              gridTemplateColumns: '1fr auto',
-              rowGap: 6,
-              fontSize: 13,
-              fontWeight: 800,
-            }}
-          >
-            <span>経過ターン数</span><span className="tabular">{turns}</span>
-            <span>城に与えたダメージ</span><span className="tabular">{damageDealt}</span>
-            <span>使ったカード</span><span className="tabular">{cardsPlayed}</span>
-            <span>倒した魔物</span><span className="tabular">{monstersDefeated}</span>
-            <span>獲得コイン</span>
-            <span className="tabular" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <PaintedIcon name="coin" size={14} />{coinReward === null ? '…' : `+${coinReward ?? (won ? 150 : 40)}`}
-            </span>
-            <span>獲得経験値</span>
-            <span className="tabular">+{won ? 85 : 25} XP</span>
+          <div className={styles.summaryCard}>
+            <div className={styles.summaryRow}>
+              <span>経過ターン数</span>
+              <span className="tabular">{turns}</span>
+            </div>
+            <div className={styles.summaryRow}>
+              <span>城に与えたダメージ</span>
+              <span className="tabular">{damageDealt}</span>
+            </div>
+            <div className={styles.summaryRow}>
+              <span>使ったカード</span>
+              <span className="tabular">{cardsPlayed}</span>
+            </div>
+            <div className={styles.summaryRow}>
+              <span>倒した魔物</span>
+              <span className="tabular">{monstersDefeated}</span>
+            </div>
+            <div className={`${styles.summaryRow} ${styles.summaryRowDivider}`}>
+              <span>獲得コイン</span>
+              <span className={`tabular ${styles.rewardAccent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <PaintedIcon name="coin" size={14} />{coinReward === null ? '…' : `+${coinReward ?? (won ? 150 : 40)}`}
+              </span>
+            </div>
+            <div className={styles.summaryRow}>
+              <span>獲得経験値</span>
+              <span className={`tabular ${styles.xpAccent}`}>+{won ? 85 : 25} XP</span>
+            </div>
           </div>
 
           {progression && (
@@ -210,17 +203,8 @@ export function ResultOverlay({
             <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 4 }}>
               <button
                 type="button"
+                className={styles.logToggleBtn}
                 onClick={() => setShowLog((v) => !v)}
-                style={{
-                  alignSelf: 'flex-start',
-                  background: 'none',
-                  border: 'none',
-                  padding: 0,
-                  fontSize: 12,
-                  fontWeight: 900,
-                  color: '#24479b',
-                  cursor: 'pointer',
-                }}
               >
                 {showLog ? '▲ バトルログを閉じる' : `▼ バトルログを見る (${battleLog.length}件)`}
               </button>
