@@ -81,6 +81,13 @@ export function ShopScreen() {
 
   return (
     <section className={styles.page} aria-label="王国ショップ">
+      <div className={styles.headerRow}>
+        <h1 className={styles.title}>王国ショップ</h1>
+        <span className={`${styles.headerPill} tabular`}>
+          交換pt {points.toLocaleString()} ・ 所持 {ownedSkins.length}種
+        </span>
+      </div>
+
       <div className={styles.topControls}>
         <div className={styles.modeSwitch}>
           <GameButton
@@ -205,9 +212,16 @@ export function ShopScreen() {
 
             return (
               <div key={item.id} className={`${styles.itemCard} ${styles[`itemCard-${rk}`] || ''}`}>
-                <span className={`${styles.rarityTag} ${styles[`rarity-${rk}`] || ''}`}>
-                  {rarityInfo?.label || rk}
-                </span>
+                <div className={`${styles.cardMetaRow} ${owned ? styles.cardMetaRowOwned : ''}`}>
+                  <span className={`${styles.rarityTag} ${styles[`rarity-${rk}`] || ''}`}>
+                    {rarityInfo?.label || rk}
+                  </span>
+                  {owned && (
+                    <span className={`${styles.statusBadge} ${isEquipped ? styles.statusBadgeEquipped : ''}`}>
+                      {isEquipped ? '装備中' : '所持'}
+                    </span>
+                  )}
+                </div>
                 <div className={styles.itemPreviewWell}>
                   <img
                     src={previewImg}

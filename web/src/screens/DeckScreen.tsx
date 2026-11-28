@@ -145,6 +145,13 @@ export function DeckScreen() {
 
   return (
     <section className={styles.page} aria-label="デッキと図鑑">
+      <div className={styles.headerRow}>
+        <h1 className={styles.title}>{subMode === 'deck' ? 'デッキ工房' : '王国のカード図鑑'}</h1>
+        <span className={`${styles.headerPill} tabular`}>
+          {subMode === 'deck' ? `${stats.total}枚 ・ コスト ${stats.totalCost}/100` : `全 ${totalCatalogCount} 種`}
+        </span>
+      </div>
+
       <div className={styles.topTabRow}>
         <div style={{ display: 'flex', gap: 6 }}>
           <GameButton
