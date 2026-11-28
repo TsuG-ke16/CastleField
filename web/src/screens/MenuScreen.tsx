@@ -159,7 +159,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                 }}
               >
                 <img
-                  src="/assets/castles/castle-blue.png"
+                  src="/assets/v2/renders/castle-blue-v2.webp"
                   alt="城"
                   style={{
                     width: 60,
