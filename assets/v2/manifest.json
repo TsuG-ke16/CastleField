@@ -225,7 +225,9 @@
     "renders/bg-deck-table.webp",
     "renders/bg-menu-hall.webp",
     "renders/result-victory-v2.webp",
-    "renders/result-defeat-v2.webp"
+    "renders/result-defeat-v2.webp",
+    "renders/castle-blue-v2.webp",
+    "renders/castle-orange-v2.webp"
   ],
   "cards": [
     "cards/card-fac-king-chain-sword.webp",

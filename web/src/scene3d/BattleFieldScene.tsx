@@ -372,8 +372,8 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
   const laneLen = roads[0]?.length || 3;
   const oppCastlePos = projectWorld(cam, 0, 1.5, -8.4);
   const myCastlePos = projectWorld(cam, 0, 1.5, 8.4);
-  const myCastleImg = mySide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
-  const oppCastleImg = oppSide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
+  const myCastleImg = mySide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
+  const oppCastleImg = oppSide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
 
   return (
     <div

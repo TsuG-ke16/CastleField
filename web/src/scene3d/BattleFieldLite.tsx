@@ -29,8 +29,8 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
   const oppSide: 'p1' | 'p2' = mySide === 'p1' ? 'p2' : 'p1';
   const roads = props.state.roads;
   const laneLen = roads[0]?.length || 3;
-  const myCastleImg = mySide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
-  const oppCastleImg = oppSide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
+  const myCastleImg = mySide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
+  const oppCastleImg = oppSide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
 
   return (
     <div
