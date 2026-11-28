@@ -1030,7 +1030,7 @@ export function BattleScreen() {
             <PaintedIcon name="heart" size={16} />
             <div className={styles.hpBarOuter}>
               <div
-                className={styles.hpBarFillOpp}
+                className={`${styles.hpBarFillOpp} ${pOpp.castleHp > 0 && pOpp.castleHp <= Math.floor(pOpp.castleMaxHp * 0.3) ? styles.hpBarLow : ''}`}
                 style={{ width: `${Math.max(0, Math.min(100, (pOpp.castleHp / pOpp.castleMaxHp) * 100))}%` }}
               />
             </div>
@@ -1070,7 +1070,7 @@ export function BattleScreen() {
         {showEnvDetail && (
           <div className={styles.envPopover}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 4, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 13 }}>
                   {stageInfo?.icon || '🌿'} {stageInfo?.name || '草原'}
                 </strong>
@@ -1240,7 +1240,7 @@ export function BattleScreen() {
             <PaintedIcon name="heart" size={16} />
             <div className={styles.hpBarOuter}>
               <div
-                className={styles.hpBarFillMe}
+                className={`${styles.hpBarFillMe} ${pMe.castleHp > 0 && pMe.castleHp <= Math.floor(pMe.castleMaxHp * 0.3) ? styles.hpBarLow : ''}`}
                 style={{ width: `${Math.max(0, Math.min(100, (pMe.castleHp / pMe.castleMaxHp) * 100))}%` }}
               />
             </div>

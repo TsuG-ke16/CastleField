@@ -1,0 +1,110 @@
+@keyframes cfResultSunburst {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.mascotStage {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.mascotStageWin {
+  background: radial-gradient(circle, rgba(255, 232, 136, 0.9) 0%, rgba(255, 246, 224, 0.22) 72%, transparent 100%);
+  border: 2.5px solid #f2b728;
+  box-shadow: inset 0 2px 8px rgba(255, 255, 255, 0.8), 0 0 20px rgba(255, 200, 64, 0.45);
+}
+
+.mascotStageWin::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 232, 130, 0.42) 0deg 15deg, transparent 15deg 30deg);
+  animation: cfResultSunburst 20s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mascotStageLoss {
+  background: radial-gradient(circle, rgba(110, 138, 208, 0.48) 0%, rgba(255, 246, 224, 0.1) 72%, transparent 100%);
+  border: 2px solid rgba(74, 96, 154, 0.45);
+  box-shadow: inset 0 2px 6px rgba(20, 34, 72, 0.2);
+}
+
+.mascotImg {
+  position: relative;
+  z-index: 1;
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px rgba(74, 46, 26, 0.28));
+}
+
+.summaryCard {
+  width: 100%;
+  background: linear-gradient(180deg, #fffdf5 0%, #f6e4ba 100%);
+  border: 2px solid #8a562d;
+  border-radius: 12px;
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.2);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.summaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summaryRowDivider {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(196, 166, 108, 0.7);
+}
+
+.rewardAccent {
+  color: #b56608;
+  font-weight: 900;
+}
+
+.xpAccent {
+  color: #24499e;
+  font-weight: 900;
+}
+
+.logToggleBtn {
+  align-self: flex-start;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #c9a25e;
+  background: linear-gradient(180deg, #fffef8 0%, #f4e3bd 100%);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1.5px 0 rgba(74, 46, 26, 0.16);
+  font-size: 11px;
+  font-weight: 900;
+  color: #24479b;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascotStageWin::before {
+    animation: none;
+  }
+}
