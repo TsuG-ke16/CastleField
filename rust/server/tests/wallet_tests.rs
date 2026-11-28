@@ -165,3 +165,60 @@ async fn transfer_code_moves_account_once_and_retires_old_secret() {
     let r = post(&e, "/api/economy/wallet", b.clone()).await;
     assert_eq!(r["ok"], true, "期限切れのコードを使われても、今の鍵はそのまま");
 }
+
+fn gacha_json() -> Value {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+    serde_json::from_str(&std::fs::read_to_string(root.join("data/gacha.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn gacha_price_duplicate_points_and_shortage_follow_gacha_json() {
+    let e = env("gachacfg");
+    let a = guest(&e).await;
+    let cfg = gacha_json();
+    let single = cfg["banners"]["standard"]["costSingle"].as_i64().unwrap();
+    let ten = cfg["banners"]["standard"]["costTen"].as_i64().unwrap();
+    let w0 = post(&e, "/api/economy/wallet", a.clone()).await;
+    let coins0 = w0["coins"].as_i64().unwrap();
+
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
+    assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single);
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single - ten);
+    assert!(g["results"].as_array().unwrap().iter().any(|r| ["rare", "epic", "legendary"].contains(&r["rarity"].as_str().unwrap())), "10連は rare 以上が1枚以上");
+
+    // 重複したら、レアリティ別のポイントが入る（10連を繰り返して重複を探す）
+    let mut checked = false;
+    for _ in 0..30 {
+        let before = post(&e, "/api/economy/wallet", a.clone()).await;
+        if before["coins"].as_i64().unwrap() < single {
+            break;
+        }
+        let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
+        let r = &g["results"][0];
+        let after = g["wallet"]["points"].as_i64().unwrap();
+        if r["isNew"] == false {
+            let want = cfg["duplicatePoints"][r["rarity"].as_str().unwrap()].as_i64().unwrap();
+            assert_eq!(after - before["points"].as_i64().unwrap(), want, "{r}");
+            checked = true;
+            break;
+        } else {
+            assert_eq!(after, before["points"].as_i64().unwrap());
+        }
+    }
+    assert!(checked, "重複が出なかった");
+
+    // コイン不足は断る
+    loop {
+        let w = post(&e, "/api/economy/wallet", a.clone()).await;
+        if w["coins"].as_i64().unwrap() < ten {
+            break;
+        }
+        post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    }
+    let w = post(&e, "/api/economy/wallet", a.clone()).await;
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g["ok"], false);
+    let w2 = post(&e, "/api/economy/wallet", a.clone()).await;
+    assert_eq!(w["coins"], w2["coins"], "断ったらコインは減らない");
+}

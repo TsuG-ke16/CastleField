@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod gacha;
 pub mod ranked;
 pub mod util;
 pub mod wallet;
@@ -193,6 +194,7 @@ pub struct AppState {
     pub started_at: Instant,
     pub base_config: GameConfig,
     pub shop_items: Vec<ShopItem>,
+    pub gacha: gacha::GachaConfig,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -351,6 +353,7 @@ pub fn create_state_with_clock(
         started_at: Instant::now(),
         base_config,
         shop_items,
+        gacha: gacha::load_gacha_config(data_dir).unwrap_or_default(),
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -893,46 +896,26 @@ async fn api_economy_gacha(State(state): State<Arc<AppState>>, Json(req): Json<G
         Err(e) => return e,
     };
     let count = if req.count == 10 { 10 } else { 1 };
-    let cost = if count == 10 { 900 } else { 100 };
+    let cost = (if count == 10 { state.gacha.cost_ten } else { state.gacha.cost_single }) as i32;
     let db = state.db.lock().unwrap();
     let mut prof = load_profile(&db, &acc.user_id);
     if prof.coins < cost {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "コインが足りません" })));
     }
     prof.coins -= cost;
-    let mut rng = Mulberry32::new((state.started_at.elapsed().as_nanos() as u32) ^ (prof.pity_count + 1));
+    // 時刻由来のシード（毎回違う）。抽選そのものは gacha::roll_many（rng を渡す純粋関数）
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let mut rng = Mulberry32::new((nanos as u32) ^ ((nanos >> 32) as u32) ^ prof.gacha_rolls.wrapping_mul(2654435761));
+    let (picks, pity) = gacha::roll_many(&state.gacha, &state.shop_items, &mut rng, prof.pity_count, count);
+    prof.pity_count = pity;
     let mut results = Vec::new();
-    for i in 0..count {
-        prof.pity_count += 1;
+    for picked in picks {
         prof.gacha_rolls += 1;
-        let force_epic = prof.pity_count >= 40;
-        let force_rare = count == 10 && i == 9;
-        let mut candidates: Vec<&(String, String, String, i32)> = state.shop_items.iter().collect();
-        if force_epic {
-            let epics: Vec<_> = candidates.iter().copied().filter(|x| x.2 == "epic" || x.2 == "legendary").collect();
-            if !epics.is_empty() {
-                candidates = epics;
-            }
-            prof.pity_count = 0;
-        } else if force_rare {
-            let rares: Vec<_> = candidates.iter().copied().filter(|x| x.2 != "common").collect();
-            if !rares.is_empty() {
-                candidates = rares;
-            }
-        }
-        let picked = if candidates.is_empty() {
-            ("unit_crimson".into(), "紅蓮の兵".into(), "uncommon".into(), 300)
-        } else {
-            candidates[rng.next_usize(candidates.len())].clone()
-        };
-        if picked.2 == "epic" || picked.2 == "legendary" {
-            prof.pity_count = 0;
-        }
         let is_new = !prof.owned_skins.contains(&picked.0);
         if is_new {
             prof.owned_skins.push(picked.0.clone());
         } else {
-            prof.points += 25;
+            prof.points += state.gacha.duplicate_points.get(&picked.2).copied().unwrap_or(0) as i32;
         }
         results.push(json!({
             "id": picked.0,
