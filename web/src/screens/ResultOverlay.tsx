@@ -137,9 +137,9 @@ export function ResultOverlay({
             }}
           >
             <img
-              src={won ? '/assets/ui/result-victory.png' : '/assets/ui/result-defeat.png'}
+              src={won ? '/assets/v2/renders/result-victory-v2.webp' : '/assets/v2/renders/result-defeat-v2.webp'}
               alt=""
-              style={{ width: 130, height: 130, objectFit: 'contain' }}
+              style={{ width: 132, height: 132, objectFit: 'contain' }}
             />
           </div>
 

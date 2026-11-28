@@ -41,6 +41,10 @@
     {
       "file": "ui/frames/banner-defeat-ribbon.webp",
       "bytes": 20874
+    },
+    {
+      "file": "ui/frames/card-back-v2.webp",
+      "bytes": 10942
     }
   ],
   "icons": [
@@ -219,7 +223,9 @@
     "renders/bg-gacha-vault.webp",
     "renders/bg-shop-stall.webp",
     "renders/bg-deck-table.webp",
-    "renders/bg-menu-hall.webp"
+    "renders/bg-menu-hall.webp",
+    "renders/result-victory-v2.webp",
+    "renders/result-defeat-v2.webp"
   ],
   "cards": [
     "cards/card-fac-king-chain-sword.webp",

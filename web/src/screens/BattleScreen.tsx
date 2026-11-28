@@ -892,9 +892,9 @@ export function BattleScreen() {
           )}
           <span className={`${styles.hudPill} tabular`}>
             <img
-              src="/assets/ui/card-back.png"
+              src="/assets/v2/ui/frames/card-back-v2.webp"
               alt="山札"
-              style={{ width: 11, height: 15, objectFit: 'contain', filter: myBackFilter }}
+              style={{ width: 12, height: 16, objectFit: 'contain', filter: myBackFilter }}
             />
             山{gameState.deckCount ?? 0} 捨{gameState.discardCount ?? 0}
           </span>
