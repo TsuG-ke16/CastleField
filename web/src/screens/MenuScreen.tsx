@@ -231,7 +231,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                 }}
               >
                 <img
-                  src="/assets/ui/card-back.png"
+                  src="/assets/v2/ui/frames/card-back-v2.webp"
                   alt="カード裏面"
                   style={{
                     width: 44,

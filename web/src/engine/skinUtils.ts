@@ -35,7 +35,7 @@ export function getSkinPreviewImage(slotOrId: string): string {
     return '/assets/castles/castle-blue.png';
   }
   if (slotOrId === 'cardBack' || slotOrId === 'back' || slotOrId.includes('back') || slotOrId.includes('cardBack')) {
-    return '/assets/ui/card-back.png';
+    return '/assets/v2/ui/frames/card-back-v2.webp';
   }
   if (slotOrId === 'spellSkin' || slotOrId.startsWith('spell')) {
     return '/assets/cards/card-fireball.png';
