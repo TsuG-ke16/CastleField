@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { SkillTreeCanvas, type SkillTreeCanvasHandle } from '../pixi/SkillTreeCanvas';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
@@ -127,7 +128,18 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
         <GameButton size="sm" variant="normal-stone" onClick={onBack}>
           もどる
         </GameButton>
-        <strong style={{ fontSize: 15, textShadow: '0 1.5px 2px rgba(0, 0, 0, 0.45)' }}>スキル作戦図（PixiJS）</strong>
+        <strong
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 15,
+            textShadow: '0 1.5px 2px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          <PaintedIcon name="crown" size={18} />
+          <span>スキル作戦図</span>
+        </strong>
         <span
           className="tabular"
           style={{
@@ -161,7 +173,16 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
           placeholder="スキル名・効果で探す…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ flex: 1, minHeight: 38, borderRadius: 10, border: '2px solid #4a2e1a', padding: '4px 10px', fontWeight: 700 }}
+          style={{
+            flex: 1,
+            minHeight: 38,
+            borderRadius: 10,
+            border: '2px solid #4a2e1a',
+            background: '#fffdf7',
+            boxShadow: 'inset 0 2px 4px rgba(74, 46, 26, 0.14), 0 1px 0 rgba(255, 255, 255, 0.72)',
+            padding: '4px 10px',
+            fontWeight: 700,
+          }}
         />
         {search.trim() && (
           <span
@@ -287,15 +308,62 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
         </div>
 
         {selectedNode && (
-          <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 10, maxWidth: 460, margin: '0 auto' }}>
+          <motion.div
+            key={selectedNode.id}
+            initial={{ y: 18, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            transition={{ duration: 0.16 }}
+            style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 10, maxWidth: 460, margin: '0 auto' }}
+          >
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: 6,
+                  borderBottom: '1.5px dashed #c9a25e',
+                }}
+              >
                 <strong style={{ fontSize: 16 }}>
                   {selectedNode.name} <small style={{ color: 'var(--cf-ink-muted)' }}>{selectedNode.id}</small>
                 </strong>
                 <RoundButton onClick={() => setSelectedId(null)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
                 </RoundButton>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    border: '1.5px solid #4a2e1a',
+                    background: isUnlocked
+                      ? 'linear-gradient(180deg, #43b06f 0%, #287a4a 100%)'
+                      : 'linear-gradient(180deg, #fffef8 0%, #ead6a4 100%)',
+                    color: isUnlocked ? '#fffaf0' : '#4a2e1a',
+                    fontSize: 10,
+                    fontWeight: 900,
+                  }}
+                >
+                  {isUnlocked ? '取得済み' : '未取得'}
+                </span>
+                <span
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    border: '1.5px solid #4a2e1a',
+                    background:
+                      selectedNode.kind === 'ultimate'
+                        ? 'linear-gradient(180deg, #ffe37a 0%, #f5b726 100%)'
+                        : 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)',
+                    color: selectedNode.kind === 'ultimate' ? '#4a2e1a' : '#fffaf0',
+                    fontSize: 10,
+                    fontWeight: 900,
+                  }}
+                >
+                  {selectedNode.kind === 'ultimate' ? '奥義' : `${selectedNode.group}系`}
+                </span>
               </div>
               <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
                 {selectedNode.desc || `系統: ${selectedNode.group}`}
@@ -311,7 +379,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
                 </GameButton>
               )}
             </ParchmentSheet>
-          </div>
+          </motion.div>
         )}
       </div>
     </section>

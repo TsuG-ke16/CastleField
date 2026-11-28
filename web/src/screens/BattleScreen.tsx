@@ -1258,9 +1258,10 @@ export function BattleScreen() {
               justifyContent: 'space-between',
               gap: 8,
               padding: '5px 10px',
-              borderRadius: 10,
-              background: '#fff3cd',
+              borderRadius: 12,
+              background: 'linear-gradient(180deg, #fff8d6 0%, #f7dc88 100%)',
               border: '2px solid #4a2e1a',
+              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.28)',
               fontSize: 11,
               fontWeight: 900,
               color: '#4a2e1a',
@@ -1585,10 +1586,24 @@ export function BattleScreen() {
 
       {showHandoff && (
         <div className={styles.handoffCurtain}>
-          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center' }}>
-            <strong style={{ fontSize: 18 }}>
+          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center', alignItems: 'center' }}>
+            <span
+              style={{
+                padding: '4px 14px',
+                borderRadius: 999,
+                border: '2px solid #ffd98a',
+                background:
+                  activeSide === 'p1'
+                    ? 'linear-gradient(180deg, #4b7ee6 0%, #24499e 100%)'
+                    : 'linear-gradient(180deg, #e06d26 0%, #a84210 100%)',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 0 rgba(74, 46, 26, 0.3)',
+                color: '#fffaf0',
+                fontSize: 15,
+                fontWeight: 900,
+              }}
+            >
               {activeSide === 'p1' ? 'プレイヤー1（青）' : 'プレイヤー2（赤）'} の番です
-            </strong>
+            </span>
             <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
               {isDefensePrompt ? '防御判定が飛んできました！端末を渡してください。' : '端末を受け取ったら下のボタンを押してください（相手の手札は隠されています）。'}
             </p>
@@ -1611,45 +1626,61 @@ export function BattleScreen() {
         <div className={styles.modalBackdrop} onClick={() => setShowUpgrades(false)}>
           <div style={{ width: '100%', maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 16 }}>コインで強化（所持 {pMe.coins}）</strong>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: 8,
+                  borderBottom: '1.5px dashed #c9a25e',
+                }}
+              >
+                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 16 }}>
+                  <PaintedIcon name="coin" size={18} />
+                  <span>コインで強化（所持 {pMe.coins}）</span>
+                </strong>
                 <RoundButton onClick={() => setShowUpgrades(false)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
                 </RoundButton>
               </div>
               <div style={{ maxHeight: '62dvh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {Object.entries(data.upgrades).map(([uid, u]) => (
-                  <div
-                    key={uid}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                      background: 'linear-gradient(180deg, #fffef8 0%, #f7e9c8 100%)',
-                      border: '1.5px solid #c9a25e',
-                      boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
-                      borderRadius: 10,
-                      padding: 6,
-                    }}
-                  >
-                    <GameButton
-                      size="sm"
-                      fullWidth
-                      variant="normal-stone"
-                      disabled={!adapterRef.current?.canBuyUpgrade(uid).ok}
-                      onClick={() => {
-                        adapterRef.current?.buyUpgrade(uid);
-                        soundManager.play('coin');
-                        refreshState();
+                {Object.entries(data.upgrades).map(([uid, u]) => {
+                  const canAfford = adapterRef.current?.canBuyUpgrade(uid).ok ?? false;
+                  return (
+                    <div
+                      key={uid}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        background: 'linear-gradient(180deg, #fffef8 0%, #f7e9c8 100%)',
+                        border: '1.5px solid #c9a25e',
+                        boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
+                        borderRadius: 10,
+                        padding: 6,
                       }}
                     >
-                      {u.name}（🪙{u.cost}）
-                    </GameButton>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', padding: '0 4px', lineHeight: 1.4 }}>
-                      {describeUpgrade(u)}
+                      <GameButton
+                        size="sm"
+                        fullWidth
+                        variant={canAfford ? 'primary-gold' : 'normal-stone'}
+                        disabled={!canAfford}
+                        onClick={() => {
+                          adapterRef.current?.buyUpgrade(uid);
+                          soundManager.play('coin');
+                          refreshState();
+                        }}
+                      >
+                        <span>{u.name}（</span>
+                        <PaintedIcon name="coin" size={14} />
+                        <span className="tabular">{u.cost}）</span>
+                      </GameButton>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', padding: '0 4px', lineHeight: 1.4 }}>
+                        {describeUpgrade(u)}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </ParchmentSheet>
           </div>
@@ -1660,7 +1691,20 @@ export function BattleScreen() {
         <div className={styles.modalBackdrop} onClick={() => setShowMenu(false)}>
           <div style={{ width: '100%', maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 17, textAlign: 'center' }}>対戦メニュー</strong>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingBottom: 8,
+                  borderBottom: '1.5px dashed #c9a25e',
+                }}
+              >
+                <strong style={{ fontSize: 17 }}>対戦メニュー</strong>
+                <RoundButton onClick={() => setShowMenu(false)} aria-label="閉じる">
+                  <PaintedIcon name="close" size={16} />
+                </RoundButton>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                 <GameButton
                   size="sm"
@@ -1697,23 +1741,33 @@ export function BattleScreen() {
                   {battleLog.length === 0 ? 'まだ行動がありません' : battleLog.map((line, i) => <div key={i}>• {line}</div>)}
                 </div>
               )}
-              <GameButton
-                variant="danger-ruby"
-                fullWidth
-                onClick={() => {
-                  setShowMenu(false);
-                  adapterRef.current?.surrender(activeSide);
-                  refreshState();
+              <div
+                style={{
+                  paddingTop: 8,
+                  borderTop: '1.5px dashed #c9a25e',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
                 }}
               >
-                降参する
-              </GameButton>
-              <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
-                ホームに戻る
-              </GameButton>
-              <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
-                試合を続ける
-              </GameButton>
+                <GameButton
+                  variant="danger-ruby"
+                  fullWidth
+                  onClick={() => {
+                    setShowMenu(false);
+                    adapterRef.current?.surrender(activeSide);
+                    refreshState();
+                  }}
+                >
+                  降参する
+                </GameButton>
+                <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
+                  ホームに戻る
+                </GameButton>
+                <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
+                  試合を続ける
+                </GameButton>
+              </div>
             </ParchmentSheet>
           </div>
         </div>
