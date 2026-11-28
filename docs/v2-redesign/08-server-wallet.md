@@ -55,4 +55,6 @@
 ## まだやっていないこと
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）
-- サーバーのお財布で、ガチャの排出（`data/gacha.json`）・ショップの値段を画面と完全に同じにすること（今のサーバーのガチャは簡易版）
+- ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めなければ前の簡易値（100/900・救済40・重複25）で動く。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
+- **端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版**（サーバーに保存していないときのもの。`gacha.json` に合わせていない）
+- ショップの値段を画面と完全に同じにすること
