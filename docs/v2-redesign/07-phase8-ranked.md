@@ -78,5 +78,5 @@ Phase 7（#214）の上に積んだ変更。v2 のホームで「ランクマッ
 - ~~シーズン報酬（`seasons.json` の `rewards`）が v2 の所持品とつながっていない~~ → 作った（上の「シーズン報酬」）
 - 接続が切れたまま戻らない相手は、「勝ちを申し出る」で決着させる（自動では決着しない）
 - ~~3D のモデルが Draco の部品を外部（gstatic.com）から読んでいる~~ → 直した：three.js 0.172.0 の部品を `web/public/draco/` に置き、`web/src/scene3d/dracoPath.ts` の場所から読む（前はネットのない環境・オフラインで GLB が全部読めず、ホームの城が出なかった）
-- `castlefield-core` の `cargo clippy -D warnings` は、前からある `game.rs` の5件で落ちる（今回の `rank.rs` には警告なし）
+- ~~`castlefield-core` の `cargo clippy -D warnings` は、前からある `game.rs` の5件で落ちる~~ → 解決済み：`cargo clippy --workspace --all-targets -- -D warnings`（`rust/server` も同じ）が通る。直した内容は挙動を変えない最小のもの（`if` の連結2件・`extend(drain)`→`append`・不要な `mut` 2件）。使われていない `PendingDefense.spell_type` は JS 版と同じ形を保つため `#[allow(dead_code)]`、`castlefield-wasm` の C ABI 関数（18件、`# Safety` の文がない）は約束を `lib.rs` の先頭に1か所書いて `missing_safety_doc` を許可した（ワークスペース全体で通すと、これまで隠れていた wasm 側の警告も出たため）
 - ~~ガチャ・ショップの API が送られてきた `user` を信じていた~~ → 直した：`/api/economy/profile`（POST に変えた）・`gacha`・`buy` は `{ userId, secret }`（ゲストの本人確認）が要る。今の v2 の画面はコイン・ガチャを端末の localStorage で扱っていて、この API は使っていない（サーバーの所持品に切りかえるかは、まだ決めていない）

@@ -74,3 +74,5 @@
 | **Phase 3** | **Rustコア＆サーバー接続**（Track D + E） | `castlefield-core` が既存JS版との同一シード100試合ゴールデンテストに100%一致し、`castlefield-wasm` で `web/` が動作、さらに `castlefield-server` でスマホ2台のオンライン対戦が通る |
 | **Phase 4** | **全画面移植＆外遊びPWA仕上げ**（Track C + E） | ガチャ・ショップ・デッキ編成・図鑑・スキン装備・PixiJS 200ノードスキルツリー・メニュー・ランク/フレンドを全移植。4G回線・スマホ実機で初回ロード＆電池消費を検証し、旧フロントから切替 |
 | **Phase 8** | **ランクマッチ**（Track D + E + C） | `data/ranks.json` の式でサーバーが MMR・RP を決め、v2 の待合室→対戦→結果（RP の増減）まで通る。くわしくは `07-phase8-ranked.md` |
+
+> 注：積み上げPR #226〜 の「Phase 8〜39」は別の通し番号（2D/UI磨き込み）で、上のランクマッチの Phase 8 とは別。
