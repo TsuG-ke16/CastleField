@@ -16,8 +16,10 @@
   transition: transform 140ms ease, box-shadow 140ms ease;
 }
 
-.card:hover {
-  transform: translateY(-3px);
+@media (hover: hover) {
+  .card:hover {
+    transform: translateY(-3px);
+  }
 }
 
 .selected {
@@ -142,7 +144,40 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1.5px 0 rgba(74, 46, 26, 0.42);
 }
 
+.rarityPip {
+  font-size: 8px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(74, 46, 26, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  color: #fffaf0;
+  line-height: 1.2;
+}
+
+.pip-uncommon {
+  background: linear-gradient(180deg, #43b06f 0%, #267847 100%);
+}
+
+.pip-rare {
+  background: linear-gradient(180deg, #5b8ef2 0%, #2753b5 100%);
+}
+
+.pip-epic {
+  background: linear-gradient(180deg, #a35ee3 0%, #6d2ca8 100%);
+}
+
+.pip-legendary {
+  background: linear-gradient(180deg, #ffe37a 0%, #f5b726 100%);
+  color: #3a1f09;
+}
+
+.pip-special {
+  background: linear-gradient(180deg, #ff99c2 0%, #d44d8a 100%);
+}
+
 .artBox {
+  position: relative;
   flex: 1;
   min-height: 0;
   border-radius: 8px;
@@ -160,6 +195,50 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(74, 46, 26, 0.22));
+}
+
+.elemGem {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(74, 46, 26, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1.5px 3px rgba(74, 46, 26, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 900;
+  pointer-events: none;
+}
+
+.elem-fire {
+  background: radial-gradient(circle at 50% 38%, #fff5e6 0%, #ffba82 100%);
+}
+
+.elem-water {
+  background: radial-gradient(circle at 50% 38%, #eef8ff 0%, #9ed2ff 100%);
+}
+
+.elem-wind {
+  background: radial-gradient(circle at 50% 38%, #effef5 0%, #9ee8bd 100%);
+}
+
+.elem-earth {
+  background: radial-gradient(circle at 50% 38%, #fff9eb 0%, #dfc088 100%);
+}
+
+.elem-light {
+  background: radial-gradient(circle at 50% 38%, #fffce0 0%, #ffe073 100%);
+  color: #5a3808;
+}
+
+.elem-dark {
+  background: radial-gradient(circle at 50% 38%, #4a3b7c 0%, #231942 100%);
+  color: #e8d8ff;
 }
 
 .namePlate {
