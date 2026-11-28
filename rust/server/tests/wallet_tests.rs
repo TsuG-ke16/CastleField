@@ -172,7 +172,7 @@ fn gacha_json() -> Value {
 }
 
 #[tokio::test]
-async fn gacha_price_duplicate_points_and_shortage_follow_gacha_json() {
+async fn gacha_price_and_shortage_follow_gacha_json() {
     let e = env("gachacfg");
     let a = guest(&e).await;
     let cfg = gacha_json();
@@ -187,26 +187,7 @@ async fn gacha_price_duplicate_points_and_shortage_follow_gacha_json() {
     assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single - ten);
     assert!(g["results"].as_array().unwrap().iter().any(|r| ["rare", "epic", "legendary"].contains(&r["rarity"].as_str().unwrap())), "10連は rare 以上が1枚以上");
 
-    // 重複したら、レアリティ別のポイントが入る（10連を繰り返して重複を探す）
-    let mut checked = false;
-    for _ in 0..30 {
-        let before = post(&e, "/api/economy/wallet", a.clone()).await;
-        if before["coins"].as_i64().unwrap() < single {
-            break;
-        }
-        let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
-        let r = &g["results"][0];
-        let after = g["wallet"]["points"].as_i64().unwrap();
-        if r["isNew"] == false {
-            let want = cfg["duplicatePoints"][r["rarity"].as_str().unwrap()].as_i64().unwrap();
-            assert_eq!(after - before["points"].as_i64().unwrap(), want, "{r}");
-            checked = true;
-            break;
-        } else {
-            assert_eq!(after, before["points"].as_i64().unwrap());
-        }
-    }
-    assert!(checked, "重複が出なかった");
+    // （重複ポイントのレアリティ別の確認は lib.rs の gacha_state_tests::duplicate_always_pays_points_by_rarity。確率に左右されない形）
 
     // コイン不足は断る
     loop {
