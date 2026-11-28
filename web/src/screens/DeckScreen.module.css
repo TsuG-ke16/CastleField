@@ -174,6 +174,40 @@
   transition: height 220ms ease;
 }
 
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.countPill {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 248, 228, 0.94);
+  border: 1.5px solid var(--cf-ink);
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.22);
+  white-space: nowrap;
+}
+
+.chipStrip {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
+.chipStrip::-webkit-scrollbar {
+  display: none;
+}
+
 .filterRow {
   display: flex;
   flex-wrap: wrap;
@@ -195,6 +229,8 @@
 }
 
 .chip {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 5px 10px;
   border-radius: 999px;
   border: 2px solid var(--cf-ink);
@@ -209,6 +245,19 @@
   background: linear-gradient(180deg, #5b8ef2 0%, #3465cc 60%, #22479b 100%);
   color: #fffaf0;
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 1.5px #ffd98a, 0 2px 0 rgba(26, 48, 104, 0.45);
+}
+
+.codeTextarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--cf-ink);
+  background: #fffdf7;
+  box-shadow: inset 0 2px 4px rgba(74, 46, 26, 0.14), 0 1px 0 rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+  resize: none;
+  word-break: break-all;
 }
 
 .cardsCol {

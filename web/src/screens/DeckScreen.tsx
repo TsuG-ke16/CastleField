@@ -25,6 +25,15 @@ const RARITY_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'legendary', label: 'UR' },
 ];
 
+const ELEM_META: Record<string, { label: string; bg: string; border: string; color: string }> = {
+  fire: { label: '火属性', bg: 'linear-gradient(180deg, #fff3e3 0%, #ffd2a8 100%)', border: '#c95624', color: '#7a2508' },
+  water: { label: '水属性', bg: 'linear-gradient(180deg, #ebf7ff 0%, #b5deff 100%)', border: '#2c68b8', color: '#173e75' },
+  wind: { label: '風属性', bg: 'linear-gradient(180deg, #effef6 0%, #b2ecd0 100%)', border: '#278252', color: '#134d2e' },
+  earth: { label: '土属性', bg: 'linear-gradient(180deg, #fff9ec 0%, #e5c68e 100%)', border: '#8c6028', color: '#4a2e1a' },
+  light: { label: '光属性', bg: 'linear-gradient(180deg, #fffce0 0%, #ffe073 100%)', border: '#b88212', color: '#5a3808' },
+  dark: { label: '闇属性', bg: 'linear-gradient(180deg, #4b3d7d 0%, #261b47 100%)', border: '#8c6ad9', color: '#f3e8ff' },
+};
+
 export function DeckScreen() {
   const {
     data,
@@ -337,8 +346,8 @@ export function DeckScreen() {
             </ParchmentSheet>
 
             {isCustom ? (
-              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className={styles.filterRow}>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className={styles.searchRow}>
                   <input
                     type="search"
                     className={styles.searchInput}
@@ -346,6 +355,9 @@ export function DeckScreen() {
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  <span className={`${styles.countPill} tabular`}>{deckEditorCards.length} 件</span>
+                </div>
+                <div className={styles.chipStrip}>
                   {KIND_FILTERS.map((k) => (
                     <button
                       key={k.id}
@@ -357,7 +369,7 @@ export function DeckScreen() {
                     </button>
                   ))}
                 </div>
-                <div className={styles.filterRow}>
+                <div className={styles.chipStrip}>
                   <button
                     type="button"
                     className={`${styles.chip} ${inDeckOnly ? styles.chipActive : ''}`}
@@ -375,21 +387,6 @@ export function DeckScreen() {
                       {r.label}
                     </button>
                   ))}
-                  <span
-                    style={{
-                      marginLeft: 'auto',
-                      fontSize: 11,
-                      fontWeight: 900,
-                      padding: '2px 9px',
-                      borderRadius: 999,
-                      background: 'rgba(255, 248, 228, 0.94)',
-                      border: '1.5px solid #4a2e1a',
-                      boxShadow: '0 2px 0 rgba(74, 46, 26, 0.22)',
-                    }}
-                    className="tabular"
-                  >
-                    {deckEditorCards.length} 件
-                  </span>
                 </div>
 
                 <div className={styles.cardsCol}>
@@ -454,8 +451,8 @@ export function DeckScreen() {
       )}
 
       {subMode === 'catalog' && (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className={styles.filterRow}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className={styles.searchRow}>
             <input
               type="search"
               className={styles.searchInput}
@@ -463,6 +460,9 @@ export function DeckScreen() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <span className={`${styles.countPill} tabular`}>{filteredCatalog.length} 件</span>
+          </div>
+          <div className={styles.chipStrip}>
             {KIND_FILTERS.map((k) => (
               <button
                 key={k.id}
@@ -474,7 +474,7 @@ export function DeckScreen() {
               </button>
             ))}
           </div>
-          <div className={styles.filterRow}>
+          <div className={styles.chipStrip}>
             {RARITY_FILTERS.map((r) => (
               <button
                 key={r.id}
@@ -485,21 +485,6 @@ export function DeckScreen() {
                 {r.label}
               </button>
             ))}
-            <span
-              style={{
-                marginLeft: 'auto',
-                fontSize: 12,
-                fontWeight: 900,
-                padding: '2px 9px',
-                borderRadius: 999,
-                background: 'rgba(255, 248, 228, 0.94)',
-                border: '1.5px solid #4a2e1a',
-                boxShadow: '0 2px 0 rgba(74, 46, 26, 0.22)',
-              }}
-              className="tabular"
-            >
-              {filteredCatalog.length} 件
-            </span>
           </div>
 
           <div className={styles.cardsCol}>
@@ -520,7 +505,7 @@ export function DeckScreen() {
         <div className={styles.modalBackdrop} onClick={() => setInspectType(null)}>
           <div style={{ width: '100%', maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 17 }}>{inspectedDef.name}</strong>
                 <RoundButton onClick={() => setInspectType(null)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
@@ -586,6 +571,32 @@ export function DeckScreen() {
                   <span style={{ padding: '2px 8px', borderRadius: 999, background: '#fffaf0', border: '1.5px solid #c9a25e' }}>
                     {rarities[inspectedDef.rarity || 'common']?.name || inspectedDef.rarity || 'コモン'}（コスト {cardDeckCost(inspectType)}）
                   </span>
+                  {inspectedDef.element && ELEM_META[inspectedDef.element] && (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        background: ELEM_META[inspectedDef.element].bg,
+                        border: `1.5px solid ${ELEM_META[inspectedDef.element].border}`,
+                        color: ELEM_META[inspectedDef.element].color,
+                      }}
+                    >
+                      {inspectedDef.element === 'fire' ||
+                      inspectedDef.element === 'water' ||
+                      inspectedDef.element === 'wind' ||
+                      inspectedDef.element === 'earth' ? (
+                        <PaintedIcon name={inspectedDef.element} size={13} />
+                      ) : inspectedDef.element === 'light' ? (
+                        '✦'
+                      ) : (
+                        '☾'
+                      )}
+                      <span>{ELEM_META[inspectedDef.element].label}</span>
+                    </span>
+                  )}
                   {inspectedDef.mpCost !== undefined && (
                     <span style={{ padding: '2px 8px', borderRadius: 999, background: '#ebf2ff', border: '1.5px solid #3465cc', color: '#22479b' }}>
                       消費MP {inspectedDef.mpCost}
@@ -681,7 +692,7 @@ export function DeckScreen() {
         <div className={styles.modalBackdrop} onClick={() => setShareOpen(false)}>
           <div style={{ width: '100%', maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 17 }}>デッキ共有コード</strong>
                 <RoundButton onClick={() => setShareOpen(false)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
@@ -695,18 +706,8 @@ export function DeckScreen() {
                 readOnly
                 rows={3}
                 aria-label="共有コード出力"
+                className={styles.codeTextarea}
                 value={encodeDeckCode(activeCardsMap)}
-                style={{
-                  width: '100%',
-                  padding: 8,
-                  borderRadius: 10,
-                  border: '2px solid #4a2e1a',
-                  background: '#fffdf7',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  resize: 'none',
-                  wordBreak: 'break-all',
-                }}
               />
               <GameButton
                 size="sm"
@@ -731,18 +732,9 @@ export function DeckScreen() {
                   rows={2}
                   aria-label="共有コード入力"
                   placeholder="CF2-..."
+                  className={styles.codeTextarea}
                   value={importDraft}
                   onChange={(e) => setImportDraft(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: 8,
-                    borderRadius: 10,
-                    border: '2px solid #4a2e1a',
-                    background: '#fff',
-                    fontSize: 12,
-                    fontWeight: 700,
-                    resize: 'none',
-                  }}
                 />
                 <GameButton
                   size="sm"
