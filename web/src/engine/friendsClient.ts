@@ -25,7 +25,15 @@ export interface FriendEntry {
   blockedAt?: number;
 }
 
+export interface FriendSettings {
+  /** 申請を受けるか（false なら届く申請を断る） */
+  acceptRequests: boolean;
+  /** 名前検索に出るか（false でもフレンドコードでは見つかる） */
+  searchable: boolean;
+}
+
 export interface FriendList {
+  settings?: FriendSettings;
   friends: FriendEntry[];
   incoming: FriendEntry[];
   outgoing: FriendEntry[];
@@ -82,4 +90,6 @@ export const friendsApi = {
   remove: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/remove', { targetId }),
   block: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/block', { targetId }),
   unblock: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/unblock', { targetId }),
+  updateSettings: (s: string | undefined, name: string, settings: Partial<FriendSettings>) =>
+    call<{ settings: FriendSettings }>(s, name, '/api/friends/settings', { settings }),
 };

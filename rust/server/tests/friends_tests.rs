@@ -450,3 +450,37 @@ async fn list_shows_avatar_and_frame() {
     assert!(l["incoming"][0]["iconFrame"].is_null());
     assert!(l["incoming"][0]["requestedAt"].is_number());
 }
+
+#[tokio::test]
+async fn settings_refuse_requests_and_hide_from_name_search() {
+    let e = env("settings");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bobby").await;
+    let c = guest(&e, "Carol").await;
+    // 初期値はどちらも true。settings を省略すると読むだけ
+    let s = f(&e, &a, "settings", json!({})).await;
+    assert_eq!(s["settings"], json!({ "acceptRequests": true, "searchable": true }));
+    assert_eq!(list(&e, &a).await["settings"], json!({ "acceptRequests": true, "searchable": true }));
+    // 知らないキー・真偽値でない値は断る（何も変えない）
+    assert_eq!(f(&e, &a, "settings", json!({ "settings": { "showOnline": false } })).await["reason"], "設定が正しくありません");
+    assert_eq!(f(&e, &a, "settings", json!({ "settings": { "searchable": "no" } })).await["ok"], false);
+    assert_eq!(list(&e, &a).await["settings"]["searchable"], true);
+
+    let s = f(&e, &a, "settings", json!({ "settings": { "acceptRequests": false, "searchable": false } })).await;
+    assert_eq!(s["settings"], json!({ "acceptRequests": false, "searchable": false }));
+    // 名前検索には出ない。コードでは見つかる
+    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 0);
+    let code = f(&e, &a, "code", json!({})).await["code"].as_str().unwrap().to_string();
+    assert_eq!(f(&e, &b, "search", json!({ "q": code })).await["results"][0]["userId"], a["userId"]);
+    // 申請はブロックと同じ文で断る
+    let r = f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    assert_eq!(r["reason"], "申請を送れませんでした");
+    assert_eq!(f(&e, &b, "request", json!({ "code": code })).await["reason"], "申請を送れませんでした");
+    // 自分から申請した相手からの申請は、承認と同じなので成立する
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": c["userId"] })).await["state"], "pending");
+    assert_eq!(f(&e, &c, "request", json!({ "targetId": a["userId"] })).await["state"], "accepted");
+    // 戻せばまた受けられる
+    f(&e, &a, "settings", json!({ "settings": { "acceptRequests": true } })).await;
+    assert_eq!(list(&e, &a).await["settings"]["searchable"], false);
+    assert_eq!(f(&e, &b, "request", json!({ "targetId": a["userId"] })).await["state"], "pending");
+}

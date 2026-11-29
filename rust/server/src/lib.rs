@@ -402,6 +402,7 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/friends/list", post(friends::api_list))
         .route("/api/friends/block", post(friends::api_block))
         .route("/api/friends/unblock", post(friends::api_unblock))
+        .route("/api/friends/settings", post(friends::api_settings))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
