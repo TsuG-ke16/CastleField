@@ -284,8 +284,10 @@ async fn cpu_moves_first_when_it_wins_the_coin_toss() {
     for i in 0..16 {
         let j = post(&s, "/api/join", json!({ "passphrase": format!("toss-{i}"), "name": "Solo", "cpu": true })).await;
         assert_eq!(j["started"], true, "{j}");
-        assert_eq!(j["state"]["currentPlayer"], "p1", "人の番になっている: {j}");
-        assert_eq!(j["state"]["phase"], "main");
+        // 人が動く番になっている（自分のメインか、CPU に攻められて防御を選ぶところ）
+        let st = &j["state"];
+        let human_to_act = (st["phase"] == "main" && st["currentPlayer"] == "p1") || (st["phase"] == "defend" && st["defense"]["defenderId"] == "p1");
+        assert!(human_to_act, "人の番になっている: {j}");
         if j["state"]["turn"].as_u64().unwrap() > 1 {
             cpu_first += 1;
         }

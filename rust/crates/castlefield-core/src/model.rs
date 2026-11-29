@@ -218,6 +218,8 @@ pub struct PlayerView {
     pub played_this_turn: bool,
     pub eliminated: bool,
     pub cards_played_this_turn: usize,
+    /// このターンに出した兵士の枚数（1ターンに rules.soldiersPerTurn 枚まで）
+    pub soldiers_played_this_turn: usize,
     pub armor: i32,
     pub coins: i32,
     pub mp: i32,
@@ -243,6 +245,7 @@ impl PlayerView {
             ("playedThisTurn", JsonValue::Bool(self.played_this_turn)),
             ("eliminated", JsonValue::Bool(self.eliminated)),
             ("cardsPlayedThisTurn", JsonValue::Number(self.cards_played_this_turn as f64)),
+            ("soldiersPlayedThisTurn", JsonValue::Number(self.soldiers_played_this_turn as f64)),
             ("armor", JsonValue::Number(self.armor as f64)),
             ("coins", JsonValue::Number(self.coins as f64)),
             ("mp", JsonValue::Number(self.mp as f64)),
