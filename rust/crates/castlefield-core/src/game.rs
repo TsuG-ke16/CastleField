@@ -1202,6 +1202,8 @@ impl Game {
         self.phase = "main".into();
         let pid = self.current_player_id().to_string();
 
+        // 前のターンに出した枚数（rules.drawPerPlayed のとき、その枚数ぶん引く。JS の Game.js と同じ）
+        let played_last_turn = self.players[&pid].cards_played_this_turn;
         {
             let p = self.players.get_mut(&pid).unwrap();
             p.played_this_turn = false;
@@ -1290,7 +1292,8 @@ impl Game {
         };
         let target_min = self.config.rules.draw_until_hand.unwrap_or(0);
         let cur_len = self.players[&pid].hand.len();
-        let actual_draw = draw_cnt.max(target_min.saturating_sub(cur_len));
+        let per_played = if self.config.rules.draw_per_played { played_last_turn } else { 0 };
+        let actual_draw = draw_cnt.max(target_min.saturating_sub(cur_len)).max(per_played);
         self.draw_cards(&pid, actual_draw);
 
         // March and shoot soldiers
@@ -1899,112 +1902,193 @@ impl Game {
                         });
                     }
                 }
+                // 凍った弓兵・魔法使いは撃てないが、ターンは過ぎる（JS と同じ）
+                if matches!(s.role.as_deref(), Some("archer") | Some("mage")) {
+                    self.tick_stay(pid, &sid);
+                }
                 continue;
             }
 
             // Ranged archer / mage stays put and shoots
             if matches!(s.role.as_deref(), Some("archer") | Some("mage")) {
                 self.resolve_ranged_shot(pid, &s);
-                if let Some(left) = s.stay_left {
-                    let nl = left - 1;
-                    if nl <= 0 {
-                        self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
-                        self.events.push(GameEvent::SoldierDestroyed {
-                            player_id: pid.into(),
-                            soldier_id: sid,
-                            reason: "returned".into(),
-                        });
-                    } else if let Some(sm) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
-                        sm.stay_left = Some(nl);
-                    }
+                if self.phase == "gameOver" {
+                    return;
                 }
+                self.tick_stay(pid, &sid);
                 continue;
             }
 
-            // March step by step
-            let steps = s.speed.max(0) as usize;
-            for _ in 0..steps {
-                if self.phase == "gameOver" {
-                    break;
+            // 進む（JS の Game.js の advanceSoldiers と同じ）：進む前と1マス進むごとに、同じマスか1つ先に
+            // 相手の兵士（いちばん近い・先に出された方）か魔物がいないか確かめ、いたら止まって戦う。
+            // soldierMoved は止まったマスまでの1回（城に着いたら to は laneLength）
+            let speed = s.speed.max(0) as usize;
+            let mut steps = 0usize;
+            let mut reached = false;
+            let mut monster: Option<String> = None;
+            while let Some(cur) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() {
+                let from = cur.position;
+                let mut pos = cur.position;
+                let mut opponent = self.find_clash_target(pid, &cur, pos);
+                monster = if opponent.is_some() { None } else { self.find_monster_near(pid, &cur, pos) };
+                let mut moved = 0usize;
+                while opponent.is_none() && monster.is_none() && steps < speed {
+                    pos += 1;
+                    steps += 1;
+                    moved += 1;
+                    if pos >= lane_len {
+                        break;
+                    }
+                    opponent = self.find_clash_target(pid, &cur, pos);
+                    if opponent.is_none() {
+                        monster = self.find_monster_near(pid, &cur, pos);
+                    }
                 }
-                let Some(cur) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() else {
-                    break;
-                };
-                let next_pos = cur.position + 1;
-                if next_pos >= lane_len {
-                    // Reached enemy castle
-                    let from = cur.position;
+                reached = pos >= lane_len;
+                if moved > 0 {
+                    if let Some(sm) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
+                        sm.position = pos.min(lane_len);
+                    }
                     self.events.push(GameEvent::SoldierMoved {
                         player_id: pid.into(),
                         soldier_id: sid.clone(),
                         road_id: cur.road_id.clone(),
                         from,
-                        to: lane_len,
+                        to: if reached { lane_len } else { pos },
                         cause: None,
                     });
-                    let dmg = cur.attack * self.config.rules.soldier_castle_damage_multiplier;
-                    self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
-                    self.damage_castle(&cur.target_id, dmg, "soldier");
-                    self.events.push(GameEvent::SoldierDestroyed {
-                        player_id: pid.into(),
-                        soldier_id: sid.clone(),
-                        reason: "reachedCastle".into(),
-                    });
+                }
+                let Some((opp_id, opp_sid)) = opponent else {
+                    break;
+                };
+                let road_sq = self.to_road_square(pid, &cur.road_id, pos);
+                self.clash_soldiers(pid, &sid, &opp_id, &opp_sid, &cur.road_id, road_sq);
+                let opp_dead = !self.players[&opp_id].soldiers.iter().any(|x| x.soldier_id == opp_sid);
+                let me_alive = self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid);
+                if !(self.config.rules.advance_after_win && opp_dead && me_alive && steps < speed) {
                     break;
                 }
-
-                // Move 1 square
-                if let Some(sm) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
-                    sm.position = next_pos;
-                }
-                self.events.push(GameEvent::SoldierMoved {
-                    player_id: pid.into(),
-                    soldier_id: sid.clone(),
-                    road_id: cur.road_id.clone(),
-                    from: cur.position,
-                    to: next_pos,
-                    cause: None,
-                });
-
-                // Check clash with enemy soldier on same road & opposite square (unless ninja)
-                let road_sq = self.to_road_square(pid, &cur.road_id, next_pos);
-                if cur.role.as_deref() != Some("ninja") {
-                    if let Some((opp_id, opp_sid)) = self.find_enemy_soldier_at(&cur.target_id, &cur.road_id, road_sq) {
-                        self.clash_soldiers(pid, &sid, &opp_id, &opp_sid, &cur.road_id, road_sq);
-                        if !self.config.rules.advance_after_win || !self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid) {
-                            break;
-                        }
-                    }
-                }
-
-                // Check monster on this road & square
-                if let Some(mid) = self.monsters.iter().find(|m| m.road_id == cur.road_id && m.square == road_sq).map(|m| m.monster_id.clone()) {
+            }
+            if let Some(mid) = monster {
+                if self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid) {
                     let atk = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).map(|x| x.attack).unwrap_or(0);
                     let mon_atk = self.monsters.iter().find(|m| m.monster_id == mid).map(|m| m.attack).unwrap_or(0);
                     self.damage_monster(&mid, atk, pid);
                     self.damage_soldier(pid, &sid, mon_atk, "fight");
-                    break;
                 }
+                continue;
             }
+            if !reached {
+                continue;
+            }
+            let Some(cur) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() else {
+                continue;
+            };
+            let dmg = cur.attack * self.config.rules.soldier_castle_damage_multiplier;
+            self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
+            self.damage_castle(&cur.target_id, dmg, "soldier");
+            self.events.push(GameEvent::SoldierDestroyed {
+                player_id: pid.into(),
+                soldier_id: sid.clone(),
+                reason: "reachedCastle".into(),
+            });
+            // 城が落ちた瞬間に止める（残りの兵士は動かさない）
+            self.check_game_over();
         }
     }
 
-    fn resolve_ranged_shot(&mut self, pid: &str, s: &Soldier) {
+    /// 弓兵・魔法使い：自分のターンごとに残りが1減り、0で帰る（soldierDestroyed の reason は returned）
+    fn tick_stay(&mut self, pid: &str, sid: &str) {
+        let Some(left) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).and_then(|x| x.stay_left) else {
+            return;
+        };
+        let nl = left - 1;
+        if nl <= 0 {
+            self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
+            self.events.push(GameEvent::SoldierDestroyed {
+                player_id: pid.into(),
+                soldier_id: sid.into(),
+                reason: "returned".into(),
+            });
+        } else if let Some(sm) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
+            sm.stay_left = Some(nl);
+        }
+    }
+
+    /// 進む兵士が戦う相手：同じ道の、狙った相手の見える兵士のうち、同じマスか1つ先にいるもの（同じなら先に出された方）
+    fn find_clash_target(&self, pid: &str, s: &Soldier, pos: usize) -> Option<(String, String)> {
+        if s.role.as_deref() == Some("ninja") {
+            return None;
+        }
+        let last = self.roads.iter().find(|r| r.road_id == s.road_id)?.length.saturating_sub(1);
+        let num = |id: &str| id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().unwrap_or(u32::MAX);
         let tid = &s.target_id;
-        let opp_soldiers: Vec<String> = self.players[tid]
+        let _ = pid;
+        self.players[tid]
             .soldiers
             .iter()
             .filter(|e| e.road_id == s.road_id && e.role.as_deref() != Some("ninja"))
-            .map(|e| e.soldier_id.clone())
+            .map(|e| (last.saturating_sub(e.position), e))
+            .filter(|(q, _)| *q >= pos && *q <= pos + 1)
+            .min_by_key(|(_, e)| num(&e.soldier_id))
+            .map(|(_, e)| (tid.clone(), e.soldier_id.clone()))
+    }
+
+    /// 進む兵士の、同じマスか1つ先にいる魔物
+    fn find_monster_near(&self, pid: &str, s: &Soldier, pos: usize) -> Option<String> {
+        let road = self.roads.iter().find(|r| r.road_id == s.road_id)?;
+        let last = road.length.saturating_sub(1);
+        self.monsters
+            .iter()
+            .filter(|m| m.road_id == s.road_id)
+            .find(|m| {
+                let q = if road.players[0] == pid { m.square } else { last.saturating_sub(m.square) };
+                q == pos || q == pos + 1
+            })
+            .map(|m| m.monster_id.clone())
+    }
+
+    /// 弓兵・魔法使い：動かずに撃つ。自分のマスから range マス先までの、相手の兵士（いちばん近い1体。
+    /// 同じ近さなら先に出された方）→ 魔物 →（魔法使いだけ）狙った相手の城 の順に1つを撃つ（JS の Game.js の shoot と同じ。前は射程を見ず、道のどこにいても撃っていた）
+    fn resolve_ranged_shot(&mut self, pid: &str, s: &Soldier) {
+        let tid = s.target_id.clone();
+        let Some(road) = self.roads.iter().find(|r| r.road_id == s.road_id).cloned() else {
+            return;
+        };
+        let last = road.length.saturating_sub(1);
+        let here = s.position;
+        let range = s.range.max(1) as usize;
+        let in_range = |q: usize| q >= here && q <= here + range;
+        let num = |id: &str| id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().unwrap_or(u32::MAX);
+        let mut foes: Vec<(usize, u32, String, Option<String>)> = self.players[&tid]
+            .soldiers
+            .iter()
+            .filter(|e| e.road_id == s.road_id && e.role.as_deref() != Some("ninja"))
+            .map(|e| (last.saturating_sub(e.position), num(&e.soldier_id), e.soldier_id.clone(), e.element.clone()))
+            .filter(|(q, ..)| in_range(*q))
             .collect();
-        if let Some(target_sid) = opp_soldiers.first() {
+        foes.sort_by_key(|(q, n, ..)| (*q, *n));
+        if let Some((_, _, target_sid, target_el)) = foes.into_iter().next() {
+            let bonus = match (s.element.as_deref(), target_el.as_deref()) {
+                (Some(a), Some(d)) if beats_element(a, d) => self.config.rules.element_bonus,
+                _ => 0,
+            };
+            let amount = s.attack + bonus;
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
-                amount: s.attack,
+                amount,
             });
-            self.damage_soldier(tid, target_sid, s.attack, "shot");
-        } else if let Some(mid) = self.monsters.iter().find(|m| m.road_id == s.road_id).map(|m| m.monster_id.clone()) {
+            self.damage_soldier(&tid, &target_sid, amount, "shot");
+            return;
+        }
+        let to_pos = |sq: usize| if road.players[0] == pid { sq } else { last.saturating_sub(sq) };
+        if let Some(mid) = self
+            .monsters
+            .iter()
+            .find(|m| m.road_id == s.road_id && in_range(to_pos(m.square)))
+            .map(|m| m.monster_id.clone())
+        {
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
@@ -2017,8 +2101,9 @@ impl Game {
                 soldier_id: s.soldier_id.clone(),
                 amount: s.attack,
             });
-            self.damage_castle(tid, s.attack, "soldier");
+            self.damage_castle(&tid, s.attack, "soldier");
         }
+        // 撃つ相手がいなければ、撃たずに待つ
     }
 
     fn clash_soldiers(&mut self, att_pid: &str, att_sid: &str, def_pid: &str, def_sid: &str, road_id: &str, square: usize) {
@@ -2282,23 +2367,6 @@ impl Game {
         } else {
             r.length.saturating_sub(1).saturating_sub(pos)
         }
-    }
-
-    fn find_enemy_soldier_at(&self, opp_id: &str, road_id: &str, road_sq: usize) -> Option<(String, String)> {
-        let r = self.roads.iter().find(|x| x.road_id == road_id)?;
-        for s in &self.players[opp_id].soldiers {
-            if s.road_id == road_id && s.role.as_deref() != Some("ninja") {
-                let sq = if r.players[0] == opp_id {
-                    s.position
-                } else {
-                    r.length.saturating_sub(1).saturating_sub(s.position)
-                };
-                if sq == road_sq {
-                    return Some((opp_id.to_string(), s.soldier_id.clone()));
-                }
-            }
-        }
-        None
     }
 
     fn first_enemy_of(&self, pid: &str) -> String {
