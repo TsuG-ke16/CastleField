@@ -735,7 +735,8 @@ pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req
             v["expiresAt"] = json!(i.at + INVITE_TTL_MS);
             out.push(v);
         }
-        Ok(json!({ "invites": out }))
+        // 届いているフレンド申請の数（メニューのバッジ用。招待と一緒にときどき読む）
+        Ok(json!({ "invites": out, "incomingRequests": mine.incoming.len() }))
     })
 }
 

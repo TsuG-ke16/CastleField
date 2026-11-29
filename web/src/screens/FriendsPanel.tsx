@@ -118,7 +118,7 @@ function dateLabel(at?: number): string | undefined {
 }
 
 export function FriendsPanel({ onBack }: { onBack: () => void }) {
-  const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame, prepareFriendRoom } = useAppStore();
+  const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame, prepareFriendRoom, setFriendRequestCount } = useAppStore();
   const [list, setList] = useState<FriendList>(EMPTY);
   const [settings, setSettings] = useState<FriendSettings | null>(null);
   const [myCode, setMyCode] = useState<string | null>(null);
@@ -135,11 +135,12 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
     const r = await friendsApi.list(onlineServerUrl, playerName);
     if (r.ok) {
       setList({ friends: r.friends, incoming: r.incoming, outgoing: r.outgoing, blocked: r.blocked });
+      setFriendRequestCount(r.incoming.length);
       if (r.settings) setSettings(r.settings);
     }
     else setNote(r.reason);
     return r.ok;
-  }, [onlineServerUrl, playerName]);
+  }, [onlineServerUrl, playerName, setFriendRequestCount]);
 
   useEffect(() => {
     let alive = true;

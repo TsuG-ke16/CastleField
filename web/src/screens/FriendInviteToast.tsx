@@ -12,7 +12,7 @@ import { soundManager } from '../audio/soundManager';
 const POLL_MS = 15_000;
 
 export function FriendInviteToast() {
-  const { onlineServerUrl, playerName, inBattle, prepareFriendRoom } = useAppStore();
+  const { onlineServerUrl, playerName, inBattle, prepareFriendRoom, setFriendRequestCount } = useAppStore();
   const [invite, setInvite] = useState<FriendInvite | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -22,12 +22,13 @@ export function FriendInviteToast() {
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     const r = await friendsApi.invites(onlineServerUrl, playerName);
     if (!r.ok) return;
+    setFriendRequestCount(r.incomingRequests ?? 0);
     const next = r.invites[0] ?? null;
     setInvite((cur) => {
       if (next && cur?.inviteId !== next.inviteId) soundManager.play('tap');
       return next;
     });
-  }, [onlineServerUrl, playerName]);
+  }, [onlineServerUrl, playerName, setFriendRequestCount]);
 
   useEffect(() => {
     if (inBattle) return;

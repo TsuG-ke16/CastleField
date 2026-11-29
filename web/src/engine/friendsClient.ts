@@ -113,7 +113,7 @@ export const friendsApi = {
   invite: (s: string | undefined, name: string, targetId: string) =>
     call<{ inviteId: string; passphrase: string; expiresAt: number }>(s, name, '/api/friends/invite', { targetId }),
   /** 自分に届いている招待。呼ぶと自分がオンラインになる */
-  invites: (s: string | undefined, name: string) => call<{ invites: FriendInvite[] }>(s, name, '/api/friends/invites'),
+  invites: (s: string | undefined, name: string) => call<{ invites: FriendInvite[]; incomingRequests?: number }>(s, name, '/api/friends/invites'),
   respondInvite: (s: string | undefined, name: string, inviteId: string, accept: boolean) =>
     call<{ state: 'accepted' | 'declined'; passphrase?: string }>(s, name, '/api/friends/inviteRespond', { inviteId, accept }),
   updateSettings: (s: string | undefined, name: string, settings: Partial<FriendSettings>) =>

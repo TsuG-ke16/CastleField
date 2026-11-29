@@ -60,6 +60,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     disableServerWallet,
     redeemTransferCode,
     onlineServerUrl,
+    friendRequestCount,
   } = useAppStore();
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState<string | null>(null);
@@ -663,7 +664,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       badge: claimableMissions > 0 ? `受取可 ${claimableMissions}件` : undefined,
       action: () => setSubPage('missions'),
     },
-    { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', action: () => setSubPage('friends') },
+    { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', badge: friendRequestCount > 0 ? `申請 ${friendRequestCount}件` : undefined, action: () => setSubPage('friends') },
     { label: '戦績・対戦履歴', desc: `直近のバトル結果とログを確認（${matchHistory.length}件）`, icon: 'mission', action: () => setSubPage('history') },
     { label: '遊び方ガイド', desc: '属性相性と城攻め・合成の基本ルール', icon: 'help', action: () => setSubPage('guide') },
   ];
