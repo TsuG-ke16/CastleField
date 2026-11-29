@@ -209,12 +209,24 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return [];
   }
 
+  private onRejected?: (reason: string) => void;
+
+  /** サーバーに断られた操作の理由を受け取る（画面に出すため。出さないと「押しても何も起きない」になる） */
+  setRejectHandler(fn: (reason: string) => void): void {
+    this.onRejected = fn;
+  }
+
   private fire(method: string, args: unknown[] = []): ActionResult {
     void sendOnlineAction(this.token, method, args, this.serverUrl)
       .then((resp) => {
         if (resp.state) {
           this.emitState(resp.state);
         }
+        // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
+        const top = resp as unknown as { ok?: boolean; reason?: string };
+        const r = resp.result as { ok?: boolean; reason?: string } | undefined;
+        if (r && r.ok === false) this.onRejected?.(r.reason || 'できませんでした');
+        else if (!r && top.ok === false) this.onRejected?.(top.reason || 'できませんでした');
       })
       .catch(() => {
         // 回線が切れた：盤面はつなぎ直したときに届く
