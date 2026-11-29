@@ -1,5 +1,93 @@
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+/// JSON のオブジェクト。キーは書かれた順のまま持つ（JS の Object と同じ）。
+/// デッキの `{ 種類: 枚数 }` の順で山札を作るので、辞書順にすると JS と山札の並びが変わってしまう。
+/// 同じキーをもう一度入れたら、元の位置のまま値だけ替える（JSON.parse と同じ）。比べるときは順を見ない
+#[derive(Debug, Clone, Default)]
+pub struct JsonMap(Vec<(String, JsonValue)>);
+
+impl JsonMap {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn get(&self, key: &str) -> Option<&JsonValue> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut JsonValue> {
+        self.0.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.0.iter().any(|(k, _)| k == key)
+    }
+
+    pub fn insert(&mut self, key: String, value: JsonValue) -> Option<JsonValue> {
+        if let Some(slot) = self.get_mut(&key) {
+            return Some(std::mem::replace(slot, value));
+        }
+        self.0.push((key, value));
+        None
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<JsonValue> {
+        let i = self.0.iter().position(|(k, _)| k == key)?;
+        Some(self.0.remove(i).1)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &JsonValue)> {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().map(|(k, _)| k)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &JsonValue> {
+        self.0.iter().map(|(_, v)| v)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl PartialEq for JsonMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
+    }
+}
+
+impl<'a> IntoIterator for &'a JsonMap {
+    type Item = (&'a String, &'a JsonValue);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (String, JsonValue)>, fn(&'a (String, JsonValue)) -> (&'a String, &'a JsonValue)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+}
+
+impl IntoIterator for JsonMap {
+    type Item = (String, JsonValue);
+    type IntoIter = std::vec::IntoIter<(String, JsonValue)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl FromIterator<(String, JsonValue)> for JsonMap {
+    fn from_iter<I: IntoIterator<Item = (String, JsonValue)>>(iter: I) -> Self {
+        let mut m = JsonMap::new();
+        for (k, v) in iter {
+            m.insert(k, v);
+        }
+        m
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonValue {
@@ -8,7 +96,7 @@ pub enum JsonValue {
     Number(f64),
     String(String),
     Array(Vec<JsonValue>),
-    Object(BTreeMap<String, JsonValue>),
+    Object(JsonMap),
 }
 
 impl JsonValue {
@@ -59,7 +147,7 @@ impl JsonValue {
         }
     }
 
-    pub fn as_object(&self) -> Option<&BTreeMap<String, JsonValue>> {
+    pub fn as_object(&self) -> Option<&JsonMap> {
         match self {
             JsonValue::Object(m) => Some(m),
             _ => None,
@@ -138,7 +226,7 @@ fn write_escaped_str(out: &mut String, s: &str) {
 }
 
 pub fn obj(pairs: Vec<(&str, JsonValue)>) -> JsonValue {
-    let mut map = BTreeMap::new();
+    let mut map = JsonMap::new();
     for (k, v) in pairs {
         map.insert(k.to_string(), v);
     }
@@ -349,7 +437,7 @@ impl<'a> Parser<'a> {
 
     fn parse_object(&mut self) -> Result<JsonValue, String> {
         self.next();
-        let mut map = BTreeMap::new();
+        let mut map = JsonMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.next();
@@ -371,5 +459,22 @@ impl<'a> Parser<'a> {
                 _ => return Err(format!("expected ',' or '}}' at {}", self.pos)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn objects_keep_key_order_like_js() {
+        let v = parse_json(r#"{"wall":2,"infantry":4,"archer":1,"infantry":5}"#).unwrap();
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        // 書かれた順のまま。同じキーは元の位置で値だけ替わる（JSON.parse と同じ）
+        assert_eq!(keys, ["wall", "infantry", "archer"]);
+        assert_eq!(v.get("infantry").and_then(|x| x.as_i64()), Some(5));
+        assert_eq!(v.to_json_string(), r#"{"wall":2,"infantry":5,"archer":1}"#);
+        // 比べるときは順を見ない
+        assert_eq!(v, parse_json(r#"{"archer":1,"infantry":5,"wall":2}"#).unwrap());
     }
 }

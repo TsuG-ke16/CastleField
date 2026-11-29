@@ -320,17 +320,18 @@ impl CastleDef {
 #[derive(Debug, Clone)]
 pub struct DeckDef {
     pub name: String,
-    pub cards: BTreeMap<String, u32>,
+    /// デッキに入れるカードと枚数。`data/decks.json` に書かれた順（JS と同じ順で山札を作るため）
+    pub cards: Vec<(String, u32)>,
     pub cost_deck: bool,
 }
 
 impl DeckDef {
     pub fn from_json(v: &JsonValue) -> Result<Self, String> {
-        let mut cards = BTreeMap::new();
+        let mut cards = Vec::new();
         if let Some(m) = v.get("cards").and_then(|x| x.as_object()) {
             for (k, cnt) in m {
                 if let Some(n) = cnt.as_u32() {
-                    cards.insert(k.clone(), n);
+                    cards.push((k.clone(), n));
                 }
             }
         }

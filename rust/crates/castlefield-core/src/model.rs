@@ -285,7 +285,7 @@ pub struct GameStateView {
 
 impl GameStateView {
     pub fn to_json(&self) -> JsonValue {
-        let mut pmap = BTreeMap::new();
+        let mut pmap = crate::json::JsonMap::new();
         for (pid, pv) in &self.players {
             pmap.insert(pid.clone(), pv.to_json());
         }
