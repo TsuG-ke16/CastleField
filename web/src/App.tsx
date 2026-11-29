@@ -6,6 +6,7 @@ import { soundManager } from './audio/soundManager';
 import { TopBar, BottomNav } from './components/nav/NavChrome';
 import { HomeBackdrop } from './scene3d/HomeBackdrop';
 import { HomeScreen } from './screens/HomeScreen';
+import { useFriendsBadge } from './screens/useFriendsBadge';
 import { PaintedIcon } from './components/ui/PaintedIcon';
 import { ParchmentSheet } from './components/ui/Surfaces';
 import { GameButton, RoundButton } from './components/ui/GameButton';
@@ -17,6 +18,7 @@ const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ defa
 const GachaScreen = lazy(() => import('./screens/GachaScreen').then((m) => ({ default: m.GachaScreen })));
 const ShopScreen = lazy(() => import('./screens/ShopScreen').then((m) => ({ default: m.ShopScreen })));
 const MenuScreen = lazy(() => import('./screens/MenuScreen').then((m) => ({ default: m.MenuScreen })));
+const FriendsScreen = lazy(() => import('./screens/FriendsScreen').then((m) => ({ default: m.FriendsScreen })));
 const SkillTreeScreen = lazy(() => import('./screens/SkillTreeScreen').then((m) => ({ default: m.SkillTreeScreen })));
 
 const TAB_BACKDROPS: Partial<Record<'deck' | 'gacha' | 'shop' | 'menu', { src: string; alt: string; veil: string }>> = {
@@ -132,6 +134,12 @@ export function App() {
     setSelectedStageId,
   } = useAppStore();
   const [skillTreeOpen, setSkillTreeOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  useFriendsBadge(friendsOpen);
+  // ドックで別のタブへ移ったら、フレンド画面は閉じる
+  useEffect(() => {
+    setFriendsOpen(false);
+  }, [tab]);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(playerName);
@@ -341,12 +349,18 @@ export function App() {
             {tab === 'deck' && <DeckScreen />}
             {tab === 'gacha' && <GachaScreen />}
             {tab === 'shop' && <ShopScreen />}
-            {tab === 'menu' && <MenuScreen onOpenSkillTree={() => setSkillTreeOpen(true)} />}
+            {tab === 'menu' && <MenuScreen onOpenSkillTree={() => setSkillTreeOpen(true)} onOpenFriends={() => setFriendsOpen(true)} />}
           </Suspense>
         </motion.div>
       </main>
 
       <BottomNav />
+
+      {friendsOpen && (
+        <Suspense fallback={<RouteFallback />}>
+          <FriendsScreen onBack={() => setFriendsOpen(false)} />
+        </Suspense>
+      )}
 
       {skillTreeOpen && (
         <Suspense fallback={<RouteFallback />}>

@@ -24,7 +24,7 @@ const SKIN_SLOT_LABEL: Record<'castle' | 'soldier' | 'back' | 'frame', string> =
   frame: 'フレーム',
 };
 
-export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void }) {
+export function MenuScreen({ onOpenSkillTree, onOpenFriends }: { onOpenSkillTree: () => void; onOpenFriends: () => void }) {
   const {
     quality,
     setQuality,
@@ -59,6 +59,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     disableServerWallet,
     redeemTransferCode,
     onlineServerUrl,
+    friendIncoming,
   } = useAppStore();
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState<string | null>(null);
@@ -649,6 +650,13 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   }
 
   const menuRows: Array<{ label: string; desc: string; icon: PaintedIconName; badge?: string; action: () => void }> = [
+    {
+      label: 'フレンド',
+      desc: '申請・検索・ブロック・フレンドコード',
+      icon: 'friend',
+      badge: friendIncoming > 0 ? `申請 ${friendIncoming}件` : undefined,
+      action: onOpenFriends,
+    },
     { label: 'スキン装備', desc: '持っている見た目を城や兵士に装備する', icon: 'skin', action: () => setSubPage('skins') },
     { label: 'スキル作戦図（200種）', desc: 'クラシックモードのスキルツリーを編集', icon: 'crown', action: onOpenSkillTree },
     {

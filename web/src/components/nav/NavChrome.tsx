@@ -60,14 +60,14 @@ export function TopBar({
 }
 
 export function BottomNav() {
-  const { tab, setTab, data, stats, ownedSkins, unlockedSkills, claimedMissions } = useAppStore();
+  const { tab, setTab, data, stats, ownedSkins, unlockedSkills, claimedMissions, friendIncoming } = useAppStore();
   const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
 
   return (
     <nav className={styles.bottomDock} aria-label="メインナビゲーション">
       {NAV_ITEMS.map((item) => {
         const active = tab === item.id;
-        const badgeCount = item.id === 'menu' ? claimableMissions : 0;
+        const badgeCount = item.id === 'menu' ? claimableMissions + friendIncoming : 0;
         return (
           <button
             key={item.id}
@@ -79,7 +79,7 @@ export function BottomNav() {
             <PaintedIcon name={item.icon} size={24} />
             <span>{item.label}</span>
             {badgeCount > 0 && (
-              <span className={styles.badge} aria-label={`受取可能な報酬 ${badgeCount}件`}>
+              <span className={styles.badge} aria-label={`未確認のお知らせ ${badgeCount}件`}>
                 {badgeCount}
               </span>
             )}

@@ -276,6 +276,9 @@ interface AppStoreState {
   startRankedBattle: (ticket: RankedTicket) => void;
   setRankedSummary: (summary: RankedSummary | null) => void;
   setRankedLobbyRequested: (open: boolean) => void;
+  /** 未処理のフレンド申請（受信）の数。メニューのバッジに出す */
+  friendIncoming: number;
+  setFriendIncoming: (n: number) => void;
   spendCoinsAndRollGacha: (count: 1 | 10) => GachaRecord[] | null;
   buyShopItem: (itemId: string, price: number, usePoints?: boolean) => boolean;
   /** シーズン報酬などで受け取った品を所持品に入れる */
@@ -562,6 +565,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
     setRankedSummary: (rankedSummary) => set({ rankedSummary }),
     setRankedLobbyRequested: (rankedLobbyRequested) => set({ rankedLobbyRequested }),
+    friendIncoming: 0,
+    setFriendIncoming: (friendIncoming) => set({ friendIncoming }),
     exitBattle: () => {
       soundManager.play('tap');
       set({ inBattle: false, tab: 'battle', rankedTicket: null });

@@ -132,6 +132,11 @@ function saveIdentity(id: RankedIdentity | null): void {
   }
 }
 
+/** 保存済みのゲストを忘れる（サーバーが本人を知らないときの作り直し用） */
+export function forgetIdentity(): void {
+  saveIdentity(null);
+}
+
 async function postJson<T>(serverUrl: string | undefined, path: string, body: unknown): Promise<{ status: number; json: T }> {
   const res = await fetch(`${base(serverUrl)}${path}`, {
     method: 'POST',
