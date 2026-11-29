@@ -130,6 +130,10 @@ pub struct RulesDef {
     pub mulligan: bool,
     pub overdrive_hp_ratio: Option<f64>,
     pub overdrive_attack: Option<i32>,
+    /// 夜が続く周回の数（JS の nightRounds。既定2）・昼のとき周回の始めに夜になる確率（既定0）・夜になりはじめる周回（既定2）
+    pub night_rounds: i32,
+    pub night_chance: f64,
+    pub night_first_round: i32,
     pub mp_per_turn: Option<i32>,
     pub mp_all_cards: bool,
 }
@@ -173,6 +177,9 @@ impl Default for RulesDef {
             mulligan: false,
             overdrive_hp_ratio: None,
             overdrive_attack: None,
+            night_rounds: 2,
+            night_chance: 0.0,
+            night_first_round: 2,
             mp_per_turn: None,
             mp_all_cards: false,
         }
@@ -219,6 +226,9 @@ impl RulesDef {
             mulligan: opt_bool(v, "mulligan").unwrap_or(d.mulligan),
             overdrive_hp_ratio: opt_f64(v, "overdriveHpRatio"),
             overdrive_attack: opt_i32(v, "overdriveAttack"),
+            night_rounds: opt_i32(v, "nightRounds").unwrap_or(d.night_rounds),
+            night_chance: opt_f64(v, "nightChance").unwrap_or(d.night_chance),
+            night_first_round: opt_i32(v, "nightFirstRound").unwrap_or(d.night_first_round),
             mp_per_turn: opt_i32(v, "mpPerTurn"),
             mp_all_cards: opt_bool(v, "mpAllCards").unwrap_or(d.mp_all_cards),
         }

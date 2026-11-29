@@ -123,6 +123,7 @@ function runPair(a, b, maxSteps = 300) {
 
 // 一致している組み合わせ（食い違いを直したら、ここに足す）
 const PAIRS = [
+  ['infantry', 'chainBlast'], ['knight', 'chainBlast'], ['infantry', 'moonrise'],
   ['infantry', 'infantry'], ['knight', 'spearman'], ['cavalry', 'scout'], ['hero', 'heavy'], ['giant', 'frostBreath'],
   ['archer', 'infantry'], ['apprenticeArcher', 'knight'], ['mage', 'heavy'], ['mage', 'cavalry'],
   ['infantry', 'fireball'], ['infantry', 'thunder'], ['infantry', 'bolt'], ['infantry', 'bigThunder'], ['infantry', 'heal'],

@@ -20,6 +20,8 @@ struct PendingDefense {
     spell_type: Option<String>,
     attacker_soldier_id: Option<String>,
     soldier_ids: Vec<String>,
+    /// soldier_ids ごとのダメージ（空なら全員 amount。チェーン・ブラストのまわりは半分）
+    soldier_amounts: Vec<i32>,
     can_reflect: bool,
     can_decoy: bool,
 }
@@ -81,6 +83,8 @@ pub struct Game {
     winner: Option<String>,
     stage: String,
     time: String,
+    /// 夜の残りの周回（昼なら0）
+    night_rounds_left: i32,
     weather: Option<WeatherView>,
     pending_defense: Option<PendingDefense>,
     next_card_seq: u32,
@@ -259,6 +263,7 @@ impl Game {
             winner: None,
             stage,
             time: "day".into(),
+            night_rounds_left: 0,
             weather: None,
             pending_defense: None,
             next_card_seq,
@@ -892,8 +897,9 @@ impl Game {
         if def_state.kind == "castle" {
             self.damage_castle(&def_state.defender_id, def_state.amount, &def_state.source_kind);
         } else {
-            for sid in &def_state.soldier_ids {
-                self.damage_soldier(&def_state.defender_id, sid, def_state.amount, "spell");
+            for (i, sid) in def_state.soldier_ids.iter().enumerate() {
+                let amt = def_state.soldier_amounts.get(i).copied().unwrap_or(def_state.amount);
+                self.damage_soldier(&def_state.defender_id, sid, amt, "spell");
             }
         }
         self.check_game_over();
@@ -1262,6 +1268,17 @@ impl Game {
 
         if new_round && self.round > 0 {
             self.events.push(GameEvent::RoundStarted { round: self.round });
+            // 夜：周回の始めに残りを1つ減らし、0で昼に。昼なら、確率で夜になる（確率が0なら乱数を使わない。JS の tickNight）
+            if self.time == "night" {
+                self.night_rounds_left -= 1;
+                if self.night_rounds_left <= 0 {
+                    self.time = "day".into();
+                    self.night_rounds_left = 0;
+                }
+            } else if self.round as i32 >= self.config.rules.night_first_round && self.config.rules.night_chance > 0.0 && self.rng.next_f64() < self.config.rules.night_chance {
+                self.time = "night".into();
+                self.night_rounds_left = self.config.rules.night_rounds;
+            }
             self.tick_monsters();
             if self.phase == "gameOver" {
                 return;
@@ -1562,6 +1579,7 @@ impl Game {
                         spell_type: Some(card_type.into()),
                         attacker_soldier_id: None,
                         soldier_ids: sids.clone(),
+                        soldier_amounts: Vec::new(),
                         can_reflect: false,
                         can_decoy: false,
                     });
@@ -1801,9 +1819,59 @@ impl Game {
                 }
             }
             "chainBlast" => {
+                // 狙った兵士に amount、同じ道の前後1マス（同じマスも）と、となりのレーンの同じマスの兵士に半分（切り上げ）。JS と同じ
                 let amt = def.amount.unwrap_or(4);
+                let half = (amt + 1) / 2;
                 let sid = target.soldier_id.clone().unwrap_or_default();
-                self.damage_soldier(&opp_id, &sid, amt, "spell");
+                let owner = self
+                    .player_order
+                    .iter()
+                    .find(|id| self.players[*id].soldiers.iter().any(|x| x.soldier_id == sid))
+                    .cloned()
+                    .unwrap_or(opp_id.clone());
+                let mut ids = vec![sid.clone()];
+                let mut amounts = vec![amt];
+                if let Some(center) = self.players[&owner].soldiers.iter().find(|x| x.soldier_id == sid).cloned() {
+                    let road = self.roads.iter().find(|r| r.road_id == center.road_id).cloned();
+                    let sq = self.to_road_square(&owner, &center.road_id, center.position) as i64;
+                    for x in self.players[&owner].soldiers.iter().filter(|x| x.soldier_id != sid && x.role.as_deref() != Some("ninja")) {
+                        let Some(r) = self.roads.iter().find(|r| r.road_id == x.road_id) else { continue };
+                        let xsq = self.to_road_square(&owner, &x.road_id, x.position) as i64;
+                        let same_road = r.road_id == center.road_id && (xsq - sq).abs() <= 1;
+                        let next_lane = road.as_ref().is_some_and(|c| c.players == r.players && (c.lane as i64 - r.lane as i64).abs() == 1) && xsq == sq;
+                        if same_road || next_lane {
+                            ids.push(x.soldier_id.clone());
+                            amounts.push(half);
+                        }
+                    }
+                }
+                if self.config.rules.defense_reaction && self.has_usable_defense_for_kind(&owner, "soldiers", false, false) {
+                    self.phase = "defend".into();
+                    self.pending_defense = Some(PendingDefense {
+                        defender_id: owner.clone(),
+                        attacker_id: pid.into(),
+                        kind: "soldiers".into(),
+                        amount: amt,
+                        source_kind: "spell".into(),
+                        spell_type: Some(card_type.into()),
+                        attacker_soldier_id: None,
+                        soldier_ids: ids.clone(),
+                        soldier_amounts: amounts,
+                        can_reflect: false,
+                        can_decoy: false,
+                    });
+                    self.events.push(GameEvent::DefenseRequested {
+                        defender_id: owner,
+                        attacker_id: pid.into(),
+                        kind: "soldiers".into(),
+                        amount: amt,
+                        soldier_ids: Some(ids),
+                    });
+                } else {
+                    for (i, id) in ids.iter().enumerate() {
+                        self.damage_soldier(&owner, id, amounts[i], "spell");
+                    }
+                }
             }
             "purifyFlare" => {
                 // 対象は自分なので、相手は別に求める
@@ -1826,6 +1894,8 @@ impl Game {
             }
             "setTime" => {
                 self.time = def.time.clone().unwrap_or_else(|| "day".into());
+                // 夜は nightRounds 周続く（JS の setTime と同じ）。昼に戻すときは0
+                self.night_rounds_left = if self.time == "night" { self.config.rules.night_rounds } else { 0 };
             }
             "changeWeather" => {
                 if let Some(weathers) = &self.config.weather {
@@ -2265,6 +2335,7 @@ impl Game {
                 spell_type,
                 attacker_soldier_id: None,
                 soldier_ids: Vec::new(),
+                soldier_amounts: Vec::new(),
                 can_reflect,
                 can_decoy: false,
             });
@@ -2718,7 +2789,12 @@ fn draw_from_piles(deck: &mut Vec<String>, discard: &mut Vec<String>, rng: &mut 
         deck.append(discard);
         shuffle_vec(deck, rng);
     }
-    deck.pop()
+    // 山札の上（先頭）から引く（JS の Game.js の pile.deck.shift() と同じ。前は末尾から引いていて、同じ種でも引く順が違った）
+    if deck.is_empty() {
+        None
+    } else {
+        Some(deck.remove(0))
+    }
 }
 
 impl RulesDef {

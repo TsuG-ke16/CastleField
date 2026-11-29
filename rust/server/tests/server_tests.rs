@@ -61,14 +61,25 @@ async fn health_room_action_and_economy_persistence_work() {
     assert_eq!(join["playerId"], "p1");
     let token = join["token"].as_str().unwrap().to_string();
 
-    let (st, act) = json_req(
-        &app,
-        "POST",
-        "/api/action",
-        Some(json!({ "token": token, "method": "endTurn", "args": [] })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
+    // 先攻はコイントスで決まる。CPU が先攻なら、CPU の攻撃を防御しないで受けてから自分の番を終える
+    let mut act = json!(null);
+    for _ in 0..20 {
+        let (_, g) = json_req(&app, "POST", "/api/action", Some(json!({ "token": token, "method": "getState", "args": [] }))).await;
+        let method = if g["state"]["phase"] == "defend" { "passDefense" } else { "endTurn" };
+        let (st, a) = json_req(
+            &app,
+            "POST",
+            "/api/action",
+            Some(json!({ "token": token, "method": method, "args": [] })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        act = a;
+        if method == "endTurn" && act["result"]["ok"] == true {
+            break;
+        }
+    }
+    assert_eq!(act["result"]["ok"], true, "{act}");
     assert!(act["state"]["turn"].as_u64().unwrap() >= 3);
 
     // ガチャ・ショップは本人確認が要る（user を名乗るだけでは動かない）
