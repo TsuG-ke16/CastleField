@@ -131,6 +131,9 @@ export function BattleScreen() {
   const [onlineStatus, setOnlineStatus] = useState<OnlineConnStatus | null>(null);
   /** オンラインで、相手の接続が切れているか（サーバーの seatConnection） */
   const [opponentAway, setOpponentAway] = useState(false);
+  /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
+  const [rematchPending, setRematchPending] = useState(false);
+  const [rematchVotes, setRematchVotes] = useState<string[]>([]);
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
@@ -251,6 +254,7 @@ export function BattleScreen() {
               name: playerNameRef.current,
               onStatus: (st: OnlineConnStatus) => !cancelled && setOnlineStatus(st),
               onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
+              onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
             };
             const online = resume
               ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
@@ -462,6 +466,18 @@ export function BattleScreen() {
     reportMatchReward,
     recordMatchResult,
   ]);
+
+  // 合言葉の部屋の「もう1回」：新しい試合の盤面が届いたら、同じ席につなぎ直して画面を作り直す
+  useEffect(() => {
+    if (!rematchPending || !gameState || gameState.phase === 'gameOver') return;
+    const online = adapterRef.current;
+    if (online instanceof OnlineEngineAdapter) {
+      useAppStore.setState({ casualResume: { token: online.roomToken, playerId: online.seatId, state: gameState } });
+    }
+    setRematchPending(false);
+    setRematchVotes([]);
+    setMatchSeed(Date.now());
+  }, [rematchPending, gameState]);
 
   // 合言葉の部屋の試合が終わったら、読み直してもつなぎ直さない
   useEffect(() => {
@@ -1821,8 +1837,20 @@ export function BattleScreen() {
               setRankedLobbyRequested(true);
               return;
             }
+            // 合言葉の部屋は、サーバーに「もう1回」を送り、相手も押すまで待つ（同じ部屋・同じ席で新しい試合）
+            if (playMode === 'casual' && adapterRef.current instanceof OnlineEngineAdapter) {
+              adapterRef.current.rematch();
+              setRematchPending(true);
+              return;
+            }
             setMatchSeed(Date.now());
           }}
+          rematchPending={rematchPending}
+          rematchNote={
+            playMode === 'casual' && !rematchPending && rematchVotes.some((v) => v !== activeSide)
+              ? '相手が「もう1回」を押しました'
+              : null
+          }
           rematchLabel={playMode === 'ranked' ? '次の相手を探す' : undefined}
           rankedChange={playMode === 'ranked' ? rankedChange : undefined}
           coinReward={
