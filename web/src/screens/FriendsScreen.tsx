@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useAppStore } from '../stores/useAppStore';
 import {
   FRIEND_LIMITS,
+  FriendsAuthError,
+  friendIdentityState,
   friendsApi,
-  hasFriendIdentity,
   registerGuest,
   type BlockedEntry,
   type FriendEntry,
@@ -14,19 +15,25 @@ import {
 import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { FRIENDS_POLL_MS } from './useFriendsBadge';
+import { SEARCH_MAX, charLength, createArmer, createLatestGate, escapeShouldClose, reconcileResults } from './friendsLogic';
 import styles from './FriendsScreen.module.css';
 
 type Tab = 'friends' | 'requests' | 'search';
-type Phase = 'noIdentity' | 'loading' | 'ready' | 'error';
+/** noIdentity: 登録なし／otherServer: 別サーバー用の鍵／rejected: サーバーが本人を知らない（403） */
+type Phase = 'noIdentity' | 'otherServer' | 'rejected' | 'loading' | 'ready' | 'error';
 type Notice = { text: string; tone: 'ok' | 'error' } | null;
 /** 確認待ちの操作（解除・ブロックは、1回目のタップでここに入り、2回目で実行する） */
-type Armed = { kind: 'remove' | 'block'; userId: string } | null;
+type Armed = { kind: 'remove' | 'block'; userId: string };
 
 const ARM_MS = 5000;
-const SEARCH_MAX = 16;
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function initialPhase(serverUrl: string): Phase {
+  const s = friendIdentityState(serverUrl);
+  return s === 'ok' ? 'loading' : s === 'otherServer' ? 'otherServer' : 'noIdentity';
 }
 
 /** フレンド画面：自分のフレンドコード・フレンド一覧・申請・検索・ブロック（サーバー：docs/v2-redesign/09-friends.md） */
@@ -35,7 +42,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
   const serverUrl = useAppStore((s) => s.onlineServerUrl);
   const setFriendIncoming = useAppStore((s) => s.setFriendIncoming);
 
-  const [phase, setPhase] = useState<Phase>(() => (hasFriendIdentity(serverUrl) ? 'loading' : 'noIdentity'));
+  const [phase, setPhase] = useState<Phase>(() => initialPhase(serverUrl));
   const [fatal, setFatal] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState<'none' | 'done' | 'failed'>('none');
@@ -43,14 +50,17 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<Tab>('friends');
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [armed, setArmed] = useState<Armed>(null);
+  const [armed, setArmed] = useState<Armed | null>(null);
+  const [restartArmed, setRestartArmed] = useState(false);
   const [showBlocked, setShowBlocked] = useState(false);
   const [query, setQuery] = useState('');
   const [searched, setSearched] = useState<string | null>(null);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const aliveRef = useRef(true);
-  const armTimer = useRef<number | null>(null);
+  // 二重送信の判定は state ではなく ref（同じ描画の中で2回押されても止める）
+  const busyRef = useRef(false);
+  const gate = useRef(createLatestGate());
+  const armer = useRef(createArmer<Armed>(ARM_MS, setArmed));
   const noticeTimer = useRef<number | null>(null);
   const copyTimer = useRef<number | null>(null);
 
@@ -65,12 +75,28 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
     noticeTimer.current = window.setTimeout(() => setNotice(null), 4200);
   }, []);
 
-  /** 一覧を読み直す。first のときは失敗を画面全体のエラーにし、それ以外は帯で知らせる（今の表示は残す） */
+  /** 本人確認の問題は画面全体で案内する（勝手に登録し直さない）。それ以外は first なら全体のエラー、そうでなければ帯 */
+  const handleError = useCallback(
+    (e: unknown, first: boolean) => {
+      if (e instanceof FriendsAuthError) {
+        setFatal(e.message);
+        setRestartArmed(false);
+        setPhase(e.kind);
+      } else if (first) {
+        setFatal(errText(e));
+        setPhase('error');
+      } else flash(errText(e), 'error');
+    },
+    [flash]
+  );
+
+  /** 一覧を読み直す。連番で、最後に送った読み込みの結果だけを反映する（古い応答で上書きしない） */
   const refresh = useCallback(
     async (first = false) => {
+      const isCurrent = gate.current.begin();
       try {
-        const [l, c] = await Promise.all([friendsApi.list(serverUrl, playerName), first ? friendsApi.code(serverUrl, playerName) : null]);
-        if (!aliveRef.current) return;
+        const [l, c] = await Promise.all([friendsApi.list(serverUrl), first ? friendsApi.code(serverUrl) : null]);
+        if (!isCurrent()) return;
         if (!l.ok) {
           if (first) {
             setFatal(l.reason || '読み込めませんでした');
@@ -79,6 +105,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
           return;
         }
         setList(l);
+        setResults((prev) => reconcileResults(prev, l));
         setFriendIncoming((l.incoming ?? []).length);
         if (c) {
           if (c.ok && c.code) setCode(c.code);
@@ -86,14 +113,11 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
         }
         if (first) setPhase('ready');
       } catch (e) {
-        if (!aliveRef.current) return;
-        if (first) {
-          setFatal(errText(e));
-          setPhase('error');
-        } else flash(errText(e), 'error');
+        if (!isCurrent()) return;
+        handleError(e, first);
       }
     },
-    [serverUrl, playerName, flash, setFriendIncoming]
+    [serverUrl, flash, setFriendIncoming, handleError]
   );
 
   const load = useCallback(() => {
@@ -103,11 +127,14 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
   }, [refresh]);
 
   useEffect(() => {
-    aliveRef.current = true;
-    if (hasFriendIdentity(serverUrl)) void refresh(true);
+    const g = gate.current;
+    const a = armer.current;
+    g.revive();
+    if (friendIdentityState(serverUrl) === 'ok') void refresh(true);
     return () => {
-      aliveRef.current = false;
-      for (const t of [armTimer, noticeTimer, copyTimer]) if (t.current !== null) window.clearTimeout(t.current);
+      g.dispose();
+      a.dispose();
+      for (const t of [noticeTimer, copyTimer]) if (t.current !== null) window.clearTimeout(t.current);
     };
     // 開いたときに1回だけ
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,31 +156,30 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onBack();
+      const el = e.target instanceof HTMLElement ? e.target : null;
+      if (escapeShouldClose(e.key, el?.tagName ?? null, el?.isContentEditable ?? false)) onBack();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onBack]);
 
-  const arm = (kind: 'remove' | 'block', userId: string) => {
-    setArmed({ kind, userId });
-    if (armTimer.current !== null) window.clearTimeout(armTimer.current);
-    armTimer.current = window.setTimeout(() => setArmed(null), ARM_MS);
-  };
-  const disarm = () => {
-    setArmed(null);
-    if (armTimer.current !== null) window.clearTimeout(armTimer.current);
-  };
+  const arm = (kind: 'remove' | 'block', userId: string) => armer.current.arm({ kind, userId });
+  const disarm = () => armer.current.cancel();
 
+  /** 「ゲストで始める／始め直す」。押されたときだけ作る（古い鍵は別キーへ退避される） */
   const handleStartGuest = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy('guest');
+    const isCurrent = gate.current.begin();
     try {
       await registerGuest(serverUrl, playerName);
-      if (!aliveRef.current) return;
+      if (!isCurrent()) return;
       load();
     } catch (e) {
       flash(errText(e), 'error');
     } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   };
@@ -185,37 +211,40 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
   };
 
   /** 操作を1つ実行する。成功したら一覧を読み直す。断られたときも、状態が変わっていることがあるので読み直す */
-  const act = async (key: string, run: () => Promise<{ ok: boolean; reason?: string }>, okText: string | ((r: { ok: boolean }) => string), after?: () => void) => {
-    if (busy) return;
+  const act = async (key: string, run: () => Promise<{ ok: boolean; reason?: string }>, okText: () => string, after?: () => void) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(key);
     try {
       const r = await run();
-      if (!aliveRef.current) return;
       if (r.ok) {
-        flash(typeof okText === 'function' ? okText(r) : okText, 'ok');
+        flash(okText(), 'ok');
         after?.();
       } else {
         flash(r.reason || 'できませんでした', 'error');
       }
       await refresh(false);
     } catch (e) {
-      if (aliveRef.current) flash(errText(e), 'error');
+      handleError(e, false);
     } finally {
-      if (aliveRef.current) setBusy(null);
+      busyRef.current = false;
+      setBusy(null);
     }
   };
 
   const doSearch = async (e?: FormEvent) => {
     e?.preventDefault();
     const q = query.trim();
-    if (q.length < 1 || q.length > SEARCH_MAX) {
+    const n = charLength(q);
+    if (n < 1 || n > SEARCH_MAX) {
       flash(`名前かフレンドコードを1〜${SEARCH_MAX}文字で入れてください`, 'error');
       return;
     }
     setSearching(true);
+    const isCurrent = gate.current.begin();
     try {
-      const r = await friendsApi.search(serverUrl, playerName, q);
-      if (!aliveRef.current) return;
+      const r = await friendsApi.search(serverUrl, q);
+      if (!isCurrent()) return;
       if (!r.ok) {
         flash(r.reason || '検索できませんでした', 'error');
         return;
@@ -223,49 +252,35 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
       setResults(r.results ?? []);
       setSearched(q);
     } catch (err) {
-      if (aliveRef.current) flash(errText(err), 'error');
+      if (isCurrent()) handleError(err, false);
     } finally {
-      if (aliveRef.current) setSearching(false);
+      setSearching(false);
     }
   };
 
-  const patchResult = (userId: string, patch: Partial<SearchResult>) =>
-    setResults((prev) => prev.map((x) => (x.userId === userId ? { ...x, ...patch } : x)));
-
-  const sendRequest = (r: SearchResult) =>
-    act(
+  const sendRequest = (r: SearchResult) => {
+    let accepted = false;
+    return act(
       `req:${r.userId}`,
       async () => {
-        const res = await friendsApi.request(serverUrl, playerName, { targetId: r.userId });
-        if (res.ok) patchResult(r.userId, res.state === 'accepted' ? { isFriend: true, request: 'none' } : { request: 'outgoing' });
+        const res = await friendsApi.request(serverUrl, { targetId: r.userId });
+        accepted = res.ok && res.state === 'accepted';
         return res;
       },
-      `${r.name}さんに申請しました`
+      () => (accepted ? `${r.name}さんとフレンドになりました（相手からも申請が届いていました）` : `${r.name}さんに申請しました`)
     );
+  };
 
   const respond = (e: { userId: string; name: string }, accept: boolean) =>
-    act(
-      `res:${e.userId}`,
-      async () => {
-        const res = await friendsApi.respond(serverUrl, playerName, e.userId, accept);
-        if (res.ok) patchResult(e.userId, accept ? { isFriend: true, request: 'none' } : { request: 'none' });
-        return res;
-      },
-      accept ? `${e.name}さんとフレンドになりました` : '申請を断りました'
-    );
+    act(`res:${e.userId}`, () => friendsApi.respond(serverUrl, e.userId, accept), () => (accept ? `${e.name}さんとフレンドになりました` : '申請を断りました'));
 
   const confirmArmed = (name: string) => {
-    if (!armed) return;
-    const { kind, userId } = armed;
-    disarm();
-    if (kind === 'remove') {
-      void act(`rm:${userId}`, () => friendsApi.remove(serverUrl, playerName, userId), `${name}さんをフレンドから外しました`, () =>
-        patchResult(userId, { isFriend: false })
-      );
+    const a = armer.current.take();
+    if (!a) return;
+    if (a.kind === 'remove') {
+      void act(`rm:${a.userId}`, () => friendsApi.remove(serverUrl, a.userId), () => `${name}さんをフレンドから外しました`);
     } else {
-      void act(`bl:${userId}`, () => friendsApi.block(serverUrl, playerName, userId), `${name}さんをブロックしました`, () =>
-        setResults((prev) => prev.filter((x) => x.userId !== userId))
-      );
+      void act(`bl:${a.userId}`, () => friendsApi.block(serverUrl, a.userId), () => `${name}さんをブロックしました`);
     }
   };
 
@@ -290,20 +305,46 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
 
   const isArmed = (kind: 'remove' | 'block', userId: string) => armed?.kind === kind && armed.userId === userId;
 
-  const renderBody = () => {
-    if (phase === 'noIdentity') {
-      return (
-        <div className={styles.panel} data-testid="friends-no-account">
-          <strong className={styles.panelTitle}>フレンドを使うには、アカウントが必要です</strong>
+  /** 登録なし・別サーバー用・403 のときの案内。登録し直すのは、確認のあとに押されたときだけ */
+  const restartPanel = () => {
+    const replacing = phase !== 'noIdentity';
+    return (
+      <div className={styles.panel} data-testid="friends-no-account" role={replacing ? 'alert' : undefined}>
+        <strong className={styles.panelTitle}>
+          {phase === 'noIdentity' ? 'フレンドを使うには、アカウントが必要です' : 'この端末の登録でフレンドを使えません'}
+        </strong>
+        {phase === 'noIdentity' ? (
           <p className={styles.text}>
             フレンドは、サーバーに保存するゲスト登録にひもづきます。この端末にはまだ登録がありません。ゲストで始めると、フレンドコードが発行されます（ランクマッチと同じ登録です）。
           </p>
+        ) : (
+          <p className={styles.text}>{fatal}</p>
+        )}
+        {replacing && (
+          <p className={styles.small}>
+            ゲストで始め直すと、新しい登録を作ります。今の登録は消さず、この端末の中に控えとして残しますが、今のフレンドは引き継がれません。
+          </p>
+        )}
+        {!replacing || restartArmed ? (
           <GameButton variant="primary-gold" size="lg" fullWidth disabled={busy === 'guest'} onClick={() => void handleStartGuest()}>
-            {busy === 'guest' ? '登録中…' : 'ゲストで始める'}
+            {busy === 'guest' ? '登録中…' : replacing ? '新しいゲストを作る' : 'ゲストで始める'}
           </GameButton>
-        </div>
-      );
-    }
+        ) : (
+          <GameButton variant="primary-gold" fullWidth onClick={() => setRestartArmed(true)}>
+            ゲストで始め直す
+          </GameButton>
+        )}
+        {replacing && (
+          <GameButton variant="normal-stone" fullWidth onClick={onBack}>
+            もどる
+          </GameButton>
+        )}
+      </div>
+    );
+  };
+
+  const renderBody = () => {
+    if (phase === 'noIdentity' || phase === 'otherServer' || phase === 'rejected') return restartPanel();
     if (phase === 'loading') {
       return (
         <div className={styles.panel} role="status" aria-live="polite">
@@ -428,7 +469,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                           size="sm"
                           variant="normal-stone"
                           disabled={busy !== null}
-                          onClick={() => void act(`ub:${b.userId}`, () => friendsApi.unblock(serverUrl, playerName, b.userId), `${b.name}さんのブロックを解除しました`)}
+                          onClick={() => void act(`ub:${b.userId}`, () => friendsApi.unblock(serverUrl, b.userId), () => `${b.name}さんのブロックを解除しました`)}
                         >
                           ブロック解除
                         </GameButton>
@@ -506,7 +547,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                         size="sm"
                         variant="normal-stone"
                         disabled={busy !== null}
-                        onClick={() => void act(`cx:${r.userId}`, () => friendsApi.cancel(serverUrl, playerName, r.userId), '申請を取り消しました')}
+                        onClick={() => void act(`cx:${r.userId}`, () => friendsApi.cancel(serverUrl, r.userId), () => '申請を取り消しました')}
                       >
                         取り消し
                       </GameButton>
@@ -528,7 +569,6 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                 enterKeyHint="search"
                 autoComplete="off"
                 autoCapitalize="off"
-                maxLength={SEARCH_MAX}
                 placeholder="名前 または フレンドコード"
                 aria-label="名前またはフレンドコード"
                 value={query}

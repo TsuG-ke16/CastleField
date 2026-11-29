@@ -132,9 +132,57 @@ function saveIdentity(id: RankedIdentity | null): void {
   }
 }
 
-/** 保存済みのゲストを忘れる（サーバーが本人を知らないときの作り直し用） */
-export function forgetIdentity(): void {
-  saveIdentity(null);
+const BACKUP_KEY = 'castlefield_v2_ranked_identity_backup';
+
+/** 保存してある鍵の状態：なし／このサーバー用／別のサーバー用（読めない記録はなし扱い） */
+export function inspectIdentity(serverUrl?: string): 'none' | 'ok' | 'otherServer' {
+  try {
+    const raw = localStorage.getItem(ID_KEY);
+    if (!raw) return 'none';
+    const v = JSON.parse(raw) as RankedIdentity;
+    if (!v?.userId || !v?.secret) return 'none';
+    return v.server === serverKey(serverUrl) ? 'ok' : 'otherServer';
+  } catch {
+    return 'none';
+  }
+}
+
+// ゲストの発行は同時に1回だけ（読み込みが並んでも、ゲストを2人作らない）
+let creating: Promise<RankedIdentity> | null = null;
+
+async function createGuest(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
+  const { json } = await postJson<{ ok: boolean; userId?: string; secret?: string; reason?: string }>(
+    serverUrl,
+    '/api/account/guest',
+    { name }
+  );
+  if (!json.ok || !json.userId || !json.secret) throw new Error(json.reason || 'ゲスト登録に失敗しました');
+  const id = { userId: json.userId, secret: json.secret, server: serverKey(serverUrl) };
+  saveIdentity(id);
+  return id;
+}
+
+function createOnce(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
+  if (!creating) {
+    creating = createGuest(serverUrl, name).finally(() => {
+      creating = null;
+    });
+  }
+  return creating;
+}
+
+/**
+ * 新しいゲストを作って保存し直す（押した人の意思があるときだけ使う）。
+ * 今の鍵は消さず、別のキーへ写してから作る（作れなかったら今の鍵のまま）。同時に呼ばれても1回だけ作る。
+ */
+export function replaceIdentity(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
+  try {
+    const raw = localStorage.getItem(ID_KEY);
+    if (raw && !creating) localStorage.setItem(BACKUP_KEY, raw);
+  } catch {
+    // 退避できなくても作り直しは続ける
+  }
+  return createOnce(serverUrl, name);
 }
 
 async function postJson<T>(serverUrl: string | undefined, path: string, body: unknown): Promise<{ status: number; json: T }> {
@@ -156,15 +204,7 @@ async function postJson<T>(serverUrl: string | undefined, path: string, body: un
 export async function ensureIdentity(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
   const saved = loadIdentity(serverUrl);
   if (saved) return saved;
-  const { json } = await postJson<{ ok: boolean; userId?: string; secret?: string; reason?: string }>(
-    serverUrl,
-    '/api/account/guest',
-    { name }
-  );
-  if (!json.ok || !json.userId || !json.secret) throw new Error(json.reason || 'ゲスト登録に失敗しました');
-  const id = { userId: json.userId, secret: json.secret, server: serverKey(serverUrl) };
-  saveIdentity(id);
-  return id;
+  return createOnce(serverUrl, name);
 }
 
 /** 本人確認つきで呼ぶ。サーバーが本人を知らない（データが消えた）ときは、ゲストを作り直して1回だけやり直す */

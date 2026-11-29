@@ -134,12 +134,13 @@ export function App() {
     setSelectedStageId,
   } = useAppStore();
   const [skillTreeOpen, setSkillTreeOpen] = useState(false);
-  const [friendsOpen, setFriendsOpen] = useState(false);
-  useFriendsBadge(friendsOpen);
-  // ドックで別のタブへ移ったら、フレンド画面は閉じる
+  const friendsOpen = useAppStore((s) => s.friendsOpen);
+  const setFriendsOpen = useAppStore((s) => s.setFriendsOpen);
+  // 対戦に入ったらフレンド画面は閉じ、バッジの読み取りも止める（ドックのタブで閉じるのは store の setTab）
   useEffect(() => {
-    setFriendsOpen(false);
-  }, [tab]);
+    if (inBattle) setFriendsOpen(false);
+  }, [inBattle, setFriendsOpen]);
+  useFriendsBadge(friendsOpen || inBattle);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(playerName);

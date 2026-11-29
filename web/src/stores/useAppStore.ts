@@ -278,6 +278,8 @@ interface AppStoreState {
   setRankedLobbyRequested: (open: boolean) => void;
   /** 未処理のフレンド申請（受信）の数。メニューのバッジに出す */
   friendIncoming: number;
+  friendsOpen: boolean;
+  setFriendsOpen: (open: boolean) => void;
   setFriendIncoming: (n: number) => void;
   spendCoinsAndRollGacha: (count: 1 | 10) => GachaRecord[] | null;
   buyShopItem: (itemId: string, price: number, usePoints?: boolean) => boolean;
@@ -423,7 +425,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     setTab: (tab) => {
       soundManager.play('tap');
-      set({ tab });
+      // フレンド画面を開いていても、ドックのタブ（同じタブをもう一度押したときも）で閉じる
+      set({ tab, friendsOpen: false });
     },
     setMode: (mode) => {
       soundManager.play('tap');
@@ -566,6 +569,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     setRankedSummary: (rankedSummary) => set({ rankedSummary }),
     setRankedLobbyRequested: (rankedLobbyRequested) => set({ rankedLobbyRequested }),
     friendIncoming: 0,
+    friendsOpen: false,
+    setFriendsOpen: (friendsOpen) => set({ friendsOpen }),
     setFriendIncoming: (friendIncoming) => set({ friendIncoming }),
     exitBattle: () => {
       soundManager.play('tap');

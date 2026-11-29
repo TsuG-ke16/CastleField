@@ -1,7 +1,7 @@
 // フレンド（Rust サーバーの /api/friends/*。仕様は docs/v2-redesign/09-friends.md）。
 // 本人確認は、ランクマッチ・お財布と同じゲスト（userId と secret）。相手を指すのは targetId（検索の結果の userId）か code。
 // 断られたときの理由文はサーバーが日本語で返すので、そのまま画面に出す。ネットワークの失敗だけは throw する。
-import { ensureIdentity, forgetIdentity, loadIdentity } from './rankedClient';
+import { inspectIdentity, loadIdentity, replaceIdentity } from './rankedClient';
 
 export type FriendRequestState = 'none' | 'outgoing' | 'incoming';
 
@@ -66,41 +66,58 @@ async function post<T extends Base>(serverUrl: string | undefined, path: string,
   }
 }
 
-/** 本人確認つきで呼ぶ。403（サーバーが本人を知らない）なら、ゲストを作り直して1回だけやり直す */
-async function call<T extends Base>(serverUrl: string | undefined, name: string, path: string, extra: Record<string, unknown> = {}): Promise<T> {
-  let id = await ensureIdentity(serverUrl, name);
-  let r = await post<T>(serverUrl, path, { userId: id.userId, secret: id.secret, ...extra });
-  if (r.status === 403) {
-    forgetIdentity();
-    id = await ensureIdentity(serverUrl, name);
-    r = await post<T>(serverUrl, path, { userId: id.userId, secret: id.secret, ...extra });
+/** 本人確認の問題。画面はこれを見て「ゲストで始め直す」などを出す（勝手に登録し直さない） */
+export class FriendsAuthError extends Error {
+  kind: 'noIdentity' | 'otherServer' | 'rejected';
+  constructor(kind: 'noIdentity' | 'otherServer' | 'rejected', message: string) {
+    super(message);
+    this.name = 'FriendsAuthError';
+    this.kind = kind;
   }
+}
+
+export const AUTH_MESSAGES = {
+  noIdentity: 'この端末にはまだゲスト登録がありません',
+  otherServer: 'この端末の登録は、別のサーバー用のものです',
+  rejected: 'この端末の登録は使えません。別の端末へ引き継いだ可能性があります',
+} as const;
+
+/**
+ * 本人確認つきで呼ぶ。登録がなければ何も送らずに FriendsAuthError。
+ * 403（サーバーが本人を知らない）でも、ゲストを作り直さずに FriendsAuthError（作り直しは、画面で押されたときだけ）。
+ */
+async function call<T extends Base>(serverUrl: string | undefined, path: string, extra: Record<string, unknown> = {}): Promise<T> {
+  const state = inspectIdentity(serverUrl);
+  const id = state === 'ok' ? loadIdentity(serverUrl) : null;
+  if (!id) throw new FriendsAuthError(state === 'otherServer' ? 'otherServer' : 'noIdentity', AUTH_MESSAGES[state === 'otherServer' ? 'otherServer' : 'noIdentity']);
+  const r = await post<T>(serverUrl, path, { userId: id.userId, secret: id.secret, ...extra });
+  if (r.status === 403) throw new FriendsAuthError('rejected', AUTH_MESSAGES.rejected);
   return r.json;
 }
 
-/** この端末にゲスト登録があるか（なければフレンドは使えない。勝手にゲストを作らないために先に調べる） */
-export function hasFriendIdentity(serverUrl?: string): boolean {
-  return loadIdentity(serverUrl) !== null;
+/** 保存してある鍵の状態（なし／このサーバー用／別のサーバー用） */
+export function friendIdentityState(serverUrl?: string): 'none' | 'ok' | 'otherServer' {
+  return inspectIdentity(serverUrl);
 }
 
-/** ゲストの登録だけ行う（「ゲストで始める」） */
+/** 「ゲストで始める／始め直す」：新しいゲストを作る（古い鍵は別キーへ退避。同時に呼んでも1回だけ） */
 export async function registerGuest(serverUrl: string | undefined, name: string): Promise<void> {
-  await ensureIdentity(serverUrl, name);
+  await replaceIdentity(serverUrl, name);
 }
 
 export const friendsApi = {
-  code: (s: string | undefined, name: string) => call<CodeResult>(s, name, '/api/friends/code'),
-  search: (s: string | undefined, name: string, q: string) => call<SearchResponse>(s, name, '/api/friends/search', { q }),
+  code: (s: string | undefined) => call<CodeResult>(s, '/api/friends/code'),
+  search: (s: string | undefined, q: string) => call<SearchResponse>(s, '/api/friends/search', { q }),
   /** 検索の結果の userId（targetId）か、フレンドコード（code）で申請する */
-  request: (s: string | undefined, name: string, to: { targetId: string } | { code: string }) =>
-    call<RequestResponse>(s, name, '/api/friends/request', to),
-  respond: (s: string | undefined, name: string, targetId: string, accept: boolean) =>
-    call<RespondResponse>(s, name, '/api/friends/respond', { targetId, accept }),
-  cancel: (s: string | undefined, name: string, targetId: string) => call<Base>(s, name, '/api/friends/cancel', { targetId }),
-  remove: (s: string | undefined, name: string, targetId: string) => call<Base>(s, name, '/api/friends/remove', { targetId }),
-  list: (s: string | undefined, name: string) => call<ListResponse>(s, name, '/api/friends/list'),
-  block: (s: string | undefined, name: string, targetId: string) => call<Base>(s, name, '/api/friends/block', { targetId }),
-  unblock: (s: string | undefined, name: string, targetId: string) => call<Base>(s, name, '/api/friends/unblock', { targetId }),
+  request: (s: string | undefined, to: { targetId: string } | { code: string }) =>
+    call<RequestResponse>(s, '/api/friends/request', to),
+  respond: (s: string | undefined, targetId: string, accept: boolean) =>
+    call<RespondResponse>(s, '/api/friends/respond', { targetId, accept }),
+  cancel: (s: string | undefined, targetId: string) => call<Base>(s, '/api/friends/cancel', { targetId }),
+  remove: (s: string | undefined, targetId: string) => call<Base>(s, '/api/friends/remove', { targetId }),
+  list: (s: string | undefined) => call<ListResponse>(s, '/api/friends/list'),
+  block: (s: string | undefined, targetId: string) => call<Base>(s, '/api/friends/block', { targetId }),
+  unblock: (s: string | undefined, targetId: string) => call<Base>(s, '/api/friends/unblock', { targetId }),
 };
 
 /**
