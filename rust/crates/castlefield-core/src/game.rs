@@ -31,6 +31,8 @@ struct SpiritSlot {
     amount: i32,
     turns_left: i32,
     target_id: Option<String>,
+    /// 呼んだターン（そのターンの終わりには減らない。JS の fresh）
+    fresh: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -592,7 +594,8 @@ impl Game {
                                 ..Default::default()
                             })
                             .collect()
-                    } else if def.dice.as_deref() == Some("attack") {
+                    } else if matches!(def.dice.as_deref(), Some("attack") | Some("god")) {
+                        // ゴッドサイコロも攻撃の相手を選ぶ（ほかの効果は自分。JS の diceTargets と同じ）
                         enemies
                             .into_iter()
                             .map(|e| PlayTarget {
@@ -605,6 +608,25 @@ impl Game {
                             player_id: Some(pid),
                             ..Default::default()
                         }]
+                    }
+                }
+                // 精霊：火の精霊は城を攻める相手を選ぶ。ほか（水・風・土）は自分（JS と同じ）
+                "summonSpirit" if def.spirit.as_deref() != Some("fire") => vec![PlayTarget {
+                    player_id: Some(pid),
+                    ..Default::default()
+                }],
+                // 浄化：治すものか、相手の兵士がいれば自分に向けて出せる（JS と同じ）
+                "purifyFlare" => {
+                    let me = &self.players[&pid];
+                    let cures = me.castle_poison.is_some() || me.soldiers.iter().any(|x| x.statuses.poison.is_some() || x.statuses.frozen > 0);
+                    let foes = def.amount.unwrap_or(0) > 0 && enemies.iter().any(|e| !self.players[e].soldiers.is_empty());
+                    if cures || foes {
+                        vec![PlayTarget {
+                            player_id: Some(pid),
+                            ..Default::default()
+                        }]
+                    } else {
+                        Vec::new()
                     }
                 }
                 _ => enemies
@@ -1179,6 +1201,18 @@ impl Game {
         if self.phase == "gameOver" {
             return;
         }
+        // 自分のターンの終わり：精霊の残りを1つ減らす（呼んだターンは減らさない）。0で消える
+        let cur = self.current_player_id().to_string();
+        if let Some(p) = self.players.get_mut(&cur) {
+            for sp in p.spirits.iter_mut() {
+                if sp.fresh {
+                    sp.fresh = false;
+                } else {
+                    sp.turns_left -= 1;
+                }
+            }
+            p.spirits.retain(|sp| sp.turns_left > 0);
+        }
         let total = self.player_order.len();
         for step in 1..=total {
             let nxt = (self.current_idx + step) % total;
@@ -1269,42 +1303,36 @@ impl Game {
             self.events.push(GameEvent::CoinsChanged { player_id: pid.clone(), delta: gain, coins, reason: "turn".into() });
         }
 
-        // Trigger active spirits
-        let spirits = std::mem::take(&mut self.players.get_mut(&pid).unwrap().spirits);
-        let mut kept = Vec::new();
-        for mut sp in spirits {
-            if self.phase == "gameOver" {
-                break;
-            }
-            self.events.push(GameEvent::SpiritTriggered {
-                player_id: pid.clone(),
-                spirit_type: sp.spirit_type.clone(),
-                spirit: sp.spirit.clone(),
-                amount: sp.amount,
-            });
+        // 精霊：自分のターンの始めに、火（相手の城を攻める）・水（自分の城を回復）が効く。風・土はいつも効く（速さ・軽減）。
+        // 呼んだターンは効かない。残りは自分のターンの終わりに減る（tick_spirit。JS の triggerSpirit / tickSpirit と同じ）
+        let active = self.players[&pid].spirits.iter().find(|sp| !sp.fresh).cloned();
+        if let Some(sp) = active {
             match sp.spirit.as_str() {
                 "fire" => {
-                    if let Some(tid) = &sp.target_id {
-                        self.damage_castle(tid, sp.amount, "spirit");
+                    if let Some(tid) = sp.target_id.clone() {
+                        self.events.push(GameEvent::SpiritTriggered {
+                            player_id: pid.clone(),
+                            spirit_type: sp.spirit_type.clone(),
+                            spirit: sp.spirit.clone(),
+                            amount: sp.amount,
+                        });
+                        self.damage_castle(&tid, sp.amount, "spirit");
                     }
                 }
-                "water" => self.heal_castle(&pid, sp.amount),
-                "earth" => {
-                    let max_a = self.config.rules.armor_max;
-                    let p = self.players.get_mut(&pid).unwrap();
-                    p.armor = (p.armor + sp.amount).min(max_a);
-                    let a = p.armor;
-                    self.events.push(GameEvent::CastleArmored { player_id: pid.clone(), armor: a });
+                "water" => {
+                    let before = self.players[&pid].castle_hp;
+                    if before < self.players[&pid].castle_max_hp {
+                        self.events.push(GameEvent::SpiritTriggered {
+                            player_id: pid.clone(),
+                            spirit_type: sp.spirit_type.clone(),
+                            spirit: sp.spirit.clone(),
+                            amount: sp.amount,
+                        });
+                        self.heal_castle(&pid, sp.amount);
+                    }
                 }
                 _ => {}
             }
-            sp.turns_left -= 1;
-            if sp.turns_left > 0 {
-                kept.push(sp);
-            }
-        }
-        if let Some(p) = self.players.get_mut(&pid) {
-            p.spirits = kept;
         }
         self.check_game_over();
         if self.phase == "gameOver" {
@@ -1614,12 +1642,16 @@ impl Game {
                 let spirit = def.spirit.clone().unwrap_or_else(|| "fire".into());
                 let amt = def.amount.unwrap_or(1);
                 let turns = def.turns.unwrap_or(3);
-                self.players.get_mut(pid).unwrap().spirits.push(SpiritSlot {
+                // 1人1体まで。新しく呼ぶと入れ替わる（JS と同じ）
+                let p = self.players.get_mut(pid).unwrap();
+                p.spirits.clear();
+                p.spirits.push(SpiritSlot {
                     spirit_type: card_type.into(),
                     spirit: spirit.clone(),
                     amount: amt,
                     turns_left: turns,
                     target_id: if spirit == "fire" { Some(opp_id) } else { None },
+                    fresh: true,
                 });
                 self.events.push(GameEvent::SpiritSummoned {
                     player_id: pid.into(),
@@ -1774,6 +1806,8 @@ impl Game {
                 self.damage_soldier(&opp_id, &sid, amt, "spell");
             }
             "purifyFlare" => {
+                // 対象は自分なので、相手は別に求める
+                let opp_id = self.player_order.iter().find(|x| x.as_str() != pid && !self.players[*x].eliminated).cloned().unwrap_or(opp_id);
                 for s in &mut self.players.get_mut(pid).unwrap().soldiers {
                     s.statuses.poison = None;
                     s.statuses.frozen = 0;
@@ -1995,7 +2029,7 @@ impl Game {
             // 進む（JS の Game.js の advanceSoldiers と同じ）：進む前と1マス進むごとに、同じマスか1つ先に
             // 相手の兵士（いちばん近い・先に出された方）か魔物がいないか確かめ、いたら止まって戦う。
             // soldierMoved は止まったマスまでの1回（城に着いたら to は laneLength）
-            let speed = s.speed.max(0) as usize;
+            let speed = self.speed_of(pid, &s).max(0) as usize;
             let mut steps = 0usize;
             let mut reached = false;
             let mut monster: Option<String> = None;
@@ -2246,7 +2280,25 @@ impl Game {
         self.damage_castle(defender_id, amount, source_kind);
     }
 
+    /// 土の精霊：自分の城と兵士が受けるダメージが軽くなる（最低1。0のダメージはそのまま。JS の reduceDamage）
+    fn earth_reduce(&self, pid: &str, amount: i32) -> i32 {
+        match self.players[pid].spirits.iter().find(|sp| sp.spirit == "earth") {
+            Some(sp) if amount > 0 => (amount - sp.amount).max(1),
+            _ => amount,
+        }
+    }
+
+    /// 風の精霊：自分の兵士の速さが、最低でもその値になる（JS の speedOf）
+    fn speed_of(&self, pid: &str, s: &Soldier) -> i32 {
+        match self.players[pid].spirits.iter().find(|sp| sp.spirit == "wind") {
+            Some(sp) => s.speed.max(sp.amount),
+            None => s.speed,
+        }
+    }
+
     fn damage_castle(&mut self, pid: &str, amount: i32, source_kind: &str) {
+        // 自分で払うコスト（self・sacrifice）は軽くしない
+        let amount = if matches!(source_kind, "self" | "sacrifice") { amount } else { self.earth_reduce(pid, amount) };
         let p = self.players.get_mut(pid).unwrap();
         let blocked = p.armor.min(amount);
         p.armor -= blocked;
@@ -2302,6 +2354,7 @@ impl Game {
     }
 
     fn damage_soldier(&mut self, pid: &str, sid: &str, amount: i32, cause: &str) {
+        let amount = self.earth_reduce(pid, amount);
         let mut died = false;
         if let Some(s) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
             let blocked = s.shield.min(amount);
@@ -2517,6 +2570,16 @@ impl Game {
                     | "sacrificeAttack"
                     | "damageAllSoldiers"
                     | "pushBackEnemySoldiers"
+                    | "purifyFlare"
+                    | "poisonEnemySoldiers"
+                    | "singleDamage"
+                    | "weakenAttack"
+                    | "randomElementDamage"
+                    | "breathAttack"
+                    | "poisonEnemyCastle"
+                    | "vulnerableCastle"
+                    | "bloodPact"
+                    | "sealMp"
             );
             if !needs_mp {
                 return 0;

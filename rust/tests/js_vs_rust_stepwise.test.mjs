@@ -137,6 +137,10 @@ const PAIRS = [
   ['infantry', 'holyLight'], ['infantry', 'goddess'], ['infantry', 'greatFireSpirit'], ['infantry', 'adapt'], ['infantry', 'goldVein'],
   ['infantry', 'kingTreasure'], ['infantry', 'manaShard'], ['infantry', 'manaDrop'], ['infantry', 'manaSpring'], ['infantry', 'worldTreeDew'],
   ['infantry', 'manaDice'], ['infantry', 'buffDice'],
+  // 精霊（自分に向ける水・風・土、土は軽減・風は速さ）・浄化
+  ['infantry', 'waterSpirit'], ['infantry', 'greatWaterSpirit'], ['infantry', 'windSpirit'], ['infantry', 'greatWindSpirit'],
+  ['infantry', 'earthSpirit'], ['infantry', 'greatEarthSpirit'], ['infantry', 'waterKing'], ['infantry', 'windKing'],
+  ['infantry', 'earthKing'], ['infantry', 'purifyFlare'], ['knight', 'earthSpirit'], ['archer', 'windSpirit'],
 ];
 
 for (const [a, b] of PAIRS) {
