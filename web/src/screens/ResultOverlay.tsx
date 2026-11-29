@@ -233,12 +233,15 @@ export function ResultOverlay({
             </div>
           )}
 
-          <GameButton variant="primary-gold" size="lg" fullWidth crown onClick={onRematch}>
-            {rematchLabel || 'もう1回'}
-          </GameButton>
-          <GameButton variant="normal-stone" size="sm" fullWidth onClick={onHome}>
-            ホームへ
-          </GameButton>
+          {/* 「もう1回」「ホームへ」は、シートがスクロールしても下に見えたままにする（小さな画面でもすぐ押せるように） */}
+          <div className={styles.actions}>
+            <GameButton variant="primary-gold" size="lg" fullWidth crown onClick={onRematch}>
+              {rematchLabel || 'もう1回'}
+            </GameButton>
+            <GameButton variant="normal-stone" size="sm" fullWidth onClick={onHome}>
+              ホームへ
+            </GameButton>
+          </div>
         </ParchmentSheet>
       </motion.div>
     </div>

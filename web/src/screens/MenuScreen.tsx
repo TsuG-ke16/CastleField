@@ -137,7 +137,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
           <strong style={{ fontSize: 15 }}>現在の装備</strong>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center', fontSize: 12, fontWeight: 800 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, textAlign: 'center', fontSize: 12, fontWeight: 800 }}>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
               <div
                 style={{
@@ -283,7 +283,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </ParchmentSheet>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             {filteredSkins.map((sid) => {
               const equipKind = classifySkin(sid);
               const equipped =
@@ -383,7 +383,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </h1>
         </div>
 
-        <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center', flexShrink: 0 }}>
+        <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, textAlign: 'center', flexShrink: 0 }}>
           <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>総試合</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.matchesPlayed}</div>

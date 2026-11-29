@@ -452,7 +452,7 @@ export function App() {
                     ランクマッチのシーズン報酬でもらえます（最高到達ランクのフレーム）
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}>
                     {[null, ...ownedFrames].map((fid) => (
                       <button
                         key={fid ?? 'none'}
@@ -484,7 +484,7 @@ export function App() {
 
               <div>
                 <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アバターを選択</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
                   {AVATAR_CHOICES.map((cid) => (
                     <button
                       key={cid}

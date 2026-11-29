@@ -31,7 +31,23 @@ async function menuSub(page, label) {
   await page.waitForTimeout(700);
 }
 
-/** 画面ごとの開き方 */
+/** モーダル・シートを、外側（左上のすみ）を押して閉じる */
+async function closeByBackdrop(p) {
+  const btn = p.getByRole('button', { name: /閉じる/ });
+  const n = await btn.count();
+  for (let i = n - 1; i >= 0; i--) {
+    if (await btn.nth(i).isVisible()) {
+      await btn.nth(i).click();
+      await p.waitForTimeout(500);
+      return;
+    }
+  }
+  const vp = p.viewportSize();
+  await p.mouse.click(2, Math.round(vp.height / 2));
+  await p.waitForTimeout(500);
+}
+
+/** 画面ごとの開き方（close があれば、調べたあとに閉じる） */
 const VIEWS = [
   { name: 'home', open: (p) => nav(p, 'バトル') },
   { name: 'deck', open: (p) => nav(p, 'デッキ') },
@@ -43,6 +59,73 @@ const VIEWS = [
   { name: 'menu/history', open: (p) => menuSub(p, '戦績・対戦履歴') },
   { name: 'menu/guide', open: (p) => menuSub(p, '遊び方ガイド') },
   { name: 'menu/friends', open: (p) => menuSub(p, 'フレンドコードで申請') },
+  {
+    name: 'home/deck-sheet',
+    open: async (p) => {
+      await nav(p, 'バトル');
+      await p.getByRole('button', { name: /使用デッキ/ }).first().click();
+      await p.waitForTimeout(600);
+    },
+    close: closeByBackdrop,
+  },
+  {
+    name: 'home/match-sheet',
+    open: async (p) => {
+      await nav(p, 'バトル');
+      await p.getByRole('button', { name: /対戦形式/ }).first().click();
+      await p.waitForTimeout(600);
+    },
+    close: closeByBackdrop,
+  },
+  {
+    name: 'profile',
+    open: async (p) => {
+      await p.getByRole('button', { name: 'プレイヤープロフィール' }).click();
+      await p.waitForTimeout(500);
+    },
+    close: closeByBackdrop,
+  },
+  {
+    name: 'notice',
+    open: async (p) => {
+      await p.getByRole('button', { name: 'お知らせ' }).click();
+      await p.waitForTimeout(500);
+    },
+    close: closeByBackdrop,
+  },
+  {
+    name: 'battle',
+    open: async (p) => {
+      await nav(p, 'バトル');
+      await p.getByRole('button', { name: /出陣/ }).first().click();
+      await p.waitForTimeout(5000);
+      // マリガンがあれば、そのまま始める
+      const keep = p.getByRole('button', { name: /そのまま開始/ });
+      if (await keep.count()) {
+        await keep.first().click();
+        await p.waitForTimeout(1500);
+      }
+    },
+  },
+  {
+    name: 'battle/menu',
+    open: async (p) => {
+      await p.getByRole('button', { name: '対戦メニュー' }).click();
+      await p.waitForTimeout(500);
+    },
+  },
+  {
+    name: 'battle/result',
+    open: async (p) => {
+      await p.getByRole('button', { name: '降参する' }).click();
+      await p.waitForTimeout(2500);
+    },
+    close: async (p) => {
+      const home = p.getByRole('button', { name: /ホームへ/ });
+      if (await home.count()) await home.first().click();
+      await p.waitForTimeout(1500);
+    },
+  },
   {
     name: 'skilltree',
     open: async (p) => {
@@ -119,6 +202,26 @@ function inspect(minTap) {
     }
     if (!inScroller) out.clippedBoxes.push(`${label(el)}(${Math.round(r.left)}〜${Math.round(r.right)})`);
   }
+  // 操作部品が、切り取る入れ物（overflow: hidden / clip）や画面の上下の端で切れていないか
+  for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, [role=button]')) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    let p = el.parentElement;
+    while (p && p !== document.body) {
+      const st = getComputedStyle(p);
+      const clips = ['hidden', 'clip'].includes(st.overflowY) || ['hidden', 'clip'].includes(st.overflowX);
+      const scrolls = ['auto', 'scroll'].includes(st.overflowY) || ['auto', 'scroll'].includes(st.overflowX);
+      if (scrolls) break; // スクロールすれば見える
+      if (clips) {
+        const pr = p.getBoundingClientRect();
+        if (r.bottom > pr.bottom + 1 || r.top < pr.top - 1 || r.right > pr.right + 1 || r.left < pr.left - 1) {
+          out.clippedBoxes.push(`入れ物で切れた部品 ${label(el)}`);
+        }
+        break;
+      }
+      p = p.parentElement;
+    }
+  }
   for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, [role=button], [role=tab]')) {
     if (!visible(el) || el.disabled) continue;
     const r = el.getBoundingClientRect();
@@ -184,11 +287,32 @@ function inspect(minTap) {
         });
         if (shown < 4) lines.push(`スクロールなしで見える商品 ${shown}件（4件以上が目安）`);
       }
+      if (view.name === 'battle/result') {
+        const hidden = await page.evaluate(() =>
+          [...document.querySelectorAll('button')]
+            .filter((b) => /^(もう1回|次の相手を探す|ホームへ)/.test((b.textContent || '').trim()))
+            .filter((b) => {
+              const r = b.getBoundingClientRect();
+              let p = b.parentElement;
+              while (p && p !== document.body) {
+                if (['auto', 'scroll', 'hidden', 'clip'].includes(getComputedStyle(p).overflowY)) {
+                  const pr = p.getBoundingClientRect();
+                  return r.bottom > Math.min(pr.bottom, window.innerHeight) + 1;
+                }
+                p = p.parentElement;
+              }
+              return r.bottom > window.innerHeight + 1;
+            })
+            .map((b) => (b.textContent || '').trim())
+        );
+        if (hidden.length) lines.push(`スクロールしないと見えないボタン: ${hidden.join(' / ')}`);
+      }
       if (lines.length) {
         problems += lines.length;
         report.push(`[${size.name}] ${view.name}:\n  - ${lines.join('\n  - ')}`);
       }
       if (process.env.UX_AUDIT_SHOTS) await page.screenshot({ path: `${process.env.UX_AUDIT_SHOTS}/${size.name}-${view.name.replace('/', '-')}.png` });
+      if (view.close) await view.close(page).catch(() => {});
       // スキルツリーは別画面なので、戻る
       if (view.name === 'skilltree') {
         const back = page.getByRole('button', { name: /戻る|閉じる|←/ }).first();
