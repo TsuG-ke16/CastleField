@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod friends;
 pub mod gacha;
 pub mod ranked;
 pub mod util;
@@ -388,6 +389,15 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/account/profile", post(ranked::api_account_profile))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
+        .route("/api/friends/code", post(friends::api_code))
+        .route("/api/friends/search", post(friends::api_search))
+        .route("/api/friends/request", post(friends::api_request))
+        .route("/api/friends/respond", post(friends::api_respond))
+        .route("/api/friends/cancel", post(friends::api_cancel))
+        .route("/api/friends/remove", post(friends::api_remove))
+        .route("/api/friends/list", post(friends::api_list))
+        .route("/api/friends/block", post(friends::api_block))
+        .route("/api/friends/unblock", post(friends::api_unblock))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))

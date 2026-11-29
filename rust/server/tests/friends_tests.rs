@@ -1,0 +1,299 @@
+use std::path::PathBuf;
+use std::sync::atomic::AtomicI64;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::Request;
+use castlefield_server::{build_router, create_state_with_clock};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+struct Env {
+    app: axum::Router,
+    db: PathBuf,
+}
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.db);
+    }
+}
+
+fn env(name: &str) -> Env {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+    let db = std::env::temp_dir().join(format!("cf_friends_{name}_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let clock = Arc::new(AtomicI64::new(1_793_491_200_000));
+    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || clock.load(Ordering::SeqCst))).unwrap();
+    Env { app: build_router(state, None), db }
+}
+
+async fn post(e: &Env, uri: &str, body: Value) -> Value {
+    let r = Request::builder().method("POST").uri(uri).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let resp = e.app.clone().oneshot(r).await.unwrap();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+}
+
+/// ゲスト登録して、本人確認の { userId, secret } を返す
+async fn guest(e: &Env, name: &str) -> Value {
+    let g = post(e, "/api/account/guest", json!({ "name": name })).await;
+    json!({ "userId": g["userId"], "secret": g["secret"] })
+}
+
+fn with(base: &Value, extra: Value) -> Value {
+    let mut v = base.clone();
+    for (k, x) in extra.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+async fn f(e: &Env, who: &Value, action: &str, extra: Value) -> Value {
+    post(e, &format!("/api/friends/{action}"), with(who, extra)).await
+}
+
+async fn list(e: &Env, who: &Value) -> Value {
+    f(e, who, "list", json!({})).await
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    v.as_array().unwrap().iter().map(|x| x["userId"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn code_search_request_accept_and_remove() {
+    let e = env("flow");
+    let a = guest(&e, "アリス").await;
+    let b = guest(&e, "ボブ").await;
+    let code = f(&e, &b, "code", json!({})).await;
+    assert_eq!(code["ok"], true, "{code}");
+    let code_s = code["code"].as_str().unwrap().to_string();
+    assert_eq!(code_s.len(), 10);
+    assert!(code_s.chars().all(|c| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(c)), "紛らわしい文字を使わない: {code_s}");
+    assert_eq!(f(&e, &b, "code", json!({})).await["code"], code_s, "再発行しても同じ");
+    let code_a = f(&e, &a, "code", json!({})).await["code"].clone();
+    assert_ne!(code_a, json!(code_s), "アカウントごとに別");
+
+    // 名前（部分一致・大文字小文字なし）とコード（小文字・ハイフン混じりでも）で探せる
+    let r = f(&e, &a, "search", json!({ "q": "ボ" })).await;
+    assert_eq!(ids(&r["results"]), vec![b["userId"].as_str().unwrap().to_string()], "{r}");
+    assert_eq!(r["results"][0]["isFriend"], false);
+    assert_eq!(r["results"][0]["request"], "none");
+    let r = f(&e, &a, "search", json!({ "q": code_s.to_lowercase() })).await;
+    assert_eq!(r["results"][0]["name"], "ボブ");
+    // 自分は出ない
+    assert_eq!(f(&e, &a, "search", json!({ "q": "アリス" })).await["results"].as_array().unwrap().len(), 0);
+
+    let r = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!((r["ok"].clone(), r["state"].clone()), (json!(true), json!("pending")), "{r}");
+    assert_eq!(f(&e, &a, "search", json!({ "q": "ボブ" })).await["results"][0]["request"], "outgoing");
+    assert_eq!(f(&e, &b, "search", json!({ "q": "アリス" })).await["results"][0]["request"], "incoming");
+    let (la, lb) = (list(&e, &a).await, list(&e, &b).await);
+    assert_eq!(ids(&la["outgoing"]), vec![b["userId"].as_str().unwrap()]);
+    assert_eq!(ids(&lb["incoming"]), vec![a["userId"].as_str().unwrap()]);
+    assert_eq!(lb["incoming"][0]["name"], "アリス");
+
+    let r = f(&e, &b, "respond", json!({ "targetId": a["userId"], "accept": true })).await;
+    assert_eq!(r["state"], "accepted", "{r}");
+    let (la, lb) = (list(&e, &a).await, list(&e, &b).await);
+    assert_eq!(ids(&la["friends"]), vec![b["userId"].as_str().unwrap()]);
+    assert_eq!(ids(&lb["friends"]), vec![a["userId"].as_str().unwrap()]);
+    assert!(la["friends"][0]["addedAt"].is_i64());
+    assert_eq!(la["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(lb["incoming"].as_array().unwrap().len(), 0);
+    assert_eq!(f(&e, &a, "search", json!({ "q": "ボブ" })).await["results"][0]["isFriend"], true);
+
+    // 解除は双方向。解除したことのない相手・もう解除した相手は断る
+    let r = f(&e, &a, "remove", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(list(&e, &a).await["friends"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &b).await["friends"].as_array().unwrap().len(), 0);
+    assert_eq!(f(&e, &b, "remove", json!({ "targetId": a["userId"] })).await["ok"], false);
+}
+
+#[tokio::test]
+async fn code_can_be_used_to_request_and_mutual_request_becomes_friends() {
+    let e = env("mutual");
+    let a = guest(&e, "A").await;
+    let b = guest(&e, "B").await;
+    let code_b = f(&e, &b, "code", json!({})).await["code"].clone();
+    let r = f(&e, &a, "request", json!({ "code": code_b })).await;
+    assert_eq!(r["state"], "pending", "{r}");
+    // 相手も申請した → 即成立
+    let r = f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    assert_eq!(r["state"], "accepted", "{r}");
+    assert_eq!(ids(&list(&e, &a).await["friends"]), vec![b["userId"].as_str().unwrap()]);
+    assert_eq!(list(&e, &a).await["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &b).await["incoming"].as_array().unwrap().len(), 0);
+    let r = f(&e, &a, "request", json!({ "code": "ZZZZZZZZZZ" })).await;
+    assert_eq!(r["ok"], false);
+}
+
+#[tokio::test]
+async fn rejects_self_duplicate_unknown_and_bad_secret() {
+    let e = env("bad");
+    let a = guest(&e, "A").await;
+    let b = guest(&e, "B").await;
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": a["userId"] })).await["ok"], false);
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": "g_none" })).await["ok"], false);
+    assert_eq!(f(&e, &a, "request", json!({})).await["ok"], false);
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": b["userId"] })).await["ok"], true);
+    let dup = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!((dup["ok"].clone(), dup["reason"].clone()), (json!(false), json!("すでに申請中です")));
+    // 空・長すぎる検索語
+    assert_eq!(f(&e, &a, "search", json!({ "q": "  " })).await["ok"], false);
+    assert_eq!(f(&e, &a, "search", json!({ "q": "あ".repeat(17) })).await["ok"], false);
+    // 誤った secret は、どの API も断る（本人確認のエラーのまま）
+    let bad = json!({ "userId": a["userId"], "secret": "wrong" });
+    for act in ["code", "search", "request", "respond", "cancel", "remove", "list", "block", "unblock"] {
+        let r = f(&e, &bad, act, json!({ "targetId": b["userId"], "q": "B", "accept": true })).await;
+        assert_eq!(r["ok"], false, "{act}");
+        assert!(r["reason"].as_str().unwrap().contains("本人確認"), "{act}: {r}");
+    }
+    assert_eq!(list(&e, &b).await["incoming"].as_array().unwrap().len(), 1, "不正な操作で状態が変わらない");
+    // 承認済みの相手にさらに申請 → すでにフレンド
+    f(&e, &b, "respond", json!({ "targetId": a["userId"], "accept": true })).await;
+    let r = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(r["reason"], "すでにフレンドです");
+    // 存在しない申請への返事・取り消し
+    assert_eq!(f(&e, &a, "respond", json!({ "targetId": b["userId"], "accept": true })).await["ok"], false);
+    assert_eq!(f(&e, &a, "cancel", json!({ "targetId": b["userId"] })).await["ok"], false);
+}
+
+#[tokio::test]
+async fn decline_and_cancel_remove_the_request_on_both_sides() {
+    let e = env("decline");
+    let a = guest(&e, "A").await;
+    let b = guest(&e, "B").await;
+    let c = guest(&e, "C").await;
+    f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    let r = f(&e, &b, "respond", json!({ "targetId": a["userId"], "accept": false })).await;
+    assert_eq!(r["state"], "declined", "{r}");
+    assert_eq!(list(&e, &a).await["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &b).await["incoming"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &b).await["friends"].as_array().unwrap().len(), 0);
+    // 断られたあとは、また申請できる
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": b["userId"] })).await["ok"], true);
+    // 取り消し
+    assert_eq!(f(&e, &a, "cancel", json!({ "targetId": b["userId"] })).await["ok"], true);
+    assert_eq!(list(&e, &a).await["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &b).await["incoming"].as_array().unwrap().len(), 0);
+    // 他人の申請は取り消せない（C が A→B を cancel しても何も起きない）
+    f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(f(&e, &c, "cancel", json!({ "targetId": b["userId"] })).await["ok"], false);
+    assert_eq!(list(&e, &b).await["incoming"].as_array().unwrap().len(), 1);
+    // accept の指定なしは断る
+    assert_eq!(f(&e, &b, "respond", json!({ "targetId": a["userId"] })).await["ok"], false);
+}
+
+#[tokio::test]
+async fn friend_limit_is_fifty_and_failed_accept_changes_nothing() {
+    let e = env("limit");
+    let me = guest(&e, "Me").await;
+    let x = guest(&e, "X").await;
+    f(&e, &x, "request", json!({ "targetId": me["userId"] })).await; // 先に届いている申請
+    let mut others = Vec::new();
+    for i in 0..51 {
+        others.push(guest(&e, &format!("P{i}")).await);
+    }
+    for o in &others[..49] {
+        f(&e, o, "request", json!({ "targetId": me["userId"] })).await;
+    }
+    // 受信待ちは50件まで（X + 49人）：次の人は届かない
+    let r = f(&e, &others[49], "request", json!({ "targetId": me["userId"] })).await;
+    assert_eq!(r["reason"], "申請を送れませんでした", "受信待ちが50件で埋まっている");
+    for o in &others[..49] {
+        let r = f(&e, &me, "respond", json!({ "targetId": o["userId"], "accept": true })).await;
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    // 50人目
+    f(&e, &others[49], "request", json!({ "targetId": me["userId"] })).await;
+    f(&e, &me, "respond", json!({ "targetId": others[49]["userId"], "accept": true })).await;
+    assert_eq!(list(&e, &me).await["friends"].as_array().unwrap().len(), 50);
+    // 上限で承認できない：理由を返し、X の申請は残る
+    let r = f(&e, &me, "respond", json!({ "targetId": x["userId"], "accept": true })).await;
+    assert_eq!(r["reason"], "フレンドは50人までです");
+    let l = list(&e, &me).await;
+    assert_eq!(ids(&l["incoming"]), vec![x["userId"].as_str().unwrap()]);
+    assert_eq!(ids(&list(&e, &x).await["outgoing"]), vec![me["userId"].as_str().unwrap()]);
+    // 自分が上限：申請できない
+    let r = f(&e, &me, "request", json!({ "targetId": others[50]["userId"] })).await;
+    assert_eq!(r["reason"], "フレンドは50人までです");
+    // 相手が上限：申請を送れない（上限だと明かさない）
+    let r = f(&e, &others[50], "request", json!({ "targetId": me["userId"] })).await;
+    assert_eq!(r["reason"], "申請を送れませんでした");
+    // 解除して空きができれば承認できる
+    f(&e, &me, "remove", json!({ "targetId": others[0]["userId"] })).await;
+    assert_eq!(f(&e, &me, "respond", json!({ "targetId": x["userId"], "accept": true })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn outgoing_limit_is_twenty() {
+    let e = env("outgoing");
+    let me = guest(&e, "Me").await;
+    for i in 0..21 {
+        let o = guest(&e, &format!("O{i}")).await;
+        let r = f(&e, &me, "request", json!({ "targetId": o["userId"] })).await;
+        assert_eq!(r["ok"], i < 20, "{i}: {r}");
+    }
+    assert_eq!(list(&e, &me).await["outgoing"].as_array().unwrap().len(), 20);
+}
+
+#[tokio::test]
+async fn block_hides_search_refuses_requests_and_removes_friendship() {
+    let e = env("block");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let c = guest(&e, "Carol").await;
+    // A-B はフレンド、C→A は申請中
+    f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    f(&e, &b, "respond", json!({ "targetId": a["userId"], "accept": true })).await;
+    f(&e, &c, "request", json!({ "targetId": a["userId"] })).await;
+
+    assert_eq!(f(&e, &a, "block", json!({ "targetId": b["userId"] })).await["ok"], true);
+    assert_eq!(f(&e, &a, "block", json!({ "targetId": c["userId"] })).await["ok"], true);
+    assert_eq!(f(&e, &a, "block", json!({ "targetId": b["userId"] })).await["ok"], true, "2回目も問題なし");
+    // フレンド・申請は消える（B 側からも）
+    let (la, lb, lc) = (list(&e, &a).await, list(&e, &b).await, list(&e, &c).await);
+    assert_eq!(la["friends"].as_array().unwrap().len(), 0);
+    assert_eq!(la["incoming"].as_array().unwrap().len(), 0);
+    assert_eq!(lb["friends"].as_array().unwrap().len(), 0);
+    assert_eq!(lc["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(ids(&la["blocked"]).len(), 2);
+    assert_eq!(lb["blocked"].as_array().unwrap().len(), 0, "ブロックされた側の一覧には出ない");
+    // 検索から消える（双方向）
+    assert_eq!(f(&e, &a, "search", json!({ "q": "Bob" })).await["results"].as_array().unwrap().len(), 0);
+    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 0);
+    let code_a = f(&e, &a, "code", json!({})).await["code"].clone();
+    assert_eq!(f(&e, &b, "search", json!({ "q": code_a })).await["results"].as_array().unwrap().len(), 0, "コードでも出ない");
+    // 申請は断る：ブロックされた側とした側で同じ文
+    let r1 = f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    let r2 = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    let r3 = f(&e, &b, "request", json!({ "code": code_a })).await;
+    assert_eq!(r1["ok"], false);
+    assert_eq!(r1["reason"], "申請を送れませんでした");
+    assert_eq!(r2["reason"], r1["reason"]);
+    assert_eq!(r3["reason"], r1["reason"]);
+    assert_eq!(list(&e, &a).await["incoming"].as_array().unwrap().len(), 0);
+    // 解除すると、また検索・申請できる
+    assert_eq!(f(&e, &a, "unblock", json!({ "targetId": b["userId"] })).await["ok"], true);
+    assert_eq!(f(&e, &a, "unblock", json!({ "targetId": b["userId"] })).await["ok"], false, "ブロックしていない");
+    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 1);
+    assert_eq!(f(&e, &b, "request", json!({ "targetId": a["userId"] })).await["ok"], true);
+    // 自分・存在しない相手はブロックできない
+    assert_eq!(f(&e, &a, "block", json!({ "targetId": a["userId"] })).await["ok"], false);
+    assert_eq!(f(&e, &a, "block", json!({ "targetId": "g_none" })).await["ok"], false);
+}
+
+#[tokio::test]
+async fn search_is_capped_at_twenty() {
+    let e = env("search");
+    let me = guest(&e, "me").await;
+    for i in 0..25 {
+        guest(&e, &format!("player{i}")).await;
+    }
+    let r = f(&e, &me, "search", json!({ "q": "PLAYER" })).await;
+    assert_eq!(r["results"].as_array().unwrap().len(), 20, "大文字小文字は区別せず、最大20件");
+}
