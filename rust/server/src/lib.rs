@@ -46,6 +46,48 @@ fn state_to_value(view: &GameStateView) -> Value {
     serde_json::from_str(&view.to_json_string()).unwrap_or(Value::Null)
 }
 
+/// その席の手札の各カードを今出せるか・出せる対象（旧サーバーの state の `playable` と同じ形）。
+/// 画面はこれで、押す前に出せない理由を出し、光らせる場所を決める（推測しないで済む）
+/// `[{ cardId, ok, reason?, needsTarget?, targets: [PlayTarget] }]`
+pub fn playable_for(game: &Game, seat: &str) -> Value {
+    let st = state_to_value(&game.get_state(Some(seat)));
+    let hand = st["players"][seat]["hand"].as_array().cloned().unwrap_or_default();
+    let phase = game.phase().to_string();
+    let defender = st["defense"]["defenderId"].as_str().unwrap_or("").to_string();
+    let targets_json = |ts: Vec<PlayTarget>| -> Value { Value::Array(ts.iter().map(|t| serde_json::from_str(&t.to_json().to_json_string()).unwrap_or(Value::Null)).collect()) };
+    let out: Vec<Value> = hand
+        .iter()
+        .filter_map(|c| c["cardId"].as_str().map(|s| s.to_string()))
+        .map(|card_id| {
+            let (mut v, targets) = if phase == "defend" {
+                if defender == seat {
+                    (action_to_value(game.can_defend(&card_id, None)), targets_json(game.get_defense_targets(&card_id)))
+                } else {
+                    (json!({ "ok": false, "reason": "相手が防御を選んでいます" }), json!([]))
+                }
+            } else if phase == "main" && game.current_player_id() == seat {
+                (action_to_value(game.can_play_card(&card_id, None)), targets_json(game.get_targets(&card_id)))
+            } else if phase == "gameOver" {
+                (json!({ "ok": false, "reason": "試合は終わりました" }), json!([]))
+            } else {
+                (json!({ "ok": false, "reason": "あなたの番ではありません" }), json!([]))
+            };
+            // コアは「対象を選んでください」を ok:false で返すが、出せるカードなので約束（CLAUDE.md の canPlayCard）どおり
+            // { ok: true, needsTarget: true } にそろえる
+            if v["needsTarget"] == true {
+                v["ok"] = json!(true);
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("reason");
+                }
+            }
+            v["cardId"] = json!(card_id);
+            v["targets"] = targets;
+            v
+        })
+        .collect();
+    Value::Array(out)
+}
+
 fn event_to_value(ev: &GameEvent) -> Value {
     serde_json::from_str(&ev.to_json().to_json_string()).unwrap_or(Value::Null)
 }
@@ -59,6 +101,9 @@ pub struct SequencedMsg {
     pub event: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
+    /// state と一緒に送る、その席の手札の各カードを今出せるか（`playable_for`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playable: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +212,18 @@ impl Room {
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
-        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None });
+        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None });
+    }
+
+    /// その席向けの今の盤面（手札の各カードを今出せるかも添える）
+    pub fn state_msg(&self, seat: &str) -> SequencedMsg {
+        SequencedMsg {
+            seq: self.seq,
+            kind: "state".into(),
+            event: None,
+            state: Some(state_to_value(&self.game.get_state(Some(seat)))),
+            playable: Some(playable_for(&self.game, seat)),
+        }
     }
 
     /// 席の WebSocket がつながった。0 → 1 になったら、全員に `seatConnection`（connected: true）を流す
@@ -201,7 +257,7 @@ impl Room {
     /// ゲームのイベントではない知らせ（スタンプ・ランクの結果）を流す
     pub fn push_raw(&mut self, event: Value) {
         self.seq += 1;
-        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None };
+        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None, playable: None };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
         }
@@ -216,6 +272,7 @@ impl Room {
             kind: "event".into(),
             event: Some(event_to_value(&event)),
             state: None,
+            playable: None,
         };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
@@ -576,7 +633,7 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
         }
     };
 
-    let (seat_id, view_val, started) = {
+    let (seat_id, view_val, started, playable) = {
         let mut room = room_arc.lock().unwrap();
         let seat_id = if !room.seats.contains_key("p1") {
             "p1".to_string()
@@ -607,7 +664,8 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             started = true;
         }
         let view = state_to_value(&room.game.get_state(Some(&seat_id)));
-        (seat_id, view, started)
+        let playable = playable_for(&room.game, &seat_id);
+        (seat_id, view, started, playable)
     };
 
     state.next_token_seq.fetch_add(1, Ordering::Relaxed);
@@ -623,6 +681,7 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             "playerId": seat_id,
             "started": started,
             "state": view_val,
+            "playable": playable,
         })),
     )
 }
@@ -821,7 +880,8 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
     room.push_sync();
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
-    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq })))
+    let playable = playable_for(&room.game, &seat_id);
+    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable })))
 }
 
 #[derive(Deserialize)]
@@ -896,12 +956,7 @@ async fn api_ws(
 /// その席向けの今の盤面
 fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
     let room = room_arc.lock().unwrap();
-    SequencedMsg {
-        seq: room.seq,
-        kind: "state".into(),
-        event: None,
-        state: Some(state_to_value(&room.game.get_state(Some(seat_id)))),
-    }
+    room.state_msg(seat_id)
 }
 
 /// WebSocket が終わったら（どの抜け方でも）、席の接続の数を戻す
@@ -926,12 +981,7 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
         } else {
             Vec::new()
         };
-        let snap = SequencedMsg {
-            seq: room.seq,
-            kind: "state".into(),
-            event: None,
-            state: Some(state_to_value(&room.game.get_state(Some(&seat_id)))),
-        };
+        let snap = room.state_msg(&seat_id);
         (missed, snap, room.tx.subscribe())
     };
     // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
@@ -943,6 +993,7 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
             kind: "event".into(),
             event: Some(json!({ "type": "seatConnections", "seats": room.connection_snapshot() })),
             state: None,
+            playable: None,
         }
     };
     let _guard = SeatGuard { room: room_arc.clone(), seat: seat_id.clone() };
@@ -988,12 +1039,7 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let snap = {
                             let room = room_arc.lock().unwrap();
-                            SequencedMsg {
-                                seq: room.seq,
-                                kind: "state".into(),
-                                event: None,
-                                state: Some(state_to_value(&room.game.get_state(Some(&seat_id)))),
-                            }
+                            room.state_msg(&seat_id)
                         };
                         let txt = serde_json::to_string(&snap).unwrap_or_default();
                         if socket.send(Message::Text(txt.into())).await.is_err() {

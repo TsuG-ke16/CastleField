@@ -1,8 +1,18 @@
 import type { ActionResult, GameEvent, GameState } from './types';
 import { loadIdentity } from './rankedClient';
 
+/** サーバーが state と一緒に送る、手札の各カードを今出せるか（rust/server の playable_for） */
+export interface PlayableEntry {
+  cardId: string;
+  ok: boolean;
+  reason?: string;
+  needsTarget?: boolean;
+  targets: Array<Record<string, string>>;
+}
+
 export interface JoinRoomResponse {
   ok: boolean;
+  playable?: PlayableEntry[];
   token?: string;
   playerId?: string;
   started?: boolean;
@@ -12,6 +22,7 @@ export interface JoinRoomResponse {
 
 export interface StreamPacket {
   seq?: number;
+  playable?: PlayableEntry[];
   kind: 'state' | 'event';
   event?: GameEvent;
   state?: GameState;
@@ -59,14 +70,14 @@ export async function sendOnlineAction(
   method: string,
   args: unknown[] = [],
   serverUrl?: string
-): Promise<{ result: ActionResult; state?: GameState; seq?: number }> {
+): Promise<{ result: ActionResult; state?: GameState; seq?: number; playable?: PlayableEntry[] }> {
   const base = normalizeBaseUrl(serverUrl);
   const res = await fetch(`${base}/api/action`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token, method, args }),
   });
-  return (await res.json()) as { result: ActionResult; state?: GameState; seq?: number };
+  return (await res.json()) as { result: ActionResult; state?: GameState; seq?: number; playable?: PlayableEntry[] };
 }
 
 export class OnlineRoomSocket {

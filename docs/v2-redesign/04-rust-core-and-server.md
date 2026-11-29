@@ -158,3 +158,11 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 
 - 画面の `OnlineEngineAdapter` は、操作をサーバーに送ったら返事を待たずに進める（先に画面の簡易な判定で出せるかを見る）。サーバーに断られたとき、前は理由を捨てていたので「押しても何も起きない」になっていた。今は `result.ok: false`（ふつう）か、一番上の `ok: false`（部屋・席の確かめで断られたとき）の理由を、画面のお知らせに出す（`setRejectHandler`）
 
+## 今出せるか（`playable`。2026-11-29）
+
+旧サーバー（STEP 4）と同じく、サーバーが「手札の各カードを今出せるか」を送るようにした。前は画面が盤面から推測していて（`OnlineEngineAdapter.canPlayCard` の簡易な判定）、出せる対象（魔物・兵士・レーン）や出せない理由がサーバーと食い違うことがあった。
+- `playable_for(game, 席)`：`[{ cardId, ok, reason?, needsTarget?, targets: [{ playerId?, roadId?, soldierId?, monsterId? }] }]`。防御の場面は防御する人だけ `can_defend` / `get_defense_targets`、自分の番のメインは `can_play_card` / `get_targets`、ほかは ok:false（「あなたの番ではありません」「相手が防御を選んでいます」「試合は終わりました」）
+- コアの `can_play_card` は対象を選ぶカードを `ok: false`（「対象を選んでください」）で返すので、約束どおり `{ ok: true, needsTarget: true }` にそろえて送る
+- 入れる場所：WebSocket の state のメッセージ（`playable`）、`/api/action` と `/api/join` の返事（`playable`）。画面はあればこれを使い、なければ（古いサーバー）今までどおり推測する
+- 強化（`upgrades`）の買えるかは、まだ送っていない
+

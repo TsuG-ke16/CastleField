@@ -135,6 +135,22 @@ async fn join_play_reconnect_finish_and_reward() {
     assert_ne!(st1["state"]["phase"], "ready");
     let mut last_seq = st1["seq"].as_u64().unwrap();
 
+    // 手番の人には、手札の各カードを今出せるか（playable）が届く。手番でない人は全部 ok:false
+    let ga = post(&s, "/api/action", json!({ "token": ta, "method": "getState" })).await;
+    let gb = post(&s, "/api/action", json!({ "token": tb, "method": "getState" })).await;
+    let (turn_resp, other_resp) = if ga["state"]["currentPlayer"] == json!(pa) { (&ga, &gb) } else { (&gb, &ga) };
+    let mine = turn_resp["playable"].as_array().unwrap();
+    let hand_n = turn_resp["state"]["players"][turn_resp["state"]["currentPlayer"].as_str().unwrap()]["hand"].as_array().unwrap().len();
+    assert_eq!(mine.len(), hand_n);
+    assert!(mine.iter().any(|p| p["ok"] == true), "出せるカードがある: {mine:?}");
+    assert!(mine.iter().all(|p| p["cardId"].is_string() && p["targets"].is_array()));
+    // 対象を選ぶカードは { ok: true, needsTarget: true }（「対象を選んでください」で断らない）
+    assert!(mine.iter().all(|p| p["reason"] != "対象を選んでください"), "{mine:?}");
+    assert!(mine.iter().filter(|p| p["needsTarget"] == true).all(|p| p["ok"] == true && p["targets"].as_array().unwrap().len() > 1));
+    assert!(other_resp["playable"].as_array().unwrap().iter().all(|p| p["ok"] == false && p["reason"] == "あなたの番ではありません"));
+    // WebSocket の state にも入る
+    assert!(st1["playable"].is_array(), "{st1}");
+
     // 対戦：手番の人がターンを終える（2回）
     let token_of = |pid: &str| if pid == pa { ta.clone() } else { tb.clone() };
     // getState は何も変えずに今の盤面と seq を返す。手番の人を知るのに使う
