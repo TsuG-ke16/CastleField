@@ -1478,8 +1478,32 @@ impl Game {
                     .filter(|s| target.road_id.as_ref().map(|r| r == &s.road_id).unwrap_or(true))
                     .map(|s| s.soldier_id.clone())
                     .collect();
-                for sid in sids {
-                    self.damage_soldier(&opp_id, &sid, amt, "spell");
+                // 兵士を狙われた人は、当たる前に盾を出せる（CLAUDE.md「攻撃を受けたときの防御」。JS の Game.js と同じ）
+                if self.config.rules.defense_reaction && !sids.is_empty() && self.has_usable_defense_for_kind(&opp_id, "soldiers", false, false) {
+                    self.phase = "defend".into();
+                    self.pending_defense = Some(PendingDefense {
+                        defender_id: opp_id.clone(),
+                        attacker_id: pid.into(),
+                        kind: "soldiers".into(),
+                        amount: amt,
+                        source_kind: "spell".into(),
+                        spell_type: Some(card_type.into()),
+                        attacker_soldier_id: None,
+                        soldier_ids: sids.clone(),
+                        can_reflect: false,
+                        can_decoy: false,
+                    });
+                    self.events.push(GameEvent::DefenseRequested {
+                        defender_id: opp_id.clone(),
+                        attacker_id: pid.into(),
+                        kind: "soldiers".into(),
+                        amount: amt,
+                        soldier_ids: Some(sids),
+                    });
+                } else {
+                    for sid in sids {
+                        self.damage_soldier(&opp_id, &sid, amt, "spell");
+                    }
                 }
             }
             "healOwnCastle" => {
@@ -2036,6 +2060,7 @@ impl Game {
                 attacker_id: attacker_id.into(),
                 kind: "castle".into(),
                 amount,
+                soldier_ids: None,
             });
             return;
         }

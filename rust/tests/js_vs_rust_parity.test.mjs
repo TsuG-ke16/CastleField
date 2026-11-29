@@ -412,3 +412,62 @@ test('JS Game.js and Rust WASM both ask p2 to defend (castle spell from p1)', ()
     wasm.e.cf_free(h);
   }
 });
+
+test('JS Game.js and Rust WASM both let the soldier owner shield before a thunder hits', () => {
+  const decks = readJson('decks.json');
+  decks.testP1 = { name: 'p1', cards: { thunder: 10 }, costDeck: false };
+  decks.testP2 = { name: 'p2', cards: { infantry: 6, shield: 6 }, costDeck: false };
+  const cfg = buildConfig({
+    decks,
+    rules: { deckMode: 'own', defenseReaction: true, mulligan: false },
+    setup: { decks: ['testP1', 'testP2'] },
+    seed: 303,
+  });
+  const typeOf = (st, pid, type) => st.players[pid].hand.find((c) => c.type === type);
+
+  // JS
+  const js = createJsGame(cfg);
+  js.start();
+  assert.equal(js.endTurn().ok, true);
+  let s2 = js.getState('p2');
+  const jsInf = typeOf(s2, 'p2', 'infantry');
+  assert.ok(jsInf && typeOf(s2, 'p2', 'shield'), 'p2 の手札に歩兵と盾');
+  const jsRoad = s2.roads[0].roadId;
+  assert.equal(js.playCard(jsInf.cardId, { playerId: 'p1', roadId: jsRoad }).ok, true);
+  assert.equal(js.endTurn().ok, true);
+  const jsThunder = js.getState('p1').players.p1.hand[0];
+  assert.equal(js.playCard(jsThunder.cardId, { playerId: 'p2', roadId: jsRoad }).ok, true);
+  const jsDef = js.getState('p2');
+  assert.equal(jsDef.phase, 'defend');
+  assert.equal(jsDef.defense.kind, 'soldiers');
+  assert.equal(js.defend(typeOf(jsDef, 'p2', 'shield').cardId).ok, true);
+  const jsAfter = js.getState('');
+
+  // Rust
+  const h = wasm.newGame(cfg);
+  const get = (pid) => wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, pid);
+  const play = (cid, t) => wasm.callStr((x, cp, cl, tp, tl) => wasm.e.cf_play_card(x, cp, cl, tp, tl), h, cid, JSON.stringify(t));
+  try {
+    wasm.callStr((x) => wasm.e.cf_start(x), h);
+    assert.equal(wasm.callStr((x) => wasm.e.cf_end_turn(x), h).ok, true);
+    const r2 = get('p2');
+    const rsInf = typeOf(r2, 'p2', 'infantry');
+    assert.ok(rsInf && typeOf(r2, 'p2', 'shield'));
+    assert.equal(play(rsInf.cardId, { playerId: 'p1', roadId: jsRoad }).ok, true);
+    assert.equal(wasm.callStr((x) => wasm.e.cf_end_turn(x), h).ok, true);
+    assert.equal(play(get('p1').players.p1.hand[0].cardId, { playerId: 'p2', roadId: jsRoad }).ok, true);
+    const rsDef = get('p2');
+    assert.equal(rsDef.phase, 'defend');
+    assert.equal(rsDef.defense.kind, 'soldiers');
+    assert.equal(
+      wasm.callStr((x, cp, cl, tp, tl) => wasm.e.cf_defend(x, cp, cl, tp, tl), h, typeOf(rsDef, 'p2', 'shield').cardId, '').ok,
+      true
+    );
+    const rsAfter = get('');
+    const soldier = (st) => st.players.p2.soldiers.map((x) => ({ hp: x.hp, shield: x.shield }));
+    assert.deepEqual(soldier(rsAfter), soldier(jsAfter));
+    assert.equal(rsAfter.phase, jsAfter.phase);
+  } finally {
+    wasm.e.cf_free(h);
+  }
+});

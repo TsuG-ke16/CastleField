@@ -50,7 +50,7 @@ pub enum GameEvent {
     UpgradeBought { player_id: String, upgrade_id: String, cost: i32 },
     SoldierBuffed { player_id: String, soldier_id: String, attack: i32 },
     DiceRolled { player_id: String, dice_type: String, value: u32, amount: i32 },
-    DefenseRequested { defender_id: String, attacker_id: String, kind: String, amount: i32 },
+    DefenseRequested { defender_id: String, attacker_id: String, kind: String, amount: i32, soldier_ids: Option<Vec<String>> },
     DefenseEnded { defender_id: String },
     SpellReflected { defender_id: String, attacker_id: String, amount: i32 },
     SoldierDecoyed { defender_id: String, attacker_id: String, soldier_id: String },
@@ -273,13 +273,19 @@ impl GameEvent {
                 ("value", JsonValue::Number(*value as f64)),
                 ("amount", JsonValue::Number(*amount as f64)),
             ]),
-            GameEvent::DefenseRequested { defender_id, attacker_id, kind, amount } => obj(vec![
-                ("type", JsonValue::String("defenseRequested".into())),
-                ("defenderId", JsonValue::String(defender_id.clone())),
-                ("attackerId", JsonValue::String(attacker_id.clone())),
-                ("kind", JsonValue::String(kind.clone())),
-                ("amount", JsonValue::Number(*amount as f64)),
-            ]),
+            GameEvent::DefenseRequested { defender_id, attacker_id, kind, amount, soldier_ids } => {
+                let mut pairs = vec![
+                    ("type", JsonValue::String("defenseRequested".into())),
+                    ("defenderId", JsonValue::String(defender_id.clone())),
+                    ("attackerId", JsonValue::String(attacker_id.clone())),
+                    ("kind", JsonValue::String(kind.clone())),
+                    ("amount", JsonValue::Number(*amount as f64)),
+                ];
+                if let Some(ids) = soldier_ids {
+                    pairs.push(("soldierIds", JsonValue::Array(ids.iter().map(|s| JsonValue::String(s.clone())).collect())));
+                }
+                obj(pairs)
+            }
             GameEvent::DefenseEnded { defender_id } => obj(vec![
                 ("type", JsonValue::String("defenseEnded".into())),
                 ("defenderId", JsonValue::String(defender_id.clone())),
