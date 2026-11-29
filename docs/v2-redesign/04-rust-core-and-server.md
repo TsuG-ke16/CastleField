@@ -166,3 +166,11 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - 入れる場所：WebSocket の state のメッセージ（`playable`）、`/api/action` と `/api/join` の返事（`playable`）。画面はあればこれを使い、なければ（古いサーバー）今までどおり推測する
 - 強化も同じく `upgrades_for(game, 席)`（`{ upgradeId: { ok, reason? } }`。自分のメインの場面でなければ全部 ok:false）を `upgrades` として送る。前の画面の判定はコインしか見ていなかった（回数の上限・買うたびの値段・手番を見ていなかった）
 
+## 攻撃を受けたときの防御を p2 にも聞く（Rust のコア。2026-11-29）
+
+- Rust のコアは、城への攻撃の防御（`defenseRequested`）を**守るのが p1 のときだけ**聞いていた（`game.rs` の決め打ち）。オンラインの p2 の人は防御カードを出せず、JS の `Game.js`（仕様）とも違っていた。だれが守るときでも聞くようにした
+- サーバーの `Room::run_cpus` は、防御を選ぶのが CPU の席なら、その CPU を動かす（防御しないで受ける）。これがないと、人が CPU の城を攻めたとき部屋が止まる
+- `web/public/wasm/castlefield_wasm.wasm` も作り直した（ひとりで遊ぶの Rust エンジン。CPU が守るときは画面の CPU の動かし方が受ける）
+- テスト：`rust/tests/js_vs_rust_parity.test.mjs`（p2 が反射で守る。直す前の wasm では落ちる）、`rust/server/src/lib.rs` の `cpu_defender_does_not_stall_the_room`
+- **まだ違うところ**：Rust のコアは兵士への攻撃（サンダーなど）の防御（盾を出す `kind: "soldiers"`）を聞かない。JS は聞く。仕様の「攻撃を受けたときの防御」の一部が Rust にない
+

@@ -370,3 +370,45 @@ test('JS Game.js and Rust WASM agree when p2 moves first (coin toss): order, sec
     wasm.e.cf_free(h);
   }
 });
+
+test('JS Game.js and Rust WASM both ask p2 to defend (castle spell from p1)', () => {
+  const decks = readJson('decks.json');
+  decks.testP1 = { name: 'p1', cards: { fireball: 10 }, costDeck: false };
+  decks.testP2 = { name: 'p2', cards: { reflect: 10 }, costDeck: false };
+  const cfg = buildConfig({
+    decks,
+    rules: { deckMode: 'own', defenseReaction: true, mulligan: false },
+    setup: { decks: ['testP1', 'testP2'] },
+    seed: 202,
+  });
+  const jsGame = createJsGame(cfg);
+  jsGame.start();
+  const jsP1 = jsGame.getState('p1').players.p1;
+  assert.equal(jsGame.playCard(jsP1.hand[0].cardId, { playerId: 'p2' }).ok, true);
+  const jsDef = jsGame.getState('p2');
+  assert.equal(jsDef.phase, 'defend');
+  assert.equal(jsDef.defense.defenderId, 'p2');
+  assert.equal(jsGame.defend(jsDef.players.p2.hand[0].cardId).ok, true);
+  const jsAfter = jsGame.getState('');
+
+  const h = wasm.newGame(cfg);
+  try {
+    wasm.callStr((x) => wasm.e.cf_start(x), h);
+    const rsP1 = wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p1').players.p1;
+    assert.equal(
+      wasm.callStr((x, cp, cl, tp, tl) => wasm.e.cf_play_card(x, cp, cl, tp, tl), h, rsP1.hand[0].cardId, JSON.stringify({ playerId: 'p2' })).ok,
+      true
+    );
+    const rsDef = wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p2');
+    assert.equal(rsDef.phase, 'defend');
+    assert.equal(rsDef.defense.defenderId, 'p2');
+    assert.equal(wasm.callStr((x, cp, cl, tp, tl) => wasm.e.cf_defend(x, cp, cl, tp, tl), h, rsDef.players.p2.hand[0].cardId, '').ok, true);
+    const rsAfter = wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, '');
+    // 反射で p1 の城が削れ、p2 の城は無傷（JS と同じ）
+    assert.equal(rsAfter.players.p1.castleHp, jsAfter.players.p1.castleHp);
+    assert.equal(rsAfter.players.p2.castleHp, jsAfter.players.p2.castleHp);
+    assert.ok(rsAfter.players.p1.castleHp < rsAfter.players.p1.castleMaxHp);
+  } finally {
+    wasm.e.cf_free(h);
+  }
+});
