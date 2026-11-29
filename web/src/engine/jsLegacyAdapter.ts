@@ -35,7 +35,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
   static forMode(
     bundle: ModeBundle,
     baseData: LoadedGameData,
-    opts: { factionId?: string; skills?: string[]; stage?: string; seed?: number; mulligan?: boolean } = {}
+    opts: { factionId?: string; skills?: string[]; stage?: string; seed?: number; mulligan?: boolean; firstPlayer?: 'p1' | 'p2' } = {}
   ): JsLegacyAdapter {
     const seed = opts.seed ?? Date.now();
     const rng = makeMulberry32(seed);
@@ -53,7 +53,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
 
     const setup: Record<string, unknown> = {
       stage: resolvedStage,
-      firstPlayer: 'p1',
+      firstPlayer: opts.firstPlayer ?? 'p1',
       castles: ['standard', 'standard'],
     };
 
@@ -110,7 +110,8 @@ export class JsLegacyAdapter implements GameEngineAdapter {
     stage = 'meadow',
     seed = Date.now(),
     customDeck?: Record<string, number>,
-    mulliganEnabled = false
+    mulliganEnabled = false,
+    firstPlayer: 'p1' | 'p2' = 'p1'
   ) {
     this.data = data;
     const rng = makeMulberry32(seed);
@@ -149,7 +150,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
       weather: structuredClone(data.weather),
       setup: {
         stage: resolvedStage,
-        firstPlayer: 'p1',
+        firstPlayer,
         castles: ['standard', 'standard'],
         decks: [myDeck, oppDeck],
       },

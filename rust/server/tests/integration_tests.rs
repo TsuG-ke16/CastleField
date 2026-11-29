@@ -274,3 +274,21 @@ async fn rematch_against_cpu_starts_with_one_vote() {
     assert_eq!(r["result"]["started"], true, "{r}");
     assert_ne!(r["state"]["phase"], "gameOver");
 }
+
+/// コイントスで CPU が先攻になっても、入った直後には人の番になっている（CPU がすぐ動く。止まらない）。
+/// 先攻はランダムなので、16部屋で確かめる（CPU が先攻の部屋がほぼ必ず含まれる）
+#[tokio::test]
+async fn cpu_moves_first_when_it_wins_the_coin_toss() {
+    let s = start("cputoss").await;
+    let mut cpu_first = 0;
+    for i in 0..16 {
+        let j = post(&s, "/api/join", json!({ "passphrase": format!("toss-{i}"), "name": "Solo", "cpu": true })).await;
+        assert_eq!(j["started"], true, "{j}");
+        assert_eq!(j["state"]["currentPlayer"], "p1", "人の番になっている: {j}");
+        assert_eq!(j["state"]["phase"], "main");
+        if j["state"]["turn"].as_u64().unwrap() > 1 {
+            cpu_first += 1;
+        }
+    }
+    assert!(cpu_first > 0, "16部屋のどれかは CPU が先攻");
+}

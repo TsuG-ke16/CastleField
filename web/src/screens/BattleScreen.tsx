@@ -8,6 +8,7 @@ import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdap
 import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
 import { readDebugParams } from '../engine/debugMode';
+import { coinTossFirst } from '../engine/coinToss';
 import { BattleDebugPanel } from './BattleDebugPanel';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
@@ -140,6 +141,9 @@ export function BattleScreen() {
   /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
   const [rematchPending, setRematchPending] = useState(false);
   const [rematchVotes, setRematchVotes] = useState<string[]>([]);
+  /** 試合の始めのコイントスの知らせ（先攻・後攻） */
+  const [tossBanner, setTossBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
+  const tossShownForRef = useRef<unknown>(null);
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
@@ -207,6 +211,8 @@ export function BattleScreen() {
 
     const initEngine = async () => {
       let adapter: GameEngineAdapter;
+      // コイントス：ひとりで遊ぶ・同じ端末は試合の種から先攻を決める（オンラインはサーバーが決める）
+      const tossFirst: 'p1' | 'p2' = playMode === 'cpu' || playMode === 'local' ? coinTossFirst(engineSeed) : 'p1';
       let resolvedMode: 'rust-wasm' | 'js-legacy' | 'online' | 'factions' | 'classic' = 'js-legacy';
       let seat: 'p1' | 'p2' = 'p1';
 
@@ -225,6 +231,7 @@ export function BattleScreen() {
           skills: unlockedSkills,
           stage: selectedStageId,
           seed: engineSeed,
+          firstPlayer: tossFirst,
           mulligan: mulliganEnabled,
         });
         resolvedMode = mode;
@@ -291,15 +298,16 @@ export function BattleScreen() {
               selectedStageId,
               engineSeed,
               customDeck,
-              mulliganEnabled
+              mulliganEnabled,
+              tossFirst
             );
             resolvedMode = 'rust-wasm';
           } catch (err) {
             console.warn('[CastleField] Rust WASM load failed, falling back to JS engine:', err);
-            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled);
+            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled, tossFirst);
           }
         } else {
-          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled);
+          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled, tossFirst);
         }
       }
 
@@ -536,6 +544,33 @@ export function BattleScreen() {
     const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === bid ? null : cur)), 780);
     return () => window.clearTimeout(t);
   }, [gameState?.turn, gameState?.currentPlayer, gameState?.phase, activeSide]);
+
+  // コイントスの知らせ：試合が始まったら1回だけ（先攻・後攻と、後攻の補正）。タップで消える・2秒で消える
+  useEffect(() => {
+    const adapter = adapterRef.current;
+    if (!adapter || !gameState || gameState.phase === 'ready' || gameState.phase === 'gameOver') return;
+    if (tossShownForRef.current === adapter) return;
+    tossShownForRef.current = adapter;
+    if ((gameState.turn ?? 0) > 2) return; // つなぎ直しなど、途中から入ったときは出さない
+    const st = gameState as GameState & { firstPlayer?: string };
+    const first = st.firstPlayer ?? st.playerOrder?.[0] ?? 'p1';
+    const rules = (data?.rules ?? {}) as { secondPlayerHandBonus?: number; secondPlayerArmor?: number };
+    const bonus = [
+      rules.secondPlayerHandBonus ? `手札+${rules.secondPlayerHandBonus}` : '',
+      rules.secondPlayerArmor ? `城壁${rules.secondPlayerArmor}` : '',
+    ].filter(Boolean).join('・');
+    const mine = playMode === 'local' ? true : first === activeSide;
+    const text =
+      playMode === 'local'
+        ? `🪙 コイントス：プレイヤー${first === 'p1' ? 1 : 2}が先攻！`
+        : mine
+          ? '🪙 コイントス：あなたが先攻！'
+          : `🪙 コイントス：相手が先攻（あなたは後攻${bonus ? `：${bonus}` : ''}）`;
+    const id = ++popCounterRef.current;
+    setTossBanner({ id, mine, text });
+    const t = window.setTimeout(() => setTossBanner((cur) => (cur?.id === id ? null : cur)), 2000);
+    return () => window.clearTimeout(t);
+  }, [gameState, activeSide, playMode, data]);
 
   // Automatic CPU turn driver only when playMode === 'cpu'
   useEffect(() => {
@@ -1237,7 +1272,22 @@ export function BattleScreen() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {turnBanner && (
+          {tossBanner && (
+            <motion.button
+              type="button"
+              key={`toss-${tossBanner.id}`}
+              aria-label="コイントスの結果（タップで閉じる）"
+              onClick={() => setTossBanner(null)}
+              initial={reducedMotion ? { opacity: 1, x: '-50%', y: '-50%' } : { rotateY: 540, scale: 0.6, x: '-50%', y: '-50%', opacity: 0 }}
+              animate={{ rotateY: 0, scale: 1, x: '-50%', y: '-50%', opacity: 1 }}
+              exit={{ opacity: 0, x: '-50%', y: '-50%' }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.5 }}
+              className={`${styles.turnBanner} ${styles.tossBanner} ${tossBanner.mine ? styles.turnBannerMe : styles.turnBannerOpp}`}
+            >
+              {tossBanner.text}
+            </motion.button>
+          )}
+          {!tossBanner && turnBanner && (
             <motion.div
               key={turnBanner.id}
               initial={reducedMotion ? { opacity: 1, x: '-50%', y: '-50%' } : { scale: 0.8, x: '-50%', y: '-42%', opacity: 0 }}
