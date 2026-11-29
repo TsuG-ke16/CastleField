@@ -3,6 +3,7 @@
 // sessionStorage はタブごとなので、別のタブでは引き継がない。
 import { sendOnlineAction } from './onlineClient';
 import type { GameState } from './types';
+import { loadIdentity, rankedApi, type RankedStatus } from './rankedClient';
 
 const KEY = 'cf2_online_room';
 
@@ -12,6 +13,8 @@ export interface SavedOnlineRoom {
   passphrase: string;
   /** どのサーバーの部屋か（違うサーバーではつなぎ直さない） */
   serverUrl: string;
+  /** ランクマッチの席（つなぎ直すときは /api/ranked/status で確かめる） */
+  ranked?: boolean;
 }
 
 export function saveOnlineRoom(room: SavedOnlineRoom): void {
@@ -45,7 +48,7 @@ export function loadOnlineRoom(): SavedOnlineRoom | null {
 /** 覚えている部屋がまだ続いていれば、今の盤面と一緒に返す。終わっている・なくなっていたら忘れて null */
 export async function findResumableRoom(serverUrl: string): Promise<(SavedOnlineRoom & { state: GameState }) | null> {
   const saved = loadOnlineRoom();
-  if (!saved || saved.serverUrl !== serverUrl) return null;
+  if (!saved || saved.serverUrl !== serverUrl || saved.ranked) return null;
   try {
     const r = await sendOnlineAction(saved.token, 'getState', [], serverUrl || undefined);
     if (!r.state || r.state.phase === 'gameOver') {
@@ -58,4 +61,19 @@ export async function findResumableRoom(serverUrl: string): Promise<(SavedOnline
     clearOnlineRoom();
     return null;
   }
+}
+
+/** 覚えているランクマッチの試合がまだ続いていれば、待合室と同じ形の知らせを返す。終わっていたら忘れて null。
+ *  自分から出た（ホームへ戻った）ときは忘れているので、読み直しても勝手に試合へ戻らない */
+export async function findResumableRanked(serverUrl: string, name: string): Promise<Extract<RankedStatus, { state: 'matched' }> | null> {
+  const saved = loadOnlineRoom();
+  if (!saved?.ranked || saved.serverUrl !== serverUrl || !loadIdentity(serverUrl || undefined)) return null;
+  try {
+    const st = await rankedApi.status(serverUrl || undefined, name);
+    if (st.state === 'matched' && !st.finished && st.token === saved.token) return st;
+  } catch {
+    // つながらない
+  }
+  clearOnlineRoom();
+  return null;
 }

@@ -12,7 +12,7 @@ import { GameButton, RoundButton } from './components/ui/GameButton';
 import { FramedAvatar, iconFrameImage } from './components/ui/FramedAvatar';
 import { rankedApi } from './engine/rankedClient';
 import { FriendInviteToast } from './screens/FriendInviteToast';
-import { findResumableRoom } from './engine/onlineResume';
+import { findResumableRanked, findResumableRoom } from './engine/onlineResume';
 
 const BattleScreen = lazy(() => import('./screens/BattleScreen').then((m) => ({ default: m.BattleScreen })));
 const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ default: m.DeckScreen })));
@@ -181,9 +181,25 @@ export function App() {
   useEffect(() => {
     if (loading) return;
     let alive = true;
-    void findResumableRoom(useAppStore.getState().onlineServerUrl).then((room) => {
-      if (alive && room && !useAppStore.getState().inBattle) resumeCasualBattle(room);
-    });
+    void (async () => {
+      const { onlineServerUrl: url, playerName: name } = useAppStore.getState();
+      const room = await findResumableRoom(url);
+      if (!alive || useAppStore.getState().inBattle) return;
+      if (room) {
+        resumeCasualBattle(room);
+        return;
+      }
+      const ranked = await findResumableRanked(url, name);
+      if (alive && ranked && !useAppStore.getState().inBattle) {
+        useAppStore.getState().startRankedBattle({
+          token: ranked.token,
+          playerId: ranked.playerId,
+          opponentName: ranked.opponentName,
+          opponent: ranked.opponent ?? null,
+          state: ranked.gameState,
+        });
+      }
+    })();
     return () => {
       alive = false;
     };
