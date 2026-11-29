@@ -311,6 +311,8 @@ impl Game {
                     coins: p.coins,
                     mp: p.mp,
                     max_mp: p.max_mp,
+                    castle_poison: p.castle_poison.as_ref().map(|c| c.amount),
+                    castle_poison_turns: p.castle_poison.as_ref().map(|c| c.turns),
                     castle_type: p.castle_type.clone(),
                     max_hand: p.max_hand,
                     soldiers: p.soldiers.clone(),
@@ -1233,6 +1235,31 @@ impl Game {
             self.maybe_spawn_monster();
         }
 
+        // 毒の城：自分のターンの始めに毒のダメージ（城壁は効かない）。ダメージのたびに残りが1減り、0で治る。城が落ちたら止める
+        if let Some(poison) = self.players[&pid].castle_poison.clone() {
+            let p = self.players.get_mut(&pid).unwrap();
+            p.castle_hp = (p.castle_hp - poison.amount).max(0);
+            let hp = p.castle_hp;
+            let cured = if let Some(c) = p.castle_poison.as_mut() {
+                c.turns -= 1;
+                c.turns <= 0 && p.castle_hp > 0
+            } else {
+                false
+            };
+            if cured {
+                p.castle_poison = None;
+            }
+            self.events.push(GameEvent::CastleDamaged { player_id: pid.clone(), amount: poison.amount, blocked: 0, hp, source_kind: "poison".into() });
+            self.update_overdrive();
+            if cured {
+                self.events.push(GameEvent::CastleCured { player_id: pid.clone() });
+            }
+            self.check_game_over();
+            if self.phase == "gameOver" {
+                return;
+            }
+        }
+
         // コイン：自分のターンの始めに coinPerTurn 枚（1ターン目も。JS の Game.js と同じく、魔物の攻撃のあと・ドローの前）
         if self.config.rules.coin_per_turn > 0 {
             let gain = self.config.rules.coin_per_turn;
@@ -1367,7 +1394,8 @@ impl Game {
                 let sid = format!("s{:02}", self.next_soldier_seq);
                 let p = &self.players[pid];
                 let hp = (def.hp.unwrap_or(1) + p.army_hp_bonus).max(1);
-                let atk = (def.attack.unwrap_or(1) + p.army_attack_bonus + if p.overdrive { self.config.rules.overdrive_attack.unwrap_or(0) } else { 0 }).max(1);
+                // 背水の陣は出したときの攻撃に入れない（戦う・撃つ・城を攻めるときに attack_of で足す。JS と同じ）
+                let atk = (def.attack.unwrap_or(1) + p.army_attack_bonus).max(1);
                 let soldier = Soldier {
                     soldier_id: sid.clone(),
                     soldier_type: card_type.to_string(),
@@ -1536,7 +1564,8 @@ impl Game {
             "poisonEnemy" => {
                 let amt = def.amount.unwrap_or(1);
                 let turns = self.config.rules.poison_turns.unwrap_or(5);
-                let sids: Vec<String> = self.players[&opp_id].soldiers.iter().map(|s| s.soldier_id.clone()).collect();
+                // 見える兵士だけ（忍者には当たらない。JS の visibleSoldiers）
+                let sids: Vec<String> = self.players[&opp_id].soldiers.iter().filter(|s| s.role.as_deref() != Some("ninja")).map(|s| s.soldier_id.clone()).collect();
                 for sid in sids {
                     if let Some(s) = self.players.get_mut(&opp_id).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
                         let cur = s.statuses.poison.as_ref().map(|p| p.amount).unwrap_or(0);
@@ -1553,6 +1582,12 @@ impl Game {
                         });
                     }
                 }
+                // 城も毒にする（重ねがけは足し算・上限 poisonMax。残りの回数は poisonTurns に戻る。JS と同じ）
+                let cap = self.config.rules.poison_max.unwrap_or(10);
+                let p = self.players.get_mut(&opp_id).unwrap();
+                let total = (p.castle_poison.as_ref().map(|c| c.amount).unwrap_or(0) + amt).min(cap);
+                p.castle_poison = Some(PoisonStatus { amount: total, turns });
+                self.events.push(GameEvent::CastlePoisoned { player_id: opp_id.clone(), amount: total });
             }
             "freezeEnemySoldiers" => {
                 let turns = def.turns.unwrap_or(1);
@@ -1564,7 +1599,8 @@ impl Game {
                     .collect();
                 for sid in sids {
                     if let Some(s) = self.players.get_mut(&opp_id).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
-                        s.statuses.frozen += turns;
+                        // 重ねがけでは増えない：残りの回数を長い方にそろえる（JS と同じ）
+                        s.statuses.frozen = s.statuses.frozen.max(turns);
                         self.events.push(GameEvent::StatusApplied {
                             player_id: opp_id.clone(),
                             soldier_id: sid,
@@ -1882,11 +1918,48 @@ impl Game {
                 continue;
             };
 
-            // Poison tick
+            // 毒（盾は効かない）。ダメージのたびに残りが1減り、0で治る（JS と同じ）
             if let Some(poison) = s.statuses.poison.clone() {
-                self.damage_soldier(pid, &sid, poison.amount, "poison");
-                if !self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid) {
+                let mut dead = false;
+                if let Some(sm) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
+                    sm.hp -= poison.amount;
+                    let hp = sm.hp.max(0);
+                    if let Some(pz) = sm.statuses.poison.as_mut() {
+                        pz.turns -= 1;
+                    }
+                    dead = sm.hp <= 0;
+                    self.events.push(GameEvent::SoldierDamaged {
+                        player_id: pid.into(),
+                        soldier_id: sid.clone(),
+                        amount: poison.amount,
+                        hp,
+                        cause: "poison".into(),
+                        blocked: 0,
+                    });
+                }
+                if dead {
+                    self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
+                    self.events.push(GameEvent::SoldierDestroyed {
+                        player_id: pid.into(),
+                        soldier_id: sid.clone(),
+                        reason: "killed".into(),
+                    });
                     continue;
+                }
+                let cleared = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid).map(|sm| {
+                    if sm.statuses.poison.as_ref().is_some_and(|pz| pz.turns <= 0) {
+                        sm.statuses.poison = None;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if cleared == Some(true) {
+                    self.events.push(GameEvent::StatusCleared {
+                        player_id: pid.into(),
+                        soldier_id: sid.clone(),
+                        status: "poison".into(),
+                    });
                 }
             }
 
@@ -1971,7 +2044,7 @@ impl Game {
             }
             if let Some(mid) = monster {
                 if self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid) {
-                    let atk = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).map(|x| x.attack).unwrap_or(0);
+                    let atk = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned().map(|x| self.attack_of(pid, &x)).unwrap_or(0);
                     let mon_atk = self.monsters.iter().find(|m| m.monster_id == mid).map(|m| m.attack).unwrap_or(0);
                     self.damage_monster(&mid, atk, pid);
                     self.damage_soldier(pid, &sid, mon_atk, "fight");
@@ -1984,7 +2057,7 @@ impl Game {
             let Some(cur) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() else {
                 continue;
             };
-            let dmg = cur.attack * self.config.rules.soldier_castle_damage_multiplier;
+            let dmg = self.attack_of(pid, &cur) * self.config.rules.soldier_castle_damage_multiplier;
             self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
             self.damage_castle(&cur.target_id, dmg, "soldier");
             self.events.push(GameEvent::SoldierDestroyed {
@@ -1995,6 +2068,12 @@ impl Game {
             // 城が落ちた瞬間に止める（残りの兵士は動かさない）
             self.check_game_over();
         }
+    }
+
+    /// 戦う・撃つ・城を攻めるときの攻撃力（兵士の attack ＋ 背水の陣。state の attack には足さない。JS の attackOf と同じ）
+    fn attack_of(&self, pid: &str, s: &Soldier) -> i32 {
+        let od = if self.players[pid].overdrive { self.config.rules.overdrive_attack.unwrap_or(0) } else { 0 };
+        s.attack + od
     }
 
     /// 弓兵・魔法使い：自分のターンごとに残りが1減り、0で帰る（soldierDestroyed の reason は returned）
@@ -2073,7 +2152,7 @@ impl Game {
                 (Some(a), Some(d)) if beats_element(a, d) => self.config.rules.element_bonus,
                 _ => 0,
             };
-            let amount = s.attack + bonus;
+            let amount = self.attack_of(pid, s) + bonus;
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
@@ -2089,19 +2168,21 @@ impl Game {
             .find(|m| m.road_id == s.road_id && in_range(to_pos(m.square)))
             .map(|m| m.monster_id.clone())
         {
+            let amount = self.attack_of(pid, s);
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
-                amount: s.attack,
+                amount,
             });
-            self.damage_monster(&mid, s.attack, pid);
+            self.damage_monster(&mid, amount, pid);
         } else if s.role.as_deref() == Some("mage") {
+            let amount = self.attack_of(pid, s);
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
-                amount: s.attack,
+                amount,
             });
-            self.damage_castle(&tid, s.attack, "soldier");
+            self.damage_castle(&tid, amount, "soldier");
         }
         // 撃つ相手がいなければ、撃たずに待つ
     }
@@ -2117,11 +2198,11 @@ impl Game {
             return;
         };
         let bonus = self.config.rules.element_bonus;
-        let a_dmg = a.attack + match (a.element.as_deref(), d.element.as_deref()) {
+        let a_dmg = self.attack_of(att_pid, &a) + match (a.element.as_deref(), d.element.as_deref()) {
             (Some(ea), Some(ed)) if beats_element(ea, ed) => bonus,
             _ => 0,
         };
-        let d_dmg = d.attack + match (d.element.as_deref(), a.element.as_deref()) {
+        let d_dmg = self.attack_of(def_pid, &d) + match (d.element.as_deref(), a.element.as_deref()) {
             (Some(ed), Some(ea)) if beats_element(ed, ea) => bonus,
             _ => 0,
         };
@@ -2172,12 +2253,6 @@ impl Game {
         let net = (amount - blocked).max(0);
         p.castle_hp = (p.castle_hp - net).max(0);
         let hp = p.castle_hp;
-        let max_hp = p.castle_max_hp;
-        let was_od = p.overdrive;
-        let ratio = self.config.rules.overdrive_hp_ratio.unwrap_or(0.0);
-        let is_od = ratio > 0.0 && hp > 0 && (hp as f64) <= (max_hp as f64) * ratio;
-        p.overdrive = is_od;
-
         self.events.push(GameEvent::CastleDamaged {
             player_id: pid.into(),
             amount,
@@ -2185,12 +2260,7 @@ impl Game {
             hp,
             source_kind: source_kind.into(),
         });
-        if is_od != was_od {
-            self.events.push(GameEvent::OverdriveChanged {
-                player_id: pid.into(),
-                active: is_od,
-            });
-        }
+        self.update_overdrive();
         self.check_game_over();
     }
 
@@ -2205,6 +2275,30 @@ impl Game {
             amount: gained,
             hp,
         });
+        self.update_overdrive();
+    }
+
+    /// 背水の陣：城HPが「上限 × overdriveHpRatio（四捨五入）」以下（0 より上）なら入り、上がったら抜ける。
+    /// 城HPが変わったあとに呼ぶ（JS の updateOverdrive と同じ。前は線が四捨五入されず、回復・毒では確かめていなかった）
+    fn update_overdrive(&mut self) {
+        let ratio = self.config.rules.overdrive_hp_ratio.unwrap_or(0.0);
+        let atk = self.config.rules.overdrive_attack.unwrap_or(0);
+        if ratio <= 0.0 || atk <= 0 {
+            return;
+        }
+        let ids: Vec<String> = self.player_order.clone();
+        for id in ids {
+            let p = self.players.get_mut(&id).unwrap();
+            if p.eliminated {
+                continue;
+            }
+            let line = ((p.castle_max_hp as f64) * ratio).round() as i32;
+            let on = p.castle_hp > 0 && p.castle_hp <= line;
+            if on != p.overdrive {
+                p.overdrive = on;
+                self.events.push(GameEvent::OverdriveChanged { player_id: id, active: on });
+            }
+        }
     }
 
     fn damage_soldier(&mut self, pid: &str, sid: &str, amount: i32, cause: &str) {
@@ -2296,15 +2390,22 @@ impl Game {
                 .find(|r| r.road_id == rid)
                 .map(|r| r.players.clone())
                 .unwrap_or_else(|| ["p1".into(), "p2".into()]);
-            for pid in targets {
-                self.damage_castle(&pid, dmg, "monster");
-                let hp = self.players[&pid].castle_hp;
-                self.events.push(GameEvent::MonsterAttackedCastle {
-                    monster_id: mid.clone(),
-                    player_id: pid,
-                    amount: dmg,
-                    hp,
-                });
+            // 道の両はしのどちらか1つの城（ランダム）。城壁は効かない。castleDamaged は出さない（JS と同じ。前は両方の城を城壁ごしに攻めていた）
+            let pid = targets[self.rng.next_usize(2)].clone();
+            let p = self.players.get_mut(&pid).unwrap();
+            let before = p.castle_hp;
+            p.castle_hp = (p.castle_hp - dmg).max(0);
+            let hp = p.castle_hp;
+            self.events.push(GameEvent::MonsterAttackedCastle {
+                monster_id: mid.clone(),
+                player_id: pid,
+                amount: before - hp,
+                hp,
+            });
+            self.update_overdrive();
+            self.check_game_over();
+            if self.phase == "gameOver" {
+                return;
             }
         }
     }
