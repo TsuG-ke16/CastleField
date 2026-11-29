@@ -6,6 +6,7 @@
 //!
 //! 自分の userId は本人確認用なので、相手を指すときは `targetId` を使う（旧 Node 版は `userId` だった）
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -30,6 +31,35 @@ pub const MAX_INCOMING: usize = 50;
 pub const MAX_OUTGOING: usize = 20;
 pub const MAX_BLOCKED: usize = 200;
 pub const MAX_SEARCH: usize = 20;
+/// 検索は1分に20回まで（旧 Node 版と同じ）
+pub const SEARCH_PER_MINUTE: usize = 20;
+/// 新しい申請（返事待ちになるもの）は1時間に10件まで（旧 Node 版と同じ。即成立・断られた申請は数えない）
+pub const REQUESTS_PER_HOUR: usize = 10;
+
+/// 回数の制限（メモリだけ。サーバーを起動し直すと消える）
+#[derive(Default)]
+pub struct RateLimits {
+    hits: HashMap<(String, &'static str), VecDeque<i64>>,
+}
+
+impl RateLimits {
+    /// 直近 window_ms に max 回より少なければ1回ぶん記録して true。多ければ記録せず false
+    fn hit(&mut self, user: &str, kind: &'static str, max: usize, window_ms: i64, now: i64) -> bool {
+        // 古い記録がたまり続けないよう、ときどき空の記録を消す
+        if self.hits.len() > 10_000 {
+            self.hits.retain(|_, q| q.back().is_some_and(|&t| now - t < 3_600_000));
+        }
+        let q = self.hits.entry((user.to_string(), kind)).or_default();
+        while q.front().is_some_and(|&t| now - t >= window_ms) {
+            q.pop_front();
+        }
+        if q.len() >= max {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+}
 
 /// ブロックされているときも同じ文で断る（ブロックされたと分からないように）
 const NOT_SENT: &str = "申請を送れませんでした";
@@ -101,8 +131,12 @@ trait Store {
     fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
         Ok(self.account_raw(id)?.and_then(|s| serde_json::from_str(&s).ok()))
     }
-    fn name_of(&self, id: &str) -> Result<String, Fail> {
-        Ok(self.account(id)?.map(|a| a.name).unwrap_or_else(|| "（不明）".into()))
+    /// 一覧・検索に出す相手の見た目 { userId, name, avatar, iconFrame }
+    fn person(&self, id: &str) -> Result<Value, Fail> {
+        Ok(match self.account(id)? {
+            Some(a) => json!({ "userId": id, "name": a.name, "avatar": a.avatar, "iconFrame": a.icon_frame }),
+            None => json!({ "userId": id, "name": "（不明）", "avatar": null, "iconFrame": null }),
+        })
     }
     fn user_of_code(&self, code: &str) -> Result<Option<String>, Fail> {
         self.code_user_raw(code)
@@ -302,6 +336,9 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
         if n == 0 || n > 16 {
             return no("1〜16文字で入れてください");
         }
+        if !state.friend_limits.lock().unwrap().hit(me, "search", SEARCH_PER_MINUTE, 60_000, (state.clock)()) {
+            return no("検索が多すぎます。少し待ってください");
+        }
         let mine = c.load(me)?;
         let mut results: Vec<Value> = Vec::new();
         let push = |c: &Reader, id: &str, results: &mut Vec<Value>| -> Result<(), Fail> {
@@ -316,7 +353,10 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
             } else {
                 "none"
             };
-            results.push(json!({ "userId": id, "name": c.name_of(id)?, "isFriend": has(&mine.friends, id), "request": request }));
+            let mut v = c.person(id)?;
+            v["isFriend"] = json!(has(&mine.friends, id));
+            v["request"] = json!(request);
+            results.push(v);
             Ok(())
         };
         // フレンドコードの完全一致を先に
@@ -383,6 +423,9 @@ pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req
         }
         if theirs.friends.len() >= MAX_FRIENDS || theirs.incoming.len() >= MAX_INCOMING {
             return no(NOT_SENT);
+        }
+        if !state.friend_limits.lock().unwrap().hit(me, "request", REQUESTS_PER_HOUR, 3_600_000, c.now) {
+            return no("申請が多すぎます。しばらくしてから送ってください");
         }
         let (mut mine, mut theirs) = (mine, theirs);
         mine.outgoing.push(Entry { user_id: other.clone(), at: c.now });
@@ -452,7 +495,13 @@ pub async fn api_remove(State(state): State<Arc<AppState>>, Json(req): Json<Req>
 }
 
 fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, Fail> {
-    list.iter().map(|e| Ok(json!({ "userId": e.user_id, "name": c.name_of(&e.user_id)?, at_key: e.at }))).collect()
+    list.iter()
+        .map(|e| {
+            let mut v = c.person(&e.user_id)?;
+            v[at_key] = json!(e.at);
+            Ok(v)
+        })
+        .collect()
 }
 
 pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
+import { FramedAvatar } from '../components/ui/FramedAvatar';
+import { rankedApi } from '../engine/rankedClient';
 import {
   formatFriendCode,
   friendsApi,
@@ -24,11 +26,15 @@ const titleStyle = {
   WebkitTextStroke: '3px #4a2e1a',
   paintOrder: 'stroke fill',
   textShadow: '0 2px 0 #4a2e1a',
+  whiteSpace: 'nowrap',
 } as const;
 
 const mutedStyle = { fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 } as const;
 
-function Row({ name, sub, children }: { name: string; sub?: string; children: ReactNode }) {
+type Person = { name: string; avatar?: string | null; iconFrame?: string | null };
+
+function Row({ who, sub, children }: { who: Person; sub?: string; children: ReactNode }) {
+  const { name } = who;
   return (
     <div
       style={{
@@ -42,24 +48,36 @@ function Row({ name, sub, children }: { name: string; sub?: string; children: Re
         background: '#fffdf4',
       }}
     >
-      <span
-        aria-hidden="true"
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: '50%',
-          border: '2px solid #4a2e1a',
-          background: 'linear-gradient(180deg, #ffe7a8 0%, #e9b75a 100%)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontWeight: 900,
-          fontSize: 14,
-          flexShrink: 0,
-        }}
-      >
-        {[...name][0] || '?'}
-      </span>
+      {who.avatar ? (
+        <span style={{ padding: who.iconFrame ? 7 : 0, flexShrink: 0 }}>
+          <FramedAvatar
+            cardType={who.avatar}
+            frameId={who.iconFrame}
+            size={32}
+            alt=""
+            style={{ borderRadius: '50%', border: '2px solid #4a2e1a', background: '#fffaf0' }}
+          />
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: '50%',
+            border: '2px solid #4a2e1a',
+            background: 'linear-gradient(180deg, #ffe7a8 0%, #e9b75a 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontWeight: 900,
+            fontSize: 14,
+            flexShrink: 0,
+          }}
+        >
+          {[...name][0] || '?'}
+        </span>
+      )}
       <div style={{ flex: '1 1 110px', minWidth: 0 }}>
         {/* 名前は人が入れた文字列。React の文字として出す（HTML にしない） */}
         <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
@@ -76,7 +94,7 @@ function dateLabel(at?: number): string | undefined {
 }
 
 export function FriendsPanel({ onBack }: { onBack: () => void }) {
-  const { onlineServerUrl, playerName } = useAppStore();
+  const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame } = useAppStore();
   const [list, setList] = useState<FriendList>(EMPTY);
   const [myCode, setMyCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,8 +118,14 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
     (async () => {
       const c = await friendsApi.code(onlineServerUrl, playerName);
       if (!alive) return;
-      if (c.ok) setMyCode(c.code);
-      else setNote(c.reason);
+      if (c.ok) {
+        setMyCode(c.code);
+        // フレンドの一覧・検索に、自分のアバター・フレームが出るように送っておく（ランクロビーと同じ）
+        rankedApi
+          .updateProfile(onlineServerUrl, playerName, { avatar: avatarCardType })
+          .then(() => rankedApi.updateProfile(onlineServerUrl, playerName, { iconFrame: selectedIconFrame }))
+          .catch(() => {});
+      } else setNote(c.reason);
       if (c.ok) await refresh();
       if (alive) setLoading(false);
     })();
@@ -177,9 +201,24 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
       </GameButton>
       <h1 style={titleStyle}>フレンド</h1>
       {!loading && myCode && (
-        <span className={`${styles.headerPill} tabular`} style={{ marginLeft: 'auto' }}>
-          {list.friends.length}/50人
-        </span>
+        <>
+          <span className={`${styles.headerPill} tabular`} style={{ marginLeft: 'auto' }}>
+            {list.friends.length}/50人
+          </span>
+          <GameButton
+            size="sm"
+            variant="normal-stone"
+            disabled={busy}
+            aria-label="一覧を読み直す"
+            onClick={async () => {
+              setBusy(true);
+              if (await refresh()) setNote('一覧を読み直しました');
+              setBusy(false);
+            }}
+          >
+            更新
+          </GameButton>
+        </>
       )}
     </div>
   );
@@ -278,7 +317,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
         {results && results.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {results.map((r) => (
-              <Row key={r.userId} name={r.name}>
+              <Row key={r.userId} who={r}>
                 {r.isFriend ? (
                   <span style={{ fontSize: 12, fontWeight: 900 }}>フレンド</span>
                 ) : r.request === 'outgoing' ? (
@@ -313,7 +352,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div className={styles.sectionPill}>届いた申請（{list.incoming.length}）</div>
           <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {list.incoming.map((e) => (
-              <Row key={e.userId} name={e.name} sub={dateLabel(e.requestedAt) && `${dateLabel(e.requestedAt)} に届きました`}>
+              <Row key={e.userId} who={e} sub={dateLabel(e.requestedAt) && `${dateLabel(e.requestedAt)} に届きました`}>
                 <GameButton
                   size="sm"
                   variant="primary-gold"
@@ -343,7 +382,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div style={mutedStyle}>まだフレンドがいません。コードを教え合うか、名前で探して申請しましょう。</div>
         ) : (
           list.friends.map((e) => (
-            <Row key={e.userId} name={e.name} sub={dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`}>
+            <Row key={e.userId} who={e} sub={dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`}>
               {confirmButton(e, 'remove', '解除')}
               {confirmButton(e, 'block', 'ブロック')}
             </Row>
@@ -356,7 +395,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div className={styles.sectionPill}>送った申請（{list.outgoing.length}/20）</div>
           <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {list.outgoing.map((e) => (
-              <Row key={e.userId} name={e.name} sub="返事を待っています">
+              <Row key={e.userId} who={e} sub="返事を待っています">
                 <GameButton
                   size="sm"
                   variant="normal-stone"
@@ -376,7 +415,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div className={styles.sectionPill}>ブロック中（{list.blocked.length}）</div>
           <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {list.blocked.map((e) => (
-              <Row key={e.userId} name={e.name}>
+              <Row key={e.userId} who={e}>
                 <GameButton
                   size="sm"
                   variant="normal-stone"
