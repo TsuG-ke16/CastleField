@@ -227,6 +227,9 @@ pub struct PlayerView {
     pub castle_type: Option<String>,
     pub max_hand: usize,
     pub soldiers: Vec<Soldier>,
+    /// 城の毒の量（毒でなければ None）と残りの回数
+    pub castle_poison: Option<i32>,
+    pub castle_poison_turns: Option<i32>,
 }
 
 impl PlayerView {
@@ -253,6 +256,8 @@ impl PlayerView {
             ("castleType", opt_jv_str(&self.castle_type)),
             ("maxHand", JsonValue::Number(self.max_hand as f64)),
             ("soldiers", JsonValue::Array(self.soldiers.iter().map(|s| s.to_json()).collect())),
+            ("castlePoison", self.castle_poison.map(|v| JsonValue::Number(v as f64)).unwrap_or(JsonValue::Null)),
+            ("castlePoisonTurns", self.castle_poison_turns.map(|v| JsonValue::Number(v as f64)).unwrap_or(JsonValue::Null)),
         ])
     }
 }

@@ -131,6 +131,12 @@ const PAIRS = [
   ['infantry', 'powderKeg'], ['infantry', 'manaRaid'], ['infantry', 'lifeSteal'], ['infantry', 'desperateShot'],
   ['infantry', 'fireSpirit'], ['infantry', 'fireKing'], ['infantry', 'treasure'], ['infantry', 'manaCrystal'],
   ['infantry', 'blessing'], ['infantry', 'thief'], ['infantry', 'frozenWorld'], ['infantry', 'dawnbreak'], ['infantry', 'antidote'],
+  // 城の毒・凍結の重ねがけ・背水の陣
+  ['infantry', 'poisonMist'], ['infantry', 'venom'], ['infantry', 'toxicRain'], ['infantry', 'deathMist'], ['infantry', 'plague'],
+  ['infantry', 'deepFreeze'], ['infantry', 'glacier'], ['infantry', 'absoluteZero'], ['infantry', 'meteor'], ['infantry', 'apocalypse'],
+  ['infantry', 'holyLight'], ['infantry', 'goddess'], ['infantry', 'greatFireSpirit'], ['infantry', 'adapt'], ['infantry', 'goldVein'],
+  ['infantry', 'kingTreasure'], ['infantry', 'manaShard'], ['infantry', 'manaDrop'], ['infantry', 'manaSpring'], ['infantry', 'worldTreeDew'],
+  ['infantry', 'manaDice'], ['infantry', 'buffDice'],
 ];
 
 for (const [a, b] of PAIRS) {

@@ -39,6 +39,10 @@ pub enum GameEvent {
     ShieldAdded { player_id: String, soldier_id: String, amount: i32, shield: i32 },
     CastleArmored { player_id: String, armor: i32 },
     ArmorExpired { player_id: String },
+    /// 城が毒になった（amount は今の毒の量）
+    CastlePoisoned { player_id: String, amount: i32 },
+    /// 城の毒が治った
+    CastleCured { player_id: String },
     StatusApplied { player_id: String, soldier_id: String, status: String, turns: i32 },
     StatusCleared { player_id: String, soldier_id: String, status: String },
     MonsterAppeared { monster_id: String, monster_type: String, road_id: String, square: usize, hp: i32, attack: i32 },
@@ -194,6 +198,15 @@ impl GameEvent {
                 ("type", JsonValue::String("castleArmored".into())),
                 ("playerId", JsonValue::String(player_id.clone())),
                 ("armor", JsonValue::Number(*armor as f64)),
+            ]),
+            GameEvent::CastlePoisoned { player_id, amount } => obj(vec![
+                ("type", JsonValue::String("castlePoisoned".into())),
+                ("playerId", JsonValue::String(player_id.clone())),
+                ("amount", JsonValue::Number(*amount as f64)),
+            ]),
+            GameEvent::CastleCured { player_id } => obj(vec![
+                ("type", JsonValue::String("castleCured".into())),
+                ("playerId", JsonValue::String(player_id.clone())),
             ]),
             GameEvent::ArmorExpired { player_id } => obj(vec![
                 ("type", JsonValue::String("armorExpired".into())),
