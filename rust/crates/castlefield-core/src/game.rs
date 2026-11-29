@@ -42,6 +42,7 @@ struct InternalPlayer {
     coin_cards_this_turn: i32,
     eliminated: bool,
     cards_played_this_turn: usize,
+    soldiers_played_this_turn: usize,
     armor: i32,
     coins: i32,
     mp: i32,
@@ -201,6 +202,7 @@ impl Game {
                 coin_cards_this_turn: 0,
                 eliminated: false,
                 cards_played_this_turn: 0,
+                soldiers_played_this_turn: 0,
                 armor: if idx > 0 { rules.second_player_armor } else { 0 },
                 coins: rules.initial_coins,
                 mp: rules.initial_mp,
@@ -304,6 +306,7 @@ impl Game {
                     played_this_turn: p.played_this_turn,
                     eliminated: p.eliminated,
                     cards_played_this_turn: p.cards_played_this_turn,
+                    soldiers_played_this_turn: p.soldiers_played_this_turn,
                     armor: p.armor,
                     coins: p.coins,
                     mp: p.mp,
@@ -384,15 +387,16 @@ impl Game {
             return ActionResult::err("この防御カードは攻撃を受けたときに使います");
         }
 
-        let is_free_action = self.is_free_action(def);
-        if !is_free_action && player.played_this_turn {
-            return ActionResult::err("このターンはもうメインのカードを出しました");
-        }
-        if def.kind == "soldier" {
-            let max_s = self.config.rules.soldiers_per_turn;
-            if player.soldiers.len() >= max_s * 3 {
-                return ActionResult::err("盤面の兵士が上限です");
+        // 兵士は1ターン soldiersPerTurn 枚、メイン（攻撃の魔法など）は1枚。付加（武器）・防御・補助（精霊・コイン・MP など）は何枚でも
+        // （JS の Game.js・Card.js の slot と同じ）
+        match Self::slot_of(def) {
+            "soldier" if player.soldiers_played_this_turn >= self.config.rules.soldiers_per_turn => {
+                return ActionResult::err(format!("このターンに出せる兵士は{}枚までです", self.config.rules.soldiers_per_turn));
             }
+            "main" if player.played_this_turn => {
+                return ActionResult::err("このターンはもうメインのカードを出しました");
+            }
+            _ => {}
         }
         if (eff == "gainCoins" || def.dice.as_deref() == Some("coin"))
             && player.coin_cards_this_turn >= self.config.rules.coin_cards_per_turn
@@ -646,8 +650,10 @@ impl Game {
             });
         }
 
-        if !self.is_free_action(&def) {
-            self.players.get_mut(&pid).unwrap().played_this_turn = true;
+        match Self::slot_of(&def) {
+            "main" => self.players.get_mut(&pid).unwrap().played_this_turn = true,
+            "soldier" => self.players.get_mut(&pid).unwrap().soldiers_played_this_turn += 1,
+            _ => {}
         }
         self.players.get_mut(&pid).unwrap().cards_played_this_turn += 1;
 
@@ -1201,11 +1207,9 @@ impl Game {
             p.played_this_turn = false;
             p.coin_cards_this_turn = 0;
             p.cards_played_this_turn = 0;
+            p.soldiers_played_this_turn = 0;
             if p.armor > 0 && self.config.rules.armor_max == 0 {
                 p.armor = 0;
-            }
-            if self.config.rules.coin_per_turn > 0 && self.turn > 1 {
-                p.coins += self.config.rules.coin_per_turn;
             }
             let mp_gain = self.config.rules.mp_per_turn.unwrap_or(0);
             if mp_gain > 0 {
@@ -1225,6 +1229,15 @@ impl Game {
                 return;
             }
             self.maybe_spawn_monster();
+        }
+
+        // コイン：自分のターンの始めに coinPerTurn 枚（1ターン目も。JS の Game.js と同じく、魔物の攻撃のあと・ドローの前）
+        if self.config.rules.coin_per_turn > 0 {
+            let gain = self.config.rules.coin_per_turn;
+            let p = self.players.get_mut(&pid).unwrap();
+            p.coins += gain;
+            let coins = p.coins;
+            self.events.push(GameEvent::CoinsChanged { player_id: pid.clone(), delta: gain, coins, reason: "turn".into() });
         }
 
         // Trigger active spirits
@@ -2296,14 +2309,23 @@ impl Game {
             .unwrap_or_else(|| "p2".into())
     }
 
-    fn is_free_action(&self, def: &CardDef) -> bool {
-        if def.kind == "weapon" || def.kind == "defense" {
-            return true;
+    /// カードの出し方の枠（JS の Card.js の slot と同じ）：soldier（兵士）／main（攻撃の魔法など。1ターン1枚）／
+    /// support（精霊・コイン・MP・解毒と、マナ・コイン・シールド・バフのサイコロ。何枚でも）／addon（武器）／defense（防御）
+    pub fn slot_of(def: &CardDef) -> &'static str {
+        match def.kind.as_str() {
+            "soldier" => "soldier",
+            "weapon" => "addon",
+            "defense" => "defense",
+            _ => {
+                let support_effect = matches!(def.effect.as_deref(), Some("summonSpirit") | Some("gainCoins") | Some("gainMp") | Some("curePoison"));
+                let support_dice = def.effect.as_deref() == Some("dice") && matches!(def.dice.as_deref(), Some("mana") | Some("coin") | Some("shield") | Some("buff"));
+                if support_effect || support_dice {
+                    "support"
+                } else {
+                    "main"
+                }
+            }
         }
-        matches!(
-            def.effect.as_deref(),
-            Some("gainMp") | Some("curePoison")
-        ) || matches!(def.dice.as_deref(), Some("mana") | Some("shield") | Some("buff"))
     }
 
     fn mp_cost_of(&self, def: &CardDef) -> i32 {
