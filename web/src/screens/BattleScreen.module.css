@@ -554,3 +554,19 @@
   font-size: 11px;
   color: var(--cf-ink-muted);
 }
+
+/* コイントスの知らせ。.turnBanner より後ろ・強い指定で、折り返しと幅を決める
+   （left: 50% の絶対配置は、幅を決めないと画面の半分しか使えず、はみ出す） */
+.turnBanner.tossBanner {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 2px solid var(--cf-ink, #4a2e1a);
+  min-height: 44px;
+  width: min(calc(100% - 24px), 420px);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.4;
+  font-family: inherit;
+  font-size: 15px;
+}
+

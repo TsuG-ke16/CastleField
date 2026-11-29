@@ -335,3 +335,38 @@ test('20-game paired simulation completes cleanly on both JS Game.js and Rust WA
     }
   }
 });
+
+test('JS Game.js and Rust WASM agree when p2 moves first (coin toss): order, second-player bonus, rounds', () => {
+  const cfg = buildConfig({ seed: 5, setup: { firstPlayer: 'p2' } });
+  const jsGame = createJsGame(cfg);
+  jsGame.start();
+  const h = wasm.newGame(cfg);
+  try {
+    wasm.callStr((x) => wasm.e.cf_start(x), h);
+    const snap = (st) => ({
+      phase: st.phase,
+      turn: st.turn,
+      round: st.round,
+      currentPlayer: st.currentPlayer,
+      p1: { hp: st.players.p1.castleHp, max: st.players.p1.castleMaxHp, armor: st.players.p1.armor, hand: st.players.p1.handCount, mp: st.players.p1.mp },
+      p2: { hp: st.players.p2.castleHp, max: st.players.p2.castleMaxHp, armor: st.players.p2.armor, hand: st.players.p2.handCount, mp: st.players.p2.mp },
+    });
+    const js0 = snap(jsGame.getState(''));
+    const rs0 = snap(wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, ''));
+    assert.equal(js0.currentPlayer, 'p2');
+    assert.deepEqual(rs0, js0);
+    // 後攻（p1）が補正（手札+1・城壁）をもらう
+    assert.ok(js0.p1.armor >= js0.p2.armor);
+    for (let i = 0; i < 4; i++) {
+      assert.equal(jsGame.endTurn().ok, true);
+      assert.equal(wasm.callStr((x) => wasm.e.cf_end_turn(x), h).ok, true);
+      assert.deepEqual(
+        snap(wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, '')),
+        snap(jsGame.getState('')),
+        `after endTurn ${i + 1}`
+      );
+    }
+  } finally {
+    wasm.e.cf_free(h);
+  }
+});

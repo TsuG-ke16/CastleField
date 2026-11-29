@@ -46,6 +46,15 @@ fn state_to_value(view: &GameStateView) -> Value {
     serde_json::from_str(&view.to_json_string()).unwrap_or(Value::Null)
 }
 
+/// コイントス：先攻を p1・p2 のどちらにするか（合言葉の部屋。ランクマッチは席を入れかえて決める）
+fn coin_toss_first() -> &'static str {
+    if gacha::random_seed() & 1 == 1 {
+        "p2"
+    } else {
+        "p1"
+    }
+}
+
 /// その席の手札の各カードを今出せるか・出せる対象（旧サーバーの state の `playable` と同じ形）。
 /// 画面はこれで、押す前に出せない理由を出し、光らせる場所を決める（推測しないで済む）
 /// `[{ cardId, ok, reason?, needsTarget?, targets: [PlayTarget] }]`
@@ -234,6 +243,21 @@ impl Room {
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
         let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None, upgrades: None });
+    }
+
+    /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
+    pub fn run_cpus(&mut self) {
+        for _ in 0..4 {
+            let cur = self.game.current_player_id().to_string();
+            if self.game.phase() == "gameOver" || !self.cpu_seats.contains(&cur) {
+                break;
+            }
+            let mut rng = self.ai_rng.clone();
+            run_cpu_turn(&mut self.game, &cur, CpuStrategy::Smart, &mut rng);
+            self.ai_rng = rng;
+            let evs = self.game.drain_events();
+            self.push_events(evs);
+        }
     }
 
     /// その席向けの今の盤面（手札の各カードを今出せるかも添える）
@@ -646,6 +670,10 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             let seq = state.next_token_seq.load(Ordering::Relaxed) as u32;
             cfg.seed = cfg.seed.wrapping_add(seq.wrapping_mul(97));
             cfg.rules.deck_mode = "cost".into();
+            // 先攻はコイントスで決める（CLAUDE.md「コイントス・後攻の補正」：オンラインはサーバーが部屋の乱数で）
+            if let Some(setup) = cfg.setup.as_mut() {
+                setup.first_player = Some(coin_toss_first().into());
+            }
             let game = match Game::new(cfg) {
                 Ok(g) => g,
                 Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
@@ -682,6 +710,8 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             room.touch((state.clock)());
             let evs = room.game.start();
             room.push_events(evs);
+            // コイントスで CPU が先攻なら、すぐ動かす（動かさないと、人の番が来ずに止まる）
+            room.run_cpus();
             // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
             room.push_sync();
             started = true;
@@ -840,6 +870,9 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
                 let mut cfg = state.base_config.clone();
                 cfg.seed = gacha::random_seed() | 1;
                 cfg.rules.deck_mode = "cost".into();
+                if let Some(setup) = cfg.setup.as_mut() {
+                    setup.first_player = Some(coin_toss_first().into());
+                }
                 match Game::new(cfg) {
                     Ok(g) => {
                         room.game = g;
@@ -847,6 +880,7 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
                         room.touch((state.clock)());
                         let evs = room.game.start();
                         room.push_events(evs);
+                        room.run_cpus();
                         room.push_sync();
                         json!({ "ok": true, "started": true })
                     }
@@ -884,18 +918,7 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         _ => json!({ "ok": false, "reason": "未対応の操作です" }),
     };
 
-    let cpu_list = room.cpu_seats.clone();
-    for _ in 0..4 {
-        let cur = room.game.current_player_id().to_string();
-        if room.game.phase() == "gameOver" || !cpu_list.contains(&cur) {
-            break;
-        }
-        let mut rng = room.ai_rng.clone();
-        run_cpu_turn(&mut room.game, &cur, CpuStrategy::Smart, &mut rng);
-        room.ai_rng = rng;
-        let evs = room.game.drain_events();
-        room.push_events(evs);
-    }
+    room.run_cpus();
 
     if result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         room.touch((state.clock)());
