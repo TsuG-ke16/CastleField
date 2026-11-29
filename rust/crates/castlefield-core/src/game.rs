@@ -2016,7 +2016,8 @@ impl Game {
         spell_type: Option<String>,
         can_reflect: bool,
     ) {
-        if self.config.rules.defense_reaction && defender_id == "p1" && self.has_usable_defense_for_kind(defender_id, "castle", can_reflect, false) {
+        // 守るのがだれでも聞く（前は p1 のときだけ聞いていて、オンラインの p2 は防御を出せなかった。JS の Game.js と同じに）
+        if self.config.rules.defense_reaction && self.has_usable_defense_for_kind(defender_id, "castle", can_reflect, false) {
             self.phase = "defend".into();
             self.pending_defense = Some(PendingDefense {
                 defender_id: defender_id.into(),

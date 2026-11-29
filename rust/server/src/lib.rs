@@ -247,9 +247,17 @@ impl Room {
 
     /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
     pub fn run_cpus(&mut self) {
-        for _ in 0..4 {
-            let cur = self.game.current_player_id().to_string();
-            if self.game.phase() == "gameOver" || !self.cpu_seats.contains(&cur) {
+        for _ in 0..8 {
+            if self.game.phase() == "gameOver" {
+                break;
+            }
+            // 攻撃を受けて防御を選ぶのが CPU なら、その CPU を動かす（CPU は防御しないで受ける）
+            let defender = state_to_value(&self.game.get_state(None))["defense"]["defenderId"].as_str().map(|s| s.to_string());
+            let cur = match defender {
+                Some(d) if self.game.phase() == "defend" => d,
+                _ => self.game.current_player_id().to_string(),
+            };
+            if !self.cpu_seats.contains(&cur) {
                 break;
             }
             let mut rng = self.ai_rng.clone();
@@ -1389,4 +1397,36 @@ mod gacha_state_tests {
         drop(st);
         let _ = fs::remove_file(dbp);
     }
+
+    /// 人が CPU の城を魔法で攻めて、CPU が防御を選ぶ番（defend）になっても、run_cpus が CPU を動かして止まらない
+    #[test]
+    fn cpu_defender_does_not_stall_the_room() {
+        use castlefield_core::data::DeckDef;
+        let (st, dbp) = state("cpudef");
+        let mut cfg = st.base_config.clone();
+        let decks = cfg.decks.get_or_insert_with(Default::default);
+        decks.insert("allFire".into(), DeckDef { name: "f".into(), cards: [("fireball".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
+        decks.insert("allReflect".into(), DeckDef { name: "r".into(), cards: [("reflect".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
+        cfg.rules.deck_mode = "own".into();
+        cfg.rules.defense_reaction = true;
+        if let Some(setup) = cfg.setup.as_mut() {
+            setup.first_player = Some("p1".into());
+            setup.decks = Some(vec!["allFire".into(), "allReflect".into()]);
+        }
+        let mut room = Room::new(Game::new(cfg).unwrap(), 1);
+        room.seats.insert("p1".into(), "人".into());
+        room.seats.insert("p2".into(), "CPU".into());
+        room.cpu_seats.push("p2".into());
+        let evs = room.game.start();
+        room.push_events(evs);
+        let hand = state_to_value(&room.game.get_state(Some("p1")))["players"]["p1"]["hand"][0]["cardId"].as_str().unwrap().to_string();
+        let target = PlayTarget { player_id: Some("p2".into()), road_id: None, soldier_id: None, monster_id: None };
+        assert!(room.game.play_card(&hand, Some(&target)).ok);
+        assert_eq!(room.game.phase(), "defend", "p2 も防御を聞かれる");
+        room.run_cpus();
+        assert_ne!(room.game.phase(), "defend", "CPU が防御を選んで、止まらない");
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
 }
+
