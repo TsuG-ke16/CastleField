@@ -107,4 +107,5 @@
 - クライアントからの勝敗申告・通貨改ざんを一切信用しない。
 - 既存の `server/`（Node.js版）や `web/`、`assets/`、`data/` は削除・変更しない。
 - 統合テスト（入室→対戦→切断＆再接続復帰→決着→報酬反映）と `cargo clippy -- -D warnings` の全合格を完了条件とする。
+  - → 統合テストは `rust/server/tests/integration_tests.rs`（本物の TCP と WebSocket。取りこぼしたイベントが `lastSeq` から抜けなく順番どおり届くこと、相手の手札が隠れたままなこと、降参で `gameOver` が届くこと、勝ち・負けの報酬がお財布に入ること）
 ```
