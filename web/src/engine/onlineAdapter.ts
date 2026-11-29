@@ -1,5 +1,5 @@
 import type { GameEngineAdapter } from './adapter';
-import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction } from './onlineClient';
+import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry } from './onlineClient';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
@@ -9,6 +9,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   private stateListeners = new Set<(state: GameState) => void>();
   private socket: OnlineRoomSocket | null = null;
   private cachedState: GameState;
+  /** サーバーが送ってきた「今出せるか」。あればこちらを使い、画面で推測しない */
+  private playable: Map<string, PlayableEntry> | null = null;
   public readonly seatId: 'p1' | 'p2';
 
   private constructor(
@@ -56,6 +58,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onOpponentConnection,
       options.onRematchVotes
     );
+    if (joined.playable) adapter.setPlayable(joined.playable);
     if (!joined.started && joined.state.phase === 'ready') {
       options.onStatus?.('waiting');
     }
@@ -97,6 +100,11 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return () => this.stateListeners.delete(handler);
   }
 
+  private setPlayable(list: PlayableEntry[] | undefined): void {
+    if (!Array.isArray(list)) return;
+    this.playable = new Map(list.map((p) => [p.cardId, p]));
+  }
+
   private emitState(st: GameState): void {
     this.cachedState = st;
     if (st.phase !== 'ready') {
@@ -110,6 +118,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       this.token,
       (pkt) => {
         if (pkt.state) {
+          this.setPlayable(pkt.playable);
           this.emitState(pkt.state);
         }
         if (pkt.event) {
@@ -149,7 +158,21 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return this.cachedState;
   }
 
-  canPlayCard(cardId: string, _target?: PlayTarget): ActionResult {
+  canPlayCard(cardId: string, target?: PlayTarget): ActionResult {
+    const known = this.playable?.get(cardId);
+    if (known) {
+      if (!known.ok) return { ok: false, reason: known.reason || '出せません' };
+      if (target) {
+        const t = target as Record<string, unknown>;
+        const hit = known.targets.some((x) => {
+          const keys = new Set([...Object.keys(x), ...Object.keys(t).filter((k) => t[k] !== undefined)]);
+          return [...keys].every((k) => x[k] === t[k]);
+        });
+        return hit ? { ok: true } : { ok: false, reason: 'そこには出せません' };
+      }
+      return known.targets.length > 1 ? { ok: true, needsTarget: true } : { ok: true };
+    }
+    // サーバーが playable を送らない（古いサーバー）ときだけ、画面で推測する
     const st = this.cachedState;
     const me = st.players[this.seatId];
     if (!me) return { ok: false, reason: 'プレイヤー情報待機中' };
@@ -173,6 +196,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   getTargets(cardId: string): PlayTarget[] {
+    const known = this.playable?.get(cardId);
+    if (known) return known.ok ? (known.targets as PlayTarget[]) : [];
     const st = this.cachedState;
     const me = st.players[this.seatId];
     const oppId = this.seatId === 'p1' ? 'p2' : 'p1';
@@ -220,6 +245,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     void sendOnlineAction(this.token, method, args, this.serverUrl)
       .then((resp) => {
         if (resp.state) {
+          this.setPlayable(resp.playable);
           this.emitState(resp.state);
         }
         // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
