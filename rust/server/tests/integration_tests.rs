@@ -1,0 +1,186 @@
+//! 結合テスト（docs/v2-redesign/05-ai-work-orders.md の Track E の完了条件）：
+//! 本物のサーバー（TCP）と WebSocket で、入室 → 対戦 → 切断して取りこぼしを受け取りながら再接続 → 決着 → 報酬の反映
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use castlefield_server::{build_router, create_state};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+struct Server {
+    addr: SocketAddr,
+    db: PathBuf,
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.db);
+    }
+}
+
+async fn start() -> Server {
+    let db = std::env::temp_dir().join(format!("cf_integration_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    Server { addr, db }
+}
+
+/// HTTP の POST（外部パッケージを増やさないよう、TCP に直接書く）
+async fn post(s: &Server, path: &str, body: Value) -> Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut tcp = tokio::net::TcpStream::connect(s.addr).await.unwrap();
+    let b = body.to_string();
+    let req = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
+    tcp.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    tcp.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf);
+    let (head, rest) = text.split_once("\r\n\r\n").unwrap();
+    // chunked のときは、1つ目の塊だけ読む（返事は小さい JSON）
+    let json_text = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        let (_, after) = rest.split_once("\r\n").unwrap();
+        after.rsplit_once("\r\n0\r\n").map(|(a, _)| a).unwrap_or(after).trim_end().to_string()
+    } else {
+        rest.to_string()
+    };
+    serde_json::from_str(&json_text).unwrap_or_else(|e| panic!("{path}: {e}: {json_text}"))
+}
+
+async fn connect(s: &Server, token: &str, last_seq: u64) -> Ws {
+    let url = format!("ws://{}/api/ws?token={token}&lastSeq={last_seq}", s.addr);
+    tokio_tungstenite::connect_async(url).await.unwrap().0
+}
+
+/// 次の state が来るまで読む。途中のイベント（seq と中身）も返す
+async fn read_until_state(ws: &mut Ws) -> (Vec<Value>, Value) {
+    let mut events = Vec::new();
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("5秒以内に届く").unwrap().unwrap();
+        let Message::Text(t) = msg else { continue };
+        let v: Value = serde_json::from_str(&t).unwrap();
+        if v["kind"] == "state" {
+            return (events, v);
+        }
+        events.push(v);
+    }
+}
+
+/// 指定した型のイベントが来るまで読む
+async fn read_until_event(ws: &mut Ws, ty: &str) -> Value {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("5秒以内に届く").unwrap().unwrap();
+        let Message::Text(t) = msg else { continue };
+        let v: Value = serde_json::from_str(&t).unwrap();
+        if v["kind"] == "event" && v["event"]["type"] == ty {
+            return v;
+        }
+    }
+}
+
+async fn guest(s: &Server, name: &str) -> Value {
+    let g = post(s, "/api/account/guest", json!({ "name": name })).await;
+    json!({ "userId": g["userId"], "secret": g["secret"] })
+}
+
+#[tokio::test]
+async fn join_play_reconnect_finish_and_reward() {
+    let s = start().await;
+    let a = guest(&s, "Alice").await;
+    let b = guest(&s, "Bob").await;
+
+    // 入室（2人目で始まる）
+    let ja = post(&s, "/api/join", json!({ "passphrase": "it-room", "name": "Alice", "userId": a["userId"], "secret": a["secret"] })).await;
+    assert_eq!(ja["started"], false);
+    let ta = ja["token"].as_str().unwrap().to_string();
+    let mut wa = connect(&s, &ta, 0).await;
+    let (_, st0) = read_until_state(&mut wa).await;
+    assert_eq!(st0["state"]["phase"], "ready");
+
+    let jb = post(&s, "/api/join", json!({ "passphrase": "it-room", "name": "Bob", "userId": b["userId"], "secret": b["secret"] })).await;
+    assert_eq!(jb["started"], true);
+    let tb = jb["token"].as_str().unwrap().to_string();
+    let (pa, pb) = (ja["playerId"].as_str().unwrap().to_string(), jb["playerId"].as_str().unwrap().to_string());
+
+    // 先に入っていた A にも、始まったあとの盤面が届く
+    let (_, st1) = read_until_state(&mut wa).await;
+    assert_ne!(st1["state"]["phase"], "ready");
+    let mut last_seq = st1["seq"].as_u64().unwrap();
+
+    // 対戦：手番の人がターンを終える（2回）
+    let token_of = |pid: &str| if pid == pa { ta.clone() } else { tb.clone() };
+    // 知らない操作（noop）を送ると、何も変えずに今の盤面と seq が返る。手番の人を知るのに使う
+    for _ in 0..2 {
+        let cur = post(&s, "/api/action", json!({ "token": ta, "method": "noop" })).await;
+        let cur_player = cur["state"]["currentPlayer"].as_str().unwrap().to_string();
+        let r = post(&s, "/api/action", json!({ "token": token_of(&cur_player), "method": "endTurn" })).await;
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
+    // A の接続に、ターンのイベントが届いている
+    let ev = read_until_event(&mut wa, "turnStarted").await;
+    last_seq = last_seq.max(ev["seq"].as_u64().unwrap());
+    // 届いている分を読み切る（今の seq を知る）
+    let now_seq = post(&s, "/api/action", json!({ "token": ta, "method": "noop" })).await["seq"].as_u64().unwrap();
+    while last_seq < now_seq {
+        let msg = tokio::time::timeout(Duration::from_secs(5), wa.next()).await.unwrap().unwrap().unwrap();
+        if let Message::Text(t) = msg {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if let Some(q) = v["seq"].as_u64() {
+                last_seq = last_seq.max(q);
+            }
+        }
+    }
+
+    // 切断：A が接続を閉じている間に、試合が進む
+    wa.close(None).await.unwrap();
+    drop(wa);
+    let cur = post(&s, "/api/action", json!({ "token": tb, "method": "noop" })).await;
+    let cur_player = cur["state"]["currentPlayer"].as_str().unwrap().to_string();
+    let r = post(&s, "/api/action", json!({ "token": token_of(&cur_player), "method": "endTurn" })).await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let seq_after = r["seq"].as_u64().unwrap();
+    assert!(seq_after > last_seq);
+
+    // 再接続：取りこぼしたイベントが、順番どおり・抜けなく届いてから、今の盤面が届く
+    let mut wa = connect(&s, &ta, last_seq).await;
+    let (missed, st2) = read_until_state(&mut wa).await;
+    let seqs: Vec<u64> = missed.iter().map(|m| m["seq"].as_u64().unwrap()).collect();
+    assert!(!seqs.is_empty(), "取りこぼしが届く");
+    assert_eq!(seqs, ((last_seq + 1)..=seq_after).collect::<Vec<_>>(), "抜けなく順番どおり");
+    assert!(missed.iter().any(|m| m["event"]["type"] == "turnStarted"));
+    assert_eq!(st2["state"]["currentPlayer"], r["state"]["currentPlayer"]);
+    // 相手の手札は中身が見えない（つなぎ直しても隠したまま）
+    for m in &missed {
+        if m["event"]["type"] == "cardDrawn" && m["event"]["playerId"] != json!(pa) {
+            assert!(m["event"].get("cardIds").is_none(), "{m}");
+        }
+    }
+
+    // 決着：B が降参すると、A の接続に gameOver が届く
+    let r = post(&s, "/api/action", json!({ "token": tb, "method": "surrender" })).await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let over = read_until_event(&mut wa, "gameOver").await;
+    assert_eq!(over["event"]["winner"], json!(pa));
+    let _ = pb;
+
+    // 報酬の反映：勝った A・負けた B のお財布に、対戦の報酬が入る
+    let before_a = post(&s, "/api/economy/wallet", a.clone()).await["coins"].as_i64().unwrap();
+    let ra = post(&s, "/api/economy/matchReward", json!({ "userId": a["userId"], "secret": a["secret"], "won": true })).await;
+    let rb = post(&s, "/api/economy/matchReward", json!({ "userId": b["userId"], "secret": b["secret"], "won": false })).await;
+    assert_eq!(ra["ok"], true, "{ra}");
+    assert!(ra["granted"].as_i64().unwrap() > rb["granted"].as_i64().unwrap(), "勝ちの方が多い: {ra} {rb}");
+    let after_a = post(&s, "/api/economy/wallet", a.clone()).await;
+    assert_eq!(after_a["coins"].as_i64().unwrap(), before_a + ra["granted"].as_i64().unwrap());
+    assert_eq!(after_a["wins"], 1);
+}
