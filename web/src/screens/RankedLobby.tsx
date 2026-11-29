@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
-import { rankedApi, type LeaderboardEntry, type RankedStatus, type SeasonReward } from '../engine/rankedClient';
+import { RankedAuthError, rankedApi, replaceIdentity, type LeaderboardEntry, type RankedStatus, type SeasonReward } from '../engine/rankedClient';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet } from '../components/ui/Surfaces';
@@ -30,6 +30,10 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
   const [rewardMsg, setRewardMsg] = useState<string | null>(null);
   const [status, setStatus] = useState<RankedStatus['state'] | 'loading' | 'error'>('loading');
   const [message, setMessage] = useState<string | null>(null);
+  // 本人確認が通らないとき（ゲストで始め直す案内を出す。押すまで勝手に作り直さない）
+  const [authRejected, setAuthRejected] = useState(false);
+  const [restartArmed, setRestartArmed] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [waitedSec, setWaitedSec] = useState(0);
   const [range, setRange] = useState<number | null>(null);
   const [board, setBoard] = useState<LeaderboardEntry[] | null>(null);
@@ -42,6 +46,13 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
       window.clearTimeout(pollRef.current);
       pollRef.current = null;
     }
+  };
+
+  const fail = (err: unknown) => {
+    if (!aliveRef.current) return;
+    setStatus('error');
+    setMessage(err instanceof Error ? err.message : String(err));
+    if (err instanceof RankedAuthError) setAuthRejected(true);
   };
 
   const handleStatus = useCallback(
@@ -84,17 +95,13 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
         handleStatus(st);
         if (st.state === 'queued') poll();
       } catch (err) {
-        if (!aliveRef.current) return;
-        setStatus('error');
-        setMessage(err instanceof Error ? err.message : String(err));
+        fail(err);
       }
     }, POLL_MS);
   }, [handleStatus, onlineServerUrl, playerName]);
 
   // 開いたとき：今のランクと、待ち行列の状態を読む
-  useEffect(() => {
-    aliveRef.current = true;
-    (async () => {
+  const load = async () => {
       try {
         const sum = await rankedApi.summary(onlineServerUrl, playerName);
         if (!aliveRef.current) return;
@@ -118,11 +125,13 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
         handleStatus(st);
         if (st.state === 'queued') poll();
       } catch (err) {
-        if (!aliveRef.current) return;
-        setStatus('error');
-        setMessage(err instanceof Error ? err.message : String(err));
+        fail(err);
       }
-    })();
+  };
+
+  useEffect(() => {
+    aliveRef.current = true;
+    void load();
     return () => {
       aliveRef.current = false;
       stopPoll();
@@ -139,8 +148,7 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
       handleStatus(st);
       if (st.state === 'queued') poll();
     } catch (err) {
-      setStatus('error');
-      setMessage(err instanceof Error ? err.message : String(err));
+      fail(err);
     }
   };
 
@@ -156,8 +164,27 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
       }
       setStatus('idle');
     } catch (err) {
-      setStatus('error');
-      setMessage(err instanceof Error ? err.message : String(err));
+      fail(err);
+    }
+  };
+
+  // 押されたときだけ新しいゲストを作る（今の鍵は別キーへ退避。同時に押しても1回だけ）
+  const handleRestartGuest = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    try {
+      await replaceIdentity(onlineServerUrl, playerName);
+      if (!aliveRef.current) return;
+      setAuthRejected(false);
+      setRestartArmed(false);
+      setMessage(null);
+      setRankedSummary(null);
+      setStatus('loading');
+      await load();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -311,7 +338,24 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
 
           {message && <p className={styles.message}>{message}</p>}
 
-          {status === 'error' && (
+          {status === 'error' && authRejected && (
+            <div className={styles.notice}>
+              <p>
+                ゲストで始め直すと、新しい登録を作ります。今の登録は消さず、この端末の中に控えとして残しますが、今のランク・コイン・フレンドは引き継がれません（ランクマッチ・お財布・フレンドは同じ登録です）。
+              </p>
+              {restartArmed ? (
+                <GameButton variant="primary-gold" fullWidth disabled={restarting} onClick={() => void handleRestartGuest()}>
+                  {restarting ? '登録中…' : '新しいゲストを作る'}
+                </GameButton>
+              ) : (
+                <GameButton variant="primary-gold" fullWidth onClick={() => setRestartArmed(true)}>
+                  ゲストで始め直す
+                </GameButton>
+              )}
+            </div>
+          )}
+
+          {status === 'error' && !authRejected && (
             <div className={styles.notice}>
               <p>ランクマッチは、オンラインサーバー（Rust サーバー）につながっているときに遊べます。</p>
               <GameButton

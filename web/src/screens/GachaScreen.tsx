@@ -7,6 +7,7 @@ import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
+import { parseGachaConfig, ratePercents } from '../engine/gachaLogic';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
@@ -109,8 +110,14 @@ export function GachaScreen() {
     openTimerRef.current = window.setTimeout(finishOpening, 680);
   };
 
-  const remainingPity = Math.max(1, 40 - pityCount);
-  const pityPct = Math.min(100, (pityCount / 40) * 100);
+  // 価格・救済・排出率は data/gacha.json から（読めなければ引けない）
+  const cfg = useMemo(() => parseGachaConfig(data?.gacha), [data]);
+  const config = cfg.ok ? cfg.config : null;
+  const costSingle = config?.costSingle ?? 0;
+  const costTen = config?.costTen ?? 0;
+  const epicAt = config?.epicAt ?? 0;
+  const remainingPity = epicAt > 0 ? Math.max(1, epicAt - pityCount) : 0;
+  const pityPct = epicAt > 0 ? Math.min(100, (pityCount / epicAt) * 100) : 0;
 
   return (
     <section className={styles.page} aria-label="王国の宝箱ガチャ">
@@ -182,7 +189,7 @@ export function GachaScreen() {
       <div className={styles.pityBox}>
         <div className={styles.pityHeader}>
           <span>エピック以上確定天井</span>
-          <span className="tabular">あと {remainingPity} 回</span>
+          <span className="tabular">{!config ? 'いま使えません' : epicAt > 0 ? `あと ${remainingPity} 回` : 'なし'}</span>
         </div>
         <div className={styles.pityTrack}>
           <div className={styles.pityFill} style={{ width: `${pityPct}%` }} />
@@ -193,27 +200,27 @@ export function GachaScreen() {
         <GameButton
           variant="normal-stone"
           size="md"
-          disabled={opening || coins < 100}
+          disabled={opening || !config || coins < costSingle}
           onClick={() => triggerRoll(1)}
         >
           <span>1回</span>
           <PaintedIcon name="coin" size={16} />
-          <span className="tabular">100</span>
+          <span className="tabular">{config ? costSingle : '-'}</span>
         </GameButton>
 
         <div className={styles.tenWrap}>
-          <span className={styles.guaranteeTag}>R以上1枠確定</span>
+          <span className={styles.guaranteeTag}>{config ? `${RARITY_LABEL[config.tenGuarantee] || config.tenGuarantee}以上1枠確定` : 'いま使えません'}</span>
           <GameButton
             variant="primary-gold"
             size="md"
             fullWidth
             crown
-            disabled={opening || coins < 900}
+            disabled={opening || !config || coins < costTen}
             onClick={() => triggerRoll(10)}
           >
             <span>10連</span>
             <PaintedIcon name="coin" size={16} />
-            <span className="tabular">900</span>
+            <span className="tabular">{config ? costTen : '-'}</span>
           </GameButton>
         </div>
       </div>
@@ -346,8 +353,21 @@ export function GachaScreen() {
                 </>
               ) : subModal === 'rates' ? (
                 <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.7 }}>
-                  <div>レジェンド：3% / エピック：12% / レア：35% / コモン：50%</div>
-                  <div>10連はレア以上1つ確定。40回エピック以上未排出で次回確定。</div>
+                  {config ? (
+                    <>
+                      <div>
+                        {ratePercents(config)
+                          .map((r) => `${RARITY_LABEL[r.rarity] || r.rarity}：${r.percent}%`)
+                          .join(' / ')}
+                      </div>
+                      <div>
+                        10連は{RARITY_LABEL[config.tenGuarantee] || config.tenGuarantee}以上1つ確定。
+                        {config.epicAt > 0 ? `${config.epicAt}回エピック以上未排出で次回確定。` : ''}
+                      </div>
+                    </>
+                  ) : (
+                    <div>ガチャはいま使えません（設定を読み込めません）</div>
+                  )}
                 </div>
               ) : (
                 <div style={{ maxHeight: 240, overflowY: 'auto', fontSize: 13, fontWeight: 700 }}>

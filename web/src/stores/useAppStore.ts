@@ -5,6 +5,7 @@ import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
 import { transferApi } from '../engine/rankedClient';
+import { gachaPrizes, parseGachaConfig, planGacha } from '../engine/gachaLogic';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
 export type WalletMode = 'local' | 'server';
@@ -578,61 +579,34 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     spendCoinsAndRollGacha: (count) => {
-      const cost = count === 10 ? 900 : 100;
       const { coins, pityCount, data, ownedSkins, gachaHistory, stats } = get();
-      if (coins < cost || !data) return null;
-
-      const rawItems = Array.isArray(data.shop)
-        ? data.shop
-        : Array.isArray(data.shop?.items)
-          ? data.shop.items
-          : Object.entries(data.shop?.items || {}).map(([id, v]) => ({ id, ...v }));
-      // ランク報酬（シーズン報酬だけでもらえる品）はガチャから出さない
-      const gachaItems = rawItems.filter((x) => !(x as { rankReward?: string | null }).rankReward);
-      const pool = gachaItems.length > 0 ? gachaItems : [
-        { id: 'unit_crimson', name: '紅蓮の兵', category: 'soldier', rarity: 'rare' },
-        { id: 'castle_crimson', name: '紅蓮の城', category: 'castle', rarity: 'epic' },
-        { id: 'castle_gold', name: '黄金の城', category: 'castle', rarity: 'legendary' },
-      ];
-
-      const results: GachaRecord[] = [];
-      let currentPity = pityCount;
-      const nextOwned = new Set(ownedSkins);
-      let bonusPoints = 0;
-
-      for (let i = 0; i < count; i++) {
-        currentPity += 1;
-        const forceEpic = currentPity >= 40;
-        const forceRare = count === 10 && i === 9;
-        let candidates = pool;
-        if (forceEpic) {
-          const epics = pool.filter((x) => x.rarity === 'epic' || x.rarity === 'legendary');
-          if (epics.length) candidates = epics;
-          currentPity = 0;
-        } else if (forceRare) {
-          const rares = pool.filter((x) => x.rarity !== 'common');
-          if (rares.length) candidates = rares;
-        }
-        const picked = candidates[Math.floor(Math.random() * candidates.length)];
-        if (picked.rarity === 'epic' || picked.rarity === 'legendary') currentPity = 0;
-        const isNew = !nextOwned.has(picked.id);
-        if (isNew) nextOwned.add(picked.id);
-        else bonusPoints += 25;
-
-        results.push({
-          id: picked.id,
-          name: picked.name,
-          rarity: picked.rarity || 'common',
-          isNew,
-        });
+      if (!data) return null;
+      // 価格・確率・救済は data/gacha.json のとおり（読めないときは簡易値にせず、引かせない）
+      const cfg = parseGachaConfig(data.gacha);
+      if (!cfg.ok) {
+        set({ walletMessage: 'ガチャはいま使えません（設定を読み込めません）' });
+        return null;
       }
-
+      const plan = planGacha({
+        config: cfg.config,
+        prizes: gachaPrizes(data.shop),
+        owned: ownedSkins,
+        coins,
+        pity: pityCount,
+        count,
+        rng: Math.random,
+      });
+      if (!plan.ok) {
+        set({ walletMessage: plan.reason });
+        return null;
+      }
+      const results: GachaRecord[] = plan.results.map((r) => ({ id: r.id, name: r.name, rarity: r.rarity, isNew: r.isNew }));
       soundManager.play('coin');
       savePatch({
-        coins: coins - cost,
-        points: get().points + bonusPoints,
-        pityCount: currentPity,
-        ownedSkins: Array.from(nextOwned),
+        coins: coins - plan.cost,
+        points: get().points + plan.bonusPoints,
+        pityCount: plan.pity,
+        ownedSkins: plan.owned,
         gachaHistory: [...results, ...gachaHistory].slice(0, 40),
         stats: { ...stats, gachaRolls: stats.gachaRolls + count },
       });

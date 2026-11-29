@@ -207,19 +207,28 @@ export async function ensureIdentity(serverUrl: string | undefined, name: string
   return createOnce(serverUrl, name);
 }
 
-/** 本人確認つきで呼ぶ。サーバーが本人を知らない（データが消えた）ときは、ゲストを作り直して1回だけやり直す */
+/** 本人確認の問題（サーバーが鍵を受け付けない）。画面は理由と「ゲストで始め直す」を出す。勝手にゲストを作り直さない */
+export class RankedAuthError extends Error {
+  kind = 'rejected' as const;
+  constructor() {
+    super('この端末の登録は使えません。別の端末へ引き継いだか、サーバーのデータが消えた可能性があります');
+    this.name = 'RankedAuthError';
+  }
+}
+
+/**
+ * 本人確認つきで呼ぶ。登録がなければ最初の1回だけ発行してもらう。
+ * 403（サーバーが本人を知らない）では、ゲストを作り直さずに RankedAuthError を投げる
+ * （鍵はランクマッチ・お財布・フレンドで共通。作り直すと記録が戻らなくなるため、作り直しは画面で押されたときだけ）
+ */
 async function authed<T extends { ok: boolean; reason?: string }>(
   serverUrl: string | undefined,
   name: string,
   path: string
 ): Promise<T> {
-  let id = await ensureIdentity(serverUrl, name);
-  let r = await postJson<T>(serverUrl, path, { userId: id.userId, secret: id.secret, name });
-  if (r.status === 403) {
-    saveIdentity(null);
-    id = await ensureIdentity(serverUrl, name);
-    r = await postJson<T>(serverUrl, path, { userId: id.userId, secret: id.secret, name });
-  }
+  const id = await ensureIdentity(serverUrl, name);
+  const r = await postJson<T>(serverUrl, path, { userId: id.userId, secret: id.secret, name });
+  if (r.status === 403) throw new RankedAuthError();
   return r.json;
 }
 
