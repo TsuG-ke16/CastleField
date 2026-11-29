@@ -8,6 +8,8 @@ export type FriendRequestState = 'none' | 'outgoing' | 'incoming';
 export interface FriendSearchResult {
   userId: string;
   name: string;
+  avatar?: string | null;
+  iconFrame?: string | null;
   isFriend: boolean;
   request: FriendRequestState;
 }
@@ -15,6 +17,9 @@ export interface FriendSearchResult {
 export interface FriendEntry {
   userId: string;
   name: string;
+  /** プロフィールのアバター（カードの種類）。ランクマッチなどで設定した人だけ */
+  avatar?: string | null;
+  iconFrame?: string | null;
   addedAt?: number;
   requestedAt?: number;
   blockedAt?: number;

@@ -13,6 +13,12 @@ use tower::ServiceExt;
 struct Env {
     app: axum::Router,
     db: PathBuf,
+    clock: Arc<AtomicI64>,
+}
+impl Env {
+    fn advance(&self, ms: i64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
 }
 impl Drop for Env {
     fn drop(&mut self) {
@@ -25,8 +31,9 @@ fn env(name: &str) -> Env {
     let db = std::env::temp_dir().join(format!("cf_friends_{name}_{}.redb", std::process::id()));
     let _ = std::fs::remove_file(&db);
     let clock = Arc::new(AtomicI64::new(1_793_491_200_000));
-    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || clock.load(Ordering::SeqCst))).unwrap();
-    Env { app: build_router(state, None), db }
+    let c = clock.clone();
+    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || c.load(Ordering::SeqCst))).unwrap();
+    Env { app: build_router(state, None), db, clock }
 }
 
 async fn post(e: &Env, uri: &str, body: Value) -> Value {
@@ -234,6 +241,9 @@ async fn outgoing_limit_is_twenty() {
     let e = env("outgoing");
     let me = guest(&e, "Me").await;
     for i in 0..21 {
+        if i % 10 == 0 {
+            e.advance(3_600_000); // 1時間に10件の制限にかからないように
+        }
         let o = guest(&e, &format!("O{i}")).await;
         let r = f(&e, &me, "request", json!({ "targetId": o["userId"] })).await;
         assert_eq!(r["ok"], i < 20, "{i}: {r}");
@@ -360,14 +370,14 @@ async fn blocking_the_receiver_clears_my_outgoing_request() {
 }
 
 #[tokio::test]
-async fn search_results_expose_only_id_name_and_state() {
+async fn search_results_expose_only_public_fields() {
     let e = env("keys");
     let a = guest(&e, "Alice").await;
     let b = guest(&e, "Bobby").await;
     let r = f(&e, &a, "search", json!({ "q": "Bobby" })).await;
     let mut keys: Vec<&String> = r["results"][0].as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["isFriend", "name", "request", "userId"]);
+    assert_eq!(keys, ["avatar", "iconFrame", "isFriend", "name", "request", "userId"]);
     let text = r.to_string();
     assert!(!text.contains(b["secret"].as_str().unwrap()) && !text.contains(a["secret"].as_str().unwrap()));
 }
@@ -388,4 +398,55 @@ async fn unknown_target_reason_and_long_inputs_are_refused() {
     // q は先頭64文字で切ってから数える（16文字を超えるので断る）
     let r = f(&e, &a, "search", json!({ "q": "a".repeat(100_000) })).await;
     assert_eq!(r["ok"], false);
+}
+
+#[tokio::test]
+async fn requests_are_limited_to_ten_per_hour() {
+    let e = env("reqrate");
+    let me = guest(&e, "Me").await;
+    let mut others = Vec::new();
+    for i in 0..12 {
+        others.push(guest(&e, &format!("R{i}")).await);
+    }
+    for (i, o) in others.iter().take(10).enumerate() {
+        assert_eq!(f(&e, &me, "request", json!({ "targetId": o["userId"] })).await["ok"], true, "{i}");
+    }
+    let r = f(&e, &me, "request", json!({ "targetId": others[10]["userId"] })).await;
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["reason"], "申請が多すぎます。しばらくしてから送ってください");
+    // 断られた申請は数えない・相手からの申請の即成立は制限にかからない
+    f(&e, &others[11], "request", json!({ "targetId": me["userId"] })).await;
+    assert_eq!(f(&e, &me, "request", json!({ "targetId": others[11]["userId"] })).await["state"], "accepted");
+    // 1時間たてばまた送れる
+    e.advance(3_600_000);
+    assert_eq!(f(&e, &me, "request", json!({ "targetId": others[10]["userId"] })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn search_is_limited_to_twenty_per_minute() {
+    let e = env("searchrate");
+    let me = guest(&e, "Me").await;
+    for i in 0..20 {
+        assert_eq!(f(&e, &me, "search", json!({ "q": "x" })).await["ok"], true, "{i}");
+    }
+    let r = f(&e, &me, "search", json!({ "q": "x" })).await;
+    assert_eq!(r["reason"], "検索が多すぎます。少し待ってください");
+    // 入力の間違いは数えない
+    e.advance(60_000);
+    assert_eq!(f(&e, &me, "search", json!({ "q": "" })).await["ok"], false);
+    assert_eq!(f(&e, &me, "search", json!({ "q": "x" })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn list_shows_avatar_and_frame() {
+    let e = env("avatar");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let p = post(&e, "/api/account/profile", with(&b, json!({ "name": "Bob", "avatar": "knight" }))).await;
+    assert_eq!(p["ok"], true, "{p}");
+    f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    let l = list(&e, &a).await;
+    assert_eq!(l["incoming"][0]["avatar"], "knight");
+    assert!(l["incoming"][0]["iconFrame"].is_null());
+    assert!(l["incoming"][0]["requestedAt"].is_number());
 }

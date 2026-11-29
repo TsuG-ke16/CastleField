@@ -207,6 +207,8 @@ pub struct AppState {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
+    /// フレンドの検索・申請の回数制限
+    pub friend_limits: Mutex<friends::RateLimits>,
 }
 
 /// 受け取る人（席）に送ってよい形にする。何を隠すかは js/game/visibility.js と同じ。
@@ -367,6 +369,7 @@ pub fn create_state_with_clock(
         clock,
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
+        friend_limits: Mutex::new(friends::RateLimits::default()),
     }))
 }
 
