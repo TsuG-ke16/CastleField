@@ -1,5 +1,5 @@
 import type { GameEngineAdapter } from './adapter';
-import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry } from './onlineClient';
+import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type UpgradeAvailability } from './onlineClient';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
@@ -11,6 +11,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   private cachedState: GameState;
   /** サーバーが送ってきた「今出せるか」。あればこちらを使い、画面で推測しない */
   private playable: Map<string, PlayableEntry> | null = null;
+  /** サーバーが送ってきた「今買える強化」 */
+  private upgradeAvail: UpgradeAvailability | null = null;
   public readonly seatId: 'p1' | 'p2';
 
   private constructor(
@@ -58,7 +60,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onOpponentConnection,
       options.onRematchVotes
     );
-    if (joined.playable) adapter.setPlayable(joined.playable);
+    adapter.setPlayable(joined.playable, joined.upgrades);
     if (!joined.started && joined.state.phase === 'ready') {
       options.onStatus?.('waiting');
     }
@@ -100,7 +102,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return () => this.stateListeners.delete(handler);
   }
 
-  private setPlayable(list: PlayableEntry[] | undefined): void {
+  private setPlayable(list: PlayableEntry[] | undefined, upgrades?: UpgradeAvailability): void {
+    if (upgrades && typeof upgrades === 'object') this.upgradeAvail = upgrades;
     if (!Array.isArray(list)) return;
     this.playable = new Map(list.map((p) => [p.cardId, p]));
   }
@@ -118,7 +121,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       this.token,
       (pkt) => {
         if (pkt.state) {
-          this.setPlayable(pkt.playable);
+          this.setPlayable(pkt.playable, pkt.upgrades);
           this.emitState(pkt.state);
         }
         if (pkt.event) {
@@ -245,7 +248,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     void sendOnlineAction(this.token, method, args, this.serverUrl)
       .then((resp) => {
         if (resp.state) {
-          this.setPlayable(resp.playable);
+          this.setPlayable(resp.playable, resp.upgrades);
           this.emitState(resp.state);
         }
         // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
@@ -274,6 +277,9 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   canBuyUpgrade(upgradeId: string): ActionResult {
+    const known = this.upgradeAvail?.[upgradeId];
+    if (known) return known.ok ? { ok: true } : { ok: false, reason: known.reason || '買えません' };
+    // サーバーが upgrades を送らない（古いサーバー）ときだけ、画面で推測する
     const me = this.cachedState.players[this.seatId];
     const u = this.data.upgrades[upgradeId];
     if (!me || !u) return { ok: false };
