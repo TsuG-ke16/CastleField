@@ -238,6 +238,8 @@ export function BattleScreen() {
           adapter = online;
           resolvedMode = 'online';
           seat = online.seatId;
+          // 読み直したときに、同じタブならこの試合へつなぎ直せるように覚える
+          saveOnlineRoom({ token: rankedTicket.token, playerId: online.seatId, passphrase: '', serverUrl: onlineServerUrl, ranked: true });
           unsubState = online.onStateUpdate((nextSt) => {
             if (!cancelled) setGameState(nextSt);
           });
@@ -481,7 +483,7 @@ export function BattleScreen() {
 
   // 合言葉の部屋の試合が終わったら、読み直してもつなぎ直さない
   useEffect(() => {
-    if (playMode === 'casual' && gameState?.phase === 'gameOver') clearOnlineRoom();
+    if ((playMode === 'casual' || playMode === 'ranked') && gameState?.phase === 'gameOver') clearOnlineRoom();
   }, [playMode, gameState?.phase]);
 
   // ランクマッチ：相手が長く動かないとき、待っている側は勝ちを申し出られる（サーバーが時間を確かめる）
