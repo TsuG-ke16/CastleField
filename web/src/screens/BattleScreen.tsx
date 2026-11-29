@@ -6,6 +6,7 @@ import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
 import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
+import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
@@ -385,6 +386,12 @@ export function BattleScreen() {
           const id = ++popCounterRef.current;
           setOppStamp({ id, text: found ? `${found.icon} ${found.label}` : sid });
           setTimeout(() => setOppStamp((cur) => (cur?.id === id ? null : cur)), 2200);
+        } else if (ev.type === 'chatSent' && ev.playerId !== myS) {
+          // 文字は人が入れたもの。React の文字として出す（HTML にしない）
+          soundManager.play('stamp');
+          const id = ++popCounterRef.current;
+          setOppStamp({ id, text: `💬 ${String(ev.text || '')}` });
+          setTimeout(() => setOppStamp((cur) => (cur?.id === id ? null : cur)), 3500);
         } else if (ev.type === 'rankedResult') {
           const changes = (ev.changes || {}) as Record<string, RankedChange>;
           const mine = changes[viewerSideRef.current];
@@ -759,6 +766,48 @@ export function BattleScreen() {
         setOppStamp({ id: oid, text: `${reply.icon} ${reply.label}` });
         setTimeout(() => setOppStamp((cur) => (cur?.id === oid ? null : cur)), 2200);
       }, 520);
+    }
+  };
+
+  const [chatText, setChatText] = useState('');
+  const lastChatAtRef = useRef(0);
+  /** 文字のチャット（オンラインは相手に送る。ひとりで遊ぶときは、文字に合うスタンプで CPU が返す） */
+  const handleSendChat = async () => {
+    const r = sanitizeChat(chatText);
+    if (!r.ok) {
+      showToast(r.reason);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastChatAtRef.current < CHAT_INTERVAL_MS) {
+      showToast('少し待ってから送ってください');
+      return;
+    }
+    lastChatAtRef.current = now;
+    if (adapterRef.current instanceof OnlineEngineAdapter) {
+      const res = await adapterRef.current.sendChat(r.text);
+      if (!res.ok) {
+        showToast(res.reason || '送れませんでした');
+        return;
+      }
+    }
+    soundManager.play('stamp');
+    setChatText('');
+    setShowStamps(false);
+    const id = ++popCounterRef.current;
+    setMyStamp({ id, text: `💬 ${r.text}` });
+    setTimeout(() => setMyStamp((cur) => (cur?.id === id ? null : cur)), 3500);
+    if (playMode === 'cpu') {
+      const ids = cpuReplyStamps(r.text);
+      const pool = (data?.stamps || []).filter((st) => ids.includes(st.id));
+      const reply = pool[Math.floor(Math.random() * pool.length)];
+      if (reply) {
+        setTimeout(() => {
+          const oid = ++popCounterRef.current;
+          setOppStamp({ id: oid, text: `${reply.icon} ${reply.label}` });
+          setTimeout(() => setOppStamp((cur) => (cur?.id === oid ? null : cur)), 2200);
+        }, 700 + Math.random() * 700);
+      }
     }
   };
 
@@ -1481,6 +1530,29 @@ export function BattleScreen() {
               </button>
             ))}
           </div>
+        )}
+        {showStamps && (activeEngine === 'online' || playMode === 'cpu') && (
+          <form
+            className={styles.chatForm}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSendChat();
+            }}
+          >
+            <input
+              type="text"
+              value={chatText}
+              maxLength={CHAT_MAX + 10}
+              placeholder={`ひとこと（${CHAT_MAX}文字まで）`}
+              aria-label="チャットのひとこと"
+              enterKeyHint="send"
+              onChange={(e) => setChatText(e.target.value)}
+              className={styles.chatInput}
+            />
+            <GameButton size="sm" variant="primary-gold" type="submit" disabled={!chatText.trim()}>
+              送る
+            </GameButton>
+          </form>
         )}
 
         <div className={styles.actionBar}>
