@@ -31,6 +31,14 @@ async function menuSub(page, label) {
   await page.waitForTimeout(700);
 }
 
+/** ホームでモードを切り替えてから、タブへ */
+async function modeThen(p, mode, tab) {
+  await nav(p, 'バトル');
+  await p.getByRole('button', { name: mode, exact: true }).first().click();
+  await p.waitForTimeout(1200);
+  await nav(p, tab);
+}
+
 /** モーダル・シートを、外側（左上のすみ）を押して閉じる */
 async function closeByBackdrop(p) {
   const btn = p.getByRole('button', { name: /閉じる/ });
@@ -50,7 +58,19 @@ async function closeByBackdrop(p) {
 /** 画面ごとの開き方（close があれば、調べたあとに閉じる） */
 const VIEWS = [
   { name: 'home', open: (p) => nav(p, 'バトル') },
-  { name: 'deck', open: (p) => nav(p, 'デッキ') },
+  { name: 'deck', open: (p) => nav(p, 'デッキ'), scrollAll: true },
+  {
+    name: 'catalog',
+    open: async (p) => {
+      await nav(p, 'デッキ');
+      await p.getByRole('button', { name: /カード図鑑/ }).first().click();
+      await p.waitForTimeout(800);
+    },
+    scrollAll: true,
+  },
+  { name: 'deck(4陣営)', open: (p) => modeThen(p, '4陣営モード', 'デッキ'), scrollAll: true },
+  { name: 'deck(クラシック)', open: (p) => modeThen(p, 'クラシック', 'デッキ'), scrollAll: true },
+  { name: 'deck(通常に戻す)', open: (p) => modeThen(p, '通常モード', 'デッキ') },
   { name: 'gacha', open: (p) => nav(p, 'ガチャ') },
   { name: 'shop', open: (p) => nav(p, 'ショップ') },
   { name: 'menu', open: (p) => nav(p, 'メニュー') },
@@ -136,7 +156,7 @@ const VIEWS = [
 ];
 
 function inspect(minTap) {
-  const out = { overflowX: 0, badText: [], offscreenText: [], clippedBoxes: [], smallTargets: [] };
+  const out = { overflowX: 0, badText: [], offscreenText: [], clippedBoxes: [], smallTargets: [], brokenImages: [] };
   const vw = window.innerWidth;
   out.overflowX = Math.max(0, document.documentElement.scrollWidth - vw);
   const visible = (el) => {
@@ -175,6 +195,11 @@ function inspect(minTap) {
       }
       if (!scroller) out.offscreenText.push(t.trim().slice(0, 40));
     }
+  }
+  // 読み込めなかった絵（カードの絵が空白になる不具合を見つける）
+  for (const img of document.querySelectorAll('img')) {
+    if (!visible(img)) continue;
+    if (img.complete && img.naturalWidth === 0) out.brokenImages.push((img.getAttribute('src') || '').slice(0, 80));
   }
   // グリッドが横にあふれていないか（縦スクロールのグリッドの中で右の列が切れる不具合を見つける）
   for (const el of document.querySelectorAll('body *')) {
@@ -270,13 +295,35 @@ function inspect(minTap) {
         problems++;
         continue;
       }
-      const r = await page.evaluate(inspect, MIN_TAP);
+      let r = await page.evaluate(inspect, MIN_TAP);
+      // 一覧を下まで少しずつ送り、途中で出てくるカードも調べる（遅れて読む絵・表示も含めて）
+      if (view.scrollAll) {
+        for (let step = 0; step < 40; step++) {
+          const more = await page.evaluate(() => {
+            let moved = false;
+            for (const el of document.querySelectorAll('*')) {
+              const st = getComputedStyle(el);
+              if (!['auto', 'scroll'].includes(st.overflowY) || el.scrollHeight <= el.clientHeight + 4) continue;
+              if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) {
+                el.scrollTop += el.clientHeight * 0.8;
+                moved = true;
+              }
+            }
+            return moved;
+          });
+          await page.waitForTimeout(250);
+          const r2 = await page.evaluate(inspect, MIN_TAP);
+          for (const k of ['badText', 'offscreenText', 'clippedBoxes', 'smallTargets', 'brokenImages']) r[k] = r[k].concat(r2[k]);
+          if (!more) break;
+        }
+      }
       const lines = [];
       if (r.overflowX > 1) lines.push(`横スクロール ${r.overflowX}px`);
       if (r.badText.length) lines.push(`おかしな文字: ${[...new Set(r.badText)].join(' / ')}`);
+      if (r.brokenImages.length) lines.push(`読み込めない絵 ${r.brokenImages.length}件: ${[...new Set(r.brokenImages)].slice(0, 6).join(' / ')}`);
       if (r.clippedBoxes.length) lines.push(`画面の端で切れた箱 ${r.clippedBoxes.length}件: ${[...new Set(r.clippedBoxes)].slice(0, 6).join(' / ')}`);
       if (r.offscreenText.length) lines.push(`画面外の文字: ${[...new Set(r.offscreenText)].slice(0, 6).join(' / ')}`);
-      if (r.smallTargets.length) lines.push(`44px未満のタップ領域 ${r.smallTargets.length}件: ${[...new Set(r.smallTargets)].slice(0, 8).join(' / ')}`);
+      if (r.smallTargets.length) lines.push(`44px未満のタップ領域 ${new Set(r.smallTargets).size}件: ${[...new Set(r.smallTargets)].slice(0, 8).join(' / ')}`);
       if (view.name === 'shop' && size.name !== 'pc') {
         const shown = await page.evaluate(() => {
           const btns = [...document.querySelectorAll('button')].filter((b) => /^(買う|交換|所持済み|装備|ガチャ|ランク報酬)/.test((b.textContent || '').trim()));
