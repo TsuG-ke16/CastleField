@@ -25,8 +25,8 @@ impl Drop for Server {
     }
 }
 
-async fn start() -> Server {
-    let db = std::env::temp_dir().join(format!("cf_integration_{}.redb", std::process::id()));
+async fn start(name: &str) -> Server {
+    let db = std::env::temp_dir().join(format!("cf_integration_{name}_{}.redb", std::process::id()));
     let _ = std::fs::remove_file(&db);
     let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -106,7 +106,7 @@ async fn guest(s: &Server, name: &str) -> Value {
 
 #[tokio::test]
 async fn join_play_reconnect_finish_and_reward() {
-    let s = start().await;
+    let s = start("main").await;
     let a = guest(&s, "Alice").await;
     let b = guest(&s, "Bob").await;
 
@@ -197,6 +197,29 @@ async fn join_play_reconnect_finish_and_reward() {
     let over = read_until_event(&mut wa, "gameOver").await;
     assert_eq!(over["event"]["winner"], json!(pa));
 
+    // もう1回：片方だけでは始まらず、相手に票が知らされる。2人とも押すと、同じ部屋・同じ席で新しい試合
+    let r = post(&s, "/api/action", json!({ "token": ta, "method": "rematch" })).await;
+    assert_eq!(r["result"]["started"], false, "{r}");
+    let votes = read_until_event(&mut wb, "rematchVotes").await;
+    assert_eq!(votes["event"]["votes"], json!([pa]));
+    let r = post(&s, "/api/action", json!({ "token": tb, "method": "rematch" })).await;
+    assert_eq!(r["result"]["started"], true, "{r}");
+    // 前の試合の盤面（決着した state）が先に届いていることがあるので、新しい試合の盤面まで読む
+    let fresh = loop {
+        let (_, st) = read_until_state(&mut wa).await;
+        if st["state"]["phase"] != "gameOver" {
+            break st;
+        }
+    };
+    assert_eq!(fresh["state"]["turn"], 1);
+    for p in [&pa, &pb] {
+        assert_eq!(fresh["state"]["players"][p]["castleHp"], fresh["state"]["players"][p]["castleMaxHp"]);
+    }
+    // 試合中は押せない（断るときは、ほかの操作と同じく一番上に ok:false）
+    let r = post(&s, "/api/action", json!({ "token": ta, "method": "rematch" })).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["reason"], "試合が終わってから押してください");
+
     // 報酬の反映：勝った A・負けた B のお財布に、対戦の報酬が入る
     let before_a = post(&s, "/api/economy/wallet", a.clone()).await["coins"].as_i64().unwrap();
     let ra = post(&s, "/api/economy/matchReward", json!({ "userId": a["userId"], "secret": a["secret"], "won": true })).await;
@@ -206,4 +229,16 @@ async fn join_play_reconnect_finish_and_reward() {
     let after_a = post(&s, "/api/economy/wallet", a.clone()).await;
     assert_eq!(after_a["coins"].as_i64().unwrap(), before_a + ra["granted"].as_i64().unwrap());
     assert_eq!(after_a["wins"], 1);
+}
+
+#[tokio::test]
+async fn rematch_against_cpu_starts_with_one_vote() {
+    let s = start("cpu").await;
+    let j = post(&s, "/api/join", json!({ "passphrase": "it-cpu", "name": "Solo", "cpu": true })).await;
+    assert_eq!(j["started"], true, "{j}");
+    let t = j["token"].as_str().unwrap();
+    assert_eq!(post(&s, "/api/action", json!({ "token": t, "method": "surrender" })).await["result"]["ok"], true);
+    let r = post(&s, "/api/action", json!({ "token": t, "method": "rematch" })).await;
+    assert_eq!(r["result"]["started"], true, "{r}");
+    assert_ne!(r["state"]["phase"], "gameOver");
 }

@@ -134,6 +134,8 @@ pub struct Room {
     pub users: HashMap<String, String>,
     /// 席ごとの、つないでいる WebSocket の数（0 になったら「接続が切れた」と知らせる）
     pub connections: HashMap<String, u32>,
+    /// 合言葉の部屋で「もう1回」を押した席（人が全員押したら、同じ部屋・同じ席で新しい試合）
+    pub rematch_votes: std::collections::BTreeSet<String>,
 }
 
 impl Room {
@@ -151,6 +153,7 @@ impl Room {
             last_action_at: 0,
             users: HashMap::new(),
             connections: HashMap::new(),
+            rematch_votes: std::collections::BTreeSet::new(),
         }
     }
 
@@ -735,6 +738,39 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
             let evs = room.game.drain_events();
             room.push_events(evs);
             action_to_value(r)
+        }
+        // もう1回：試合が終わったあと、人の席が全員押したら、同じ部屋・同じ席・同じ設定で新しい試合を始める
+        // （CLAUDE.md の STEP 4 の rematch。CPU は押さない。ランクマッチは待合室で次の相手を探す）
+        "rematch" => {
+            if room.ranked.is_some() {
+                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })));
+            }
+            if room.game.phase() != "gameOver" {
+                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "試合が終わってから押してください" })));
+            }
+            room.rematch_votes.insert(seat_id.clone());
+            let humans: Vec<String> = room.seats.keys().filter(|s| !room.cpu_seats.contains(s)).cloned().collect();
+            if humans.iter().all(|h| room.rematch_votes.contains(h)) {
+                let mut cfg = state.base_config.clone();
+                cfg.seed = gacha::random_seed() | 1;
+                cfg.rules.deck_mode = "cost".into();
+                match Game::new(cfg) {
+                    Ok(g) => {
+                        room.game = g;
+                        room.rematch_votes.clear();
+                        room.touch((state.clock)());
+                        let evs = room.game.start();
+                        room.push_events(evs);
+                        room.push_sync();
+                        json!({ "ok": true, "started": true })
+                    }
+                    Err(e) => json!({ "ok": false, "reason": e }),
+                }
+            } else {
+                let votes: Vec<String> = room.rematch_votes.iter().cloned().collect();
+                room.push_raw(json!({ "type": "rematchVotes", "votes": votes }));
+                json!({ "ok": true, "started": false })
+            }
         }
         // 何も変えずに、今の盤面と seq を返す（つなぎ直すとき、席の鍵がまだ使えるかを確かめる）
         "getState" => json!({ "ok": true }),

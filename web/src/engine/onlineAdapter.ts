@@ -18,7 +18,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     initialState: GameState,
     private serverUrl?: string,
     private onStatus?: (status: OnlineConnStatus) => void,
-    private onOpponentConnection?: (connected: boolean) => void
+    private onOpponentConnection?: (connected: boolean) => void,
+    private onRematchVotes?: (votes: string[]) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -33,6 +34,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onStatus?: (status: OnlineConnStatus) => void;
       /** 相手の接続が切れた（false）・戻った（true）。サーバーの seatConnection / seatConnections から */
       onOpponentConnection?: (connected: boolean) => void;
+      /** 「もう1回」を押した席（サーバーの rematchVotes） */
+      onRematchVotes?: (votes: string[]) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -50,7 +53,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       joined.state,
       options.serverUrl,
       options.onStatus,
-      options.onOpponentConnection
+      options.onOpponentConnection,
+      options.onRematchVotes
     );
     if (!joined.started && joined.state.phase === 'ready') {
       options.onStatus?.('waiting');
@@ -68,10 +72,20 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       serverUrl?: string;
       onStatus?: (status: OnlineConnStatus) => void;
       onOpponentConnection?: (connected: boolean) => void;
+      onRematchVotes?: (votes: string[]) => void;
     } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
-    return new OnlineEngineAdapter(data, token, playerId, initialState, options.serverUrl, options.onStatus, options.onOpponentConnection);
+    return new OnlineEngineAdapter(
+      data,
+      token,
+      playerId,
+      initialState,
+      options.serverUrl,
+      options.onStatus,
+      options.onOpponentConnection,
+      options.onRematchVotes
+    );
   }
 
   get roomToken(): string {
@@ -104,6 +118,11 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
           const opp = this.seatId === 'p1' ? 'p2' : 'p1';
           if (ev.type === 'seatConnection') {
             if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
+            return;
+          }
+          if (ev.type === 'rematchVotes') {
+            const votes = (pkt.event as { votes?: string[] }).votes;
+            this.onRematchVotes?.(Array.isArray(votes) ? votes : []);
             return;
           }
           if (ev.type === 'seatConnections') {
@@ -257,6 +276,11 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
 
   surrender(_playerId: string): ActionResult {
     return this.fire('surrender', []);
+  }
+
+  /** 合言葉の部屋の「もう1回」。全員が押すと、サーバーが同じ部屋・同じ席で新しい試合を始める */
+  rematch(): ActionResult {
+    return this.fire('rematch', []);
   }
 
   sendStamp(stampId: string): void {
