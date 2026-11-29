@@ -254,6 +254,9 @@ interface AppStoreState {
   setOnlinePassphrase: (passphrase: string) => void;
   /** 招待された部屋（URL の ?room= かフレンドの招待）。バトルのタブに「準備OK」の帯を出す */
   invitedRoom: { passphrase: string; label: string } | null;
+  /** 届いているフレンド申請の数（招待の通知が15秒ごとに読む。メニューのバッジ） */
+  friendRequestCount: number;
+  setFriendRequestCount: (n: number) => void;
   setInvitedRoom: (room: { passphrase: string; label: string } | null) => void;
   /** 合言葉対戦の準備をしてバトルのタブへ（フレンドの招待で使う） */
   prepareFriendRoom: (passphrase: string, label: string) => void;
@@ -330,6 +333,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     engineMode: initial.engineMode ?? 'rust-wasm',
     onlinePassphrase: '',
     invitedRoom: null,
+    friendRequestCount: 0,
     onlineServerUrl: '',
     selectedDeckId: initial.selectedDeckId ?? 'costBalance',
     selectedStageId: initial.selectedStageId ?? 'meadow',
@@ -454,6 +458,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
     setOnlinePassphrase: (onlinePassphrase) => set({ onlinePassphrase }),
     setInvitedRoom: (invitedRoom) => set({ invitedRoom }),
+    setFriendRequestCount: (friendRequestCount) => set({ friendRequestCount }),
     prepareFriendRoom: (passphrase, label) => {
       soundManager.play('tap');
       set({ playMode: 'casual', onlinePassphrase: passphrase, invitedRoom: { passphrase, label }, tab: 'battle' });

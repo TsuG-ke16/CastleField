@@ -520,6 +520,10 @@ async fn invite_accept_gives_the_same_passphrase() {
     let c = guest(&e, "Carol").await;
     // フレンドでない相手は招待できない
     assert_eq!(f(&e, &a, "invite", json!({ "targetId": c["userId"] })).await["reason"], "このフレンドは招待できません");
+    // 届いている申請の数も返す
+    f(&e, &c, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(f(&e, &b, "invites", json!({})).await["incomingRequests"], 1);
+    f(&e, &b, "respond", json!({ "targetId": c["userId"], "accept": false })).await;
     befriend(&e, &a, &b).await;
     let inv = f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
     assert_eq!(inv["ok"], true, "{inv}");
@@ -527,6 +531,7 @@ async fn invite_accept_gives_the_same_passphrase() {
     assert!(pass.starts_with("f-") && pass.len() == 22);
     let got = f(&e, &b, "invites", json!({})).await;
     assert_eq!(got["invites"].as_array().unwrap().len(), 1);
+    assert_eq!(got["incomingRequests"], 0);
     assert_eq!(got["invites"][0]["name"], "Alice");
     assert_eq!(got["invites"][0]["inviteId"], inv["inviteId"]);
     // 合言葉は承認するまで招かれた側に見せない
