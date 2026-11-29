@@ -1,0 +1,124 @@
+// フレンドからの対戦の招待を、どの画面にいても知らせる帯。
+// サーバーにゲストの記録がある端末だけ、15秒ごとに読む（対戦中・裏にあるときは読まない）。
+// 黙ってゲストを作らないよう、loadIdentity がないときは何もしない。
+import { useCallback, useEffect, useState } from 'react';
+import { useAppStore } from '../stores/useAppStore';
+import { loadIdentity } from '../engine/rankedClient';
+import { friendsApi, type FriendInvite } from '../engine/friendsClient';
+import { GameButton } from '../components/ui/GameButton';
+import { FramedAvatar } from '../components/ui/FramedAvatar';
+import { soundManager } from '../audio/soundManager';
+
+const POLL_MS = 15_000;
+
+export function FriendInviteToast() {
+  const { onlineServerUrl, playerName, inBattle, prepareFriendRoom } = useAppStore();
+  const [invite, setInvite] = useState<FriendInvite | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const poll = useCallback(async () => {
+    if (!loadIdentity(onlineServerUrl)) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const r = await friendsApi.invites(onlineServerUrl, playerName);
+    if (!r.ok) return;
+    const next = r.invites[0] ?? null;
+    setInvite((cur) => {
+      if (next && cur?.inviteId !== next.inviteId) soundManager.play('tap');
+      return next;
+    });
+  }, [onlineServerUrl, playerName]);
+
+  useEffect(() => {
+    if (inBattle) return;
+    void poll();
+    const t = window.setInterval(() => void poll(), POLL_MS);
+    return () => window.clearInterval(t);
+  }, [inBattle, poll]);
+
+  // 期限が来たら消す
+  useEffect(() => {
+    if (!invite) return;
+    const t = window.setTimeout(() => setInvite(null), Math.max(0, invite.expiresAt - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [invite]);
+
+  useEffect(() => {
+    if (!note) return;
+    const t = window.setTimeout(() => setNote(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [note]);
+
+  if (inBattle || (!invite && !note)) return null;
+
+  const answer = async (accept: boolean) => {
+    if (!invite || busy) return;
+    setBusy(true);
+    const r = await friendsApi.respondInvite(onlineServerUrl, playerName, invite.inviteId, accept);
+    setBusy(false);
+    const from = invite.name;
+    setInvite(null);
+    if (!r.ok) {
+      setNote(r.reason);
+      return;
+    }
+    if (accept && r.passphrase) prepareFriendRoom(r.passphrase, `${from} さんの部屋に参加します。`);
+    else setNote('招待を断りました');
+  };
+
+  return (
+    <div
+      role={invite ? 'alertdialog' : 'status'}
+      aria-label={invite ? '対戦の招待' : undefined}
+      style={{
+        position: 'absolute',
+        top: 8,
+        left: 12,
+        right: 12,
+        zIndex: 60,
+        margin: '0 auto',
+        maxWidth: 460,
+        padding: '8px 10px',
+        borderRadius: 14,
+        border: '2px solid #4a2e1a',
+        background: 'linear-gradient(180deg, #fffaf0 0%, #f6e2b0 100%)',
+        boxShadow: 'inset 0 1.5px 0 #ffffff, 0 4px 0 rgba(74, 46, 26, 0.3), 0 8px 18px rgba(74, 46, 26, 0.25)',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 8,
+        fontWeight: 900,
+      }}
+    >
+      {invite ? (
+        <>
+          {invite.avatar && (
+            <span style={{ padding: invite.iconFrame ? 7 : 0, flexShrink: 0 }}>
+              <FramedAvatar
+                cardType={invite.avatar}
+                frameId={invite.iconFrame}
+                size={34}
+                alt=""
+                style={{ borderRadius: '50%', border: '2px solid #4a2e1a', background: '#fffaf0' }}
+              />
+            </span>
+          )}
+          <div style={{ flex: '1 1 150px', minWidth: 0, fontSize: 13, lineHeight: 1.4 }}>
+            {/* 名前は人が入れた文字。React の文字として出す */}
+            <span>{invite.name}</span> さんから対戦の招待が届きました
+          </div>
+          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+            <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => answer(true)}>
+              参加する
+            </GameButton>
+            <GameButton size="sm" variant="normal-stone" disabled={busy} onClick={() => answer(false)}>
+              断る
+            </GameButton>
+          </div>
+        </>
+      ) : (
+        <span style={{ fontSize: 12 }}>{note}</span>
+      )}
+    </div>
+  );
+}

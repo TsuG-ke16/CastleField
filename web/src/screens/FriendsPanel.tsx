@@ -34,7 +34,7 @@ const mutedStyle = { fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)'
 
 type Person = { name: string; avatar?: string | null; iconFrame?: string | null };
 
-function Row({ who, sub, children }: { who: Person; sub?: string; children: ReactNode }) {
+function Row({ who, sub, online, children }: { who: Person; sub?: string; online?: boolean; children: ReactNode }) {
   const { name } = who;
   return (
     <div
@@ -81,12 +81,35 @@ function Row({ who, sub, children }: { who: Person; sub?: string; children: Reac
       )}
       <div style={{ flex: '1 1 110px', minWidth: 0 }}>
         {/* 名前は人が入れた文字列。React の文字として出す（HTML にしない） */}
-        <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
+        <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {online && (
+            <span
+              aria-label="オンライン"
+              style={{
+                display: 'inline-block',
+                width: 9,
+                height: 9,
+                marginRight: 5,
+                borderRadius: '50%',
+                background: '#3fbf5a',
+                border: '1.5px solid #1f6b30',
+                verticalAlign: 1,
+              }}
+            />
+          )}
+          {name}
+        </div>
         {sub && <div style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{sub}</div>}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginLeft: 'auto' }}>{children}</div>
     </div>
   );
+}
+
+function statusLabel(status?: string): string | undefined {
+  if (status === 'online') return 'オンライン';
+  if (status === 'hidden') return '状態は非公開';
+  return undefined;
 }
 
 function dateLabel(at?: number): string | undefined {
@@ -95,7 +118,7 @@ function dateLabel(at?: number): string | undefined {
 }
 
 export function FriendsPanel({ onBack }: { onBack: () => void }) {
-  const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame } = useAppStore();
+  const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame, prepareFriendRoom } = useAppStore();
   const [list, setList] = useState<FriendList>(EMPTY);
   const [settings, setSettings] = useState<FriendSettings | null>(null);
   const [myCode, setMyCode] = useState<string | null>(null);
@@ -138,6 +161,28 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
       alive = false;
     };
   }, [onlineServerUrl, playerName, refresh]);
+
+  // 開いている間は、オンライン状態・申請を20秒ごとに読み直す（裏にあるときは読まない）
+  useEffect(() => {
+    if (!myCode) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh();
+    }, 20_000);
+    return () => window.clearInterval(t);
+  }, [myCode, refresh]);
+
+  /** 招いて、自分も同じ合言葉の部屋へ（バトルのタブで「出陣する！」を押すと入って待つ） */
+  const inviteFriend = async (e: FriendEntry) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await friendsApi.invite(onlineServerUrl, playerName, e.userId);
+    setBusy(false);
+    if (!r.ok) {
+      setNote(r.reason);
+      return;
+    }
+    prepareFriendRoom(r.passphrase, `${e.name} さんを招待しました（2分間有効）。`);
+  };
 
   /** 操作して、成功したら一覧（と検索結果）を読み直す */
   const act = async (run: () => Promise<{ ok: boolean; reason?: string }>, done: string) => {
@@ -387,7 +432,10 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div style={mutedStyle}>まだフレンドがいません。コードを教え合うか、名前で探して申請しましょう。</div>
         ) : (
           list.friends.map((e) => (
-            <Row key={e.userId} who={e} sub={dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`}>
+            <Row key={e.userId} who={e} sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)} online={e.status === 'online'}>
+              <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => inviteFriend(e)}>
+                招待
+              </GameButton>
               {confirmButton(e, 'remove', '解除')}
               {confirmButton(e, 'block', 'ブロック')}
             </Row>
@@ -443,6 +491,8 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
               [
                 { key: 'acceptRequests', label: 'フレンド申請を受ける', desc: 'OFF にすると、届く申請を断ります（相手には理由を伝えません）' },
                 { key: 'searchable', label: '名前検索に出る', desc: 'OFF でも、フレンドコードを知っている人には見つかります' },
+                { key: 'acceptInvites', label: '対戦の招待を受ける', desc: 'OFF にすると、フレンドから招待が届きません' },
+                { key: 'showOnline', label: 'オンライン状態を見せる', desc: 'OFF にすると、フレンドには「非公開」と出ます' },
               ] as const
             ).map((row) => (
               <div key={row.key} className={styles.settingRow}>

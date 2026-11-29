@@ -209,6 +209,8 @@ pub struct AppState {
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
     pub friend_limits: Mutex<friends::RateLimits>,
+    /// フレンドのオンライン状態と招待
+    pub friend_live: Mutex<friends::Live>,
 }
 
 /// 受け取る人（席）に送ってよい形にする。何を隠すかは js/game/visibility.js と同じ。
@@ -370,6 +372,7 @@ pub fn create_state_with_clock(
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
         friend_limits: Mutex::new(friends::RateLimits::default()),
+        friend_live: Mutex::new(friends::Live::default()),
     }))
 }
 
@@ -403,6 +406,9 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/friends/block", post(friends::api_block))
         .route("/api/friends/unblock", post(friends::api_unblock))
         .route("/api/friends/settings", post(friends::api_settings))
+        .route("/api/friends/invite", post(friends::api_invite))
+        .route("/api/friends/invites", post(friends::api_invites))
+        .route("/api/friends/inviteRespond", post(friends::api_invite_respond))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
@@ -518,6 +524,8 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
         if room.seats.len() >= 2 && room.game.phase() == "ready" {
             let evs = room.game.start();
             room.push_events(evs);
+            // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
+            room.push_sync();
             started = true;
         }
         let view = state_to_value(&room.game.get_state(Some(&seat_id)));

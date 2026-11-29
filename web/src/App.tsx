@@ -11,6 +11,7 @@ import { ParchmentSheet } from './components/ui/Surfaces';
 import { GameButton, RoundButton } from './components/ui/GameButton';
 import { FramedAvatar, iconFrameImage } from './components/ui/FramedAvatar';
 import { rankedApi } from './engine/rankedClient';
+import { FriendInviteToast } from './screens/FriendInviteToast';
 
 const BattleScreen = lazy(() => import('./screens/BattleScreen').then((m) => ({ default: m.BattleScreen })));
 const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ default: m.DeckScreen })));
@@ -130,12 +131,13 @@ export function App() {
     setPlayMode,
     setOnlinePassphrase,
     setSelectedStageId,
+    invitedRoom,
+    setInvitedRoom,
   } = useAppStore();
   const [skillTreeOpen, setSkillTreeOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(playerName);
-  const [invitedRoom, setInvitedRoom] = useState<string | null>(null);
   const shopItems = (data?.shop as { items?: Record<string, { name?: string; slot?: string }> } | undefined)?.items;
   const shopName = (id: string) => (shopItems && !Array.isArray(shopItems) && shopItems[id]?.name) || id;
   // 持っているアイコンフレーム（絵のあるものだけ）
@@ -182,9 +184,9 @@ export function App() {
       setPlayMode('casual');
       setOnlinePassphrase(room);
       if (stage) setSelectedStageId(stage);
-      setInvitedRoom(room);
+      setInvitedRoom({ passphrase: room, label: `招待ルーム「${room}」準備OK！` });
     }
-  }, [setPlayMode, setOnlinePassphrase, setSelectedStageId]);
+  }, [setPlayMode, setOnlinePassphrase, setSelectedStageId, setInvitedRoom]);
 
   useEffect(() => {
     if (!loading) {
@@ -288,6 +290,7 @@ export function App() {
       <TopBar onOpenNotice={() => setNoticeOpen(true)} onOpenProfile={() => setProfileOpen(true)} />
 
       <main style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <FriendInviteToast />
         {tab === 'battle' ? <HomeBackdrop tab={tab} mode={mode} quality={quality} /> : <TabBackdrop tab={tab} />}
 
         {tab === 'battle' && invitedRoom && (
@@ -312,7 +315,7 @@ export function App() {
               fontWeight: 900,
             }}
           >
-            <span>招待ルーム「{invitedRoom}」準備OK！「出陣する！」で入室できます</span>
+            <span>{invitedRoom.label}「出陣する！」で入室できます</span>
             <button
               type="button"
               onClick={() => setInvitedRoom(null)}

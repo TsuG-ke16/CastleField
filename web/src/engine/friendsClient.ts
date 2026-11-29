@@ -21,6 +21,8 @@ export interface FriendEntry {
   avatar?: string | null;
   iconFrame?: string | null;
   addedAt?: number;
+  /** フレンドの一覧だけに入る */
+  status?: FriendStatus;
   requestedAt?: number;
   blockedAt?: number;
 }
@@ -30,6 +32,23 @@ export interface FriendSettings {
   acceptRequests: boolean;
   /** 名前検索に出るか（false でもフレンドコードでは見つかる） */
   searchable: boolean;
+  /** 対戦の招待を受けるか */
+  acceptInvites: boolean;
+  /** フレンドにオンライン状態を見せるか */
+  showOnline: boolean;
+}
+
+/** フレンドのオンライン状態。hidden は相手が見せない設定 */
+export type FriendStatus = 'online' | 'offline' | 'hidden';
+
+export interface FriendInvite {
+  inviteId: string;
+  userId: string;
+  name: string;
+  avatar?: string | null;
+  iconFrame?: string | null;
+  at: number;
+  expiresAt: number;
 }
 
 export interface FriendList {
@@ -90,6 +109,13 @@ export const friendsApi = {
   remove: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/remove', { targetId }),
   block: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/block', { targetId }),
   unblock: (s: string | undefined, name: string, targetId: string) => call(s, name, '/api/friends/unblock', { targetId }),
+  /** 招く。返ってきた合言葉で、自分も部屋に入って待つ */
+  invite: (s: string | undefined, name: string, targetId: string) =>
+    call<{ inviteId: string; passphrase: string; expiresAt: number }>(s, name, '/api/friends/invite', { targetId }),
+  /** 自分に届いている招待。呼ぶと自分がオンラインになる */
+  invites: (s: string | undefined, name: string) => call<{ invites: FriendInvite[] }>(s, name, '/api/friends/invites'),
+  respondInvite: (s: string | undefined, name: string, inviteId: string, accept: boolean) =>
+    call<{ state: 'accepted' | 'declined'; passphrase?: string }>(s, name, '/api/friends/inviteRespond', { inviteId, accept }),
   updateSettings: (s: string | undefined, name: string, settings: Partial<FriendSettings>) =>
     call<{ settings: FriendSettings }>(s, name, '/api/friends/settings', { settings }),
 };

@@ -63,3 +63,42 @@ async fn tokens_are_unguessable_and_defense_is_defender_only() {
     }
     let _ = std::fs::remove_file(&db);
 }
+
+/// 先に入って待っている人にも、2人目が入って始まったあとの盤面（state）が届く。
+/// 届かないと、画面が「対戦相手を待っています」のまま進まない
+#[tokio::test]
+async fn first_player_receives_started_state_when_second_joins() {
+    let db = std::env::temp_dir().join(format!("cf_online_start_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+
+    let (_, a) = post(&app, "/api/join", json!({ "passphrase": "wait-room", "name": "A" })).await;
+    assert_eq!(a["started"], false);
+    let ta = a["token"].as_str().unwrap();
+    let req = Request::builder().uri(format!("/api/stream?token={ta}")).body(Body::empty()).unwrap();
+    let mut body = app.clone().oneshot(req).await.unwrap().into_body();
+
+    let (_, b) = post(&app, "/api/join", json!({ "passphrase": "wait-room", "name": "B" })).await;
+    assert_eq!(b["started"], true);
+
+    let found = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut buf = String::new();
+        while let Some(frame) = body.frame().await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                buf.push_str(&String::from_utf8_lossy(&data));
+            }
+            for line in buf.lines() {
+                let Some(json) = line.strip_prefix("data:") else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(json.trim()) else { continue };
+                if v["kind"] == "state" && v["state"]["phase"].as_str().is_some_and(|p| p != "ready") {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    let _ = std::fs::remove_file(&db);
+    assert!(found, "started state was not sent to the waiting player");
+}
