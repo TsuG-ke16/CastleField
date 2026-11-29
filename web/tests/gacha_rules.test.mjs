@@ -11,6 +11,7 @@ import {
   parseGachaRules,
   pickItem,
   rollMany,
+  shopPrice,
 } from '../src/engine/gachaRules.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -38,6 +39,7 @@ test('gacha.json を読む・おかしな値は既定値にする', () => {
   assert.equal(r.epicAt, b.pity.epicAt);
   assert.equal(r.tenGuarantee, b.pity.tenGuaranteeRarity);
   assert.deepEqual(r.duplicatePoints, gachaJson.duplicatePoints);
+  assert.deepEqual(r.exchangeCost, gachaJson.exchangeCost);
 
   assert.deepEqual(parseGachaRules(undefined), DEFAULT_GACHA_RULES);
   const bad = parseGachaRules({ banners: { standard: { costSingle: 0, rates: { mythic: 5 }, pity: { epicAt: -1, tenGuaranteeRarity: 'x' } } } });
@@ -105,4 +107,20 @@ test('提供割合：合計100%。景品のないレアリティは0にして割
   assert.ok(Math.abs(r2.reduce((a, r) => a + r.percent, 0) - 100) < 1e-9);
   // 景品がなければ引けない
   assert.equal(pickItem(rules, [], () => 0), null);
+});
+
+test('ショップの値段：コインは price（null は買えない）、ポイントはレアリティごとの exchangeCost。ランク報酬はどちらも不可', () => {
+  const rules = parseGachaRules(gachaJson);
+  const items = Object.entries(shopJson.items).map(([id, v]) => ({ id, ...v }));
+  const priced = items.find((i) => typeof i.price === 'number' && i.rankReward == null);
+  const gachaOnly = items.find((i) => i.price === null && i.rankReward == null);
+  const rank = items.find((i) => i.rankReward != null);
+  assert.equal(shopPrice(priced, rules, false), priced.price);
+  assert.equal(shopPrice(priced, rules, true), gachaJson.exchangeCost[priced.rarity]);
+  assert.equal(shopPrice(gachaOnly, rules, false), null);
+  assert.equal(shopPrice(gachaOnly, rules, true), gachaJson.exchangeCost[gachaOnly.rarity]);
+  assert.equal(shopPrice(rank, rules, false), null);
+  assert.equal(shopPrice(rank, rules, true), null);
+  // 値段を書いていない品はサーバーと同じく300
+  assert.equal(shopPrice({ rarity: 'common' }, rules, false), 300);
 });

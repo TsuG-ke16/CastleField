@@ -16,6 +16,8 @@ export interface GachaRules {
   tenGuarantee: GachaRarity;
   /** 持っている品が出たときのポイント */
   duplicatePoints: Record<string, number>;
+  /** ポイントで景品を交換するときの値段（レアリティごと） */
+  exchangeCost: Record<string, number>;
 }
 
 export interface GachaPoolItem {
@@ -32,6 +34,7 @@ export const DEFAULT_GACHA_RULES: GachaRules = {
   epicAt: 40,
   tenGuarantee: 'rare',
   duplicatePoints: { common: 3, uncommon: 8, rare: 20, epic: 60, legendary: 150 },
+  exchangeCost: { common: 20, uncommon: 50, rare: 120, epic: 350, legendary: 800 },
 };
 
 export function rarityRank(r: string | undefined): number {
@@ -73,11 +76,22 @@ export function parseGachaRules(raw: unknown): GachaRules {
     if (ok) duplicatePoints = p;
   }
 
+  let exchangeCost = d.exchangeCost;
+  if (root.exchangeCost && typeof root.exchangeCost === 'object') {
+    const e: Record<string, number> = {};
+    let ok = true;
+    for (const [k, v] of Object.entries(root.exchangeCost as Record<string, unknown>)) {
+      if (!isRarity(k) || typeof v !== 'number' || !Number.isInteger(v) || v < 1) ok = false;
+      else e[k] = v;
+    }
+    if (ok && RARITY_ORDER.every((r) => r in e)) exchangeCost = e;
+  }
+
   const pity = (b.pity && typeof b.pity === 'object' ? b.pity : {}) as Record<string, unknown>;
   const epicAt = typeof pity.epicAt === 'number' && Number.isInteger(pity.epicAt) && pity.epicAt >= 0 ? pity.epicAt : d.epicAt;
   const tg = typeof pity.tenGuaranteeRarity === 'string' && isRarity(pity.tenGuaranteeRarity) ? pity.tenGuaranteeRarity : d.tenGuarantee;
 
-  return { costSingle: cost(b.costSingle, d.costSingle), costTen: cost(b.costTen, d.costTen), rates, epicAt, tenGuarantee: tg, duplicatePoints };
+  return { costSingle: cost(b.costSingle, d.costSingle), costTen: cost(b.costTen, d.costTen), rates, epicAt, tenGuarantee: tg, duplicatePoints, exchangeCost };
 }
 
 /** ガチャの景品：ショップの全品から、ランク報酬（シーズン報酬だけでもらえる品）を除いたもの */
@@ -159,4 +173,19 @@ export function displayRates(rules: GachaRules, items: GachaPoolItem[]): Array<{
     rarity: r,
     percent: total > 0 && present.includes(r) ? ((rules.rates[r] ?? 0) / total) * 100 : 0,
   }));
+}
+
+/** ショップの値段。サーバーの /api/economy/buy と同じ決まり（docs/accounts.md の「交換」）。
+ *  - コイン：shop.json の price（null は売り物でない＝買えない。書いていなければ300）
+ *  - ポイント：ガチャの景品（ランク報酬以外の全品。値段のない品も）を、レアリティごとの exchangeCost で交換
+ *  買えないときは null */
+export function shopPrice(
+  item: { price?: number | null; rarity?: string; rankReward?: unknown },
+  rules: GachaRules,
+  usePoints: boolean
+): number | null {
+  if (item.rankReward !== undefined && item.rankReward !== null) return null;
+  if (usePoints) return rules.exchangeCost[item.rarity || 'common'] ?? null;
+  if (item.price === null) return null;
+  return typeof item.price === 'number' ? item.price : 300;
 }
