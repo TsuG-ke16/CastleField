@@ -172,5 +172,6 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - サーバーの `Room::run_cpus` は、防御を選ぶのが CPU の席なら、その CPU を動かす（防御しないで受ける）。これがないと、人が CPU の城を攻めたとき部屋が止まる
 - `web/public/wasm/castlefield_wasm.wasm` も作り直した（ひとりで遊ぶの Rust エンジン。CPU が守るときは画面の CPU の動かし方が受ける）
 - テスト：`rust/tests/js_vs_rust_parity.test.mjs`（p2 が反射で守る。直す前の wasm では落ちる）、`rust/server/src/lib.rs` の `cpu_defender_does_not_stall_the_room`
-- **まだ違うところ**：Rust のコアは兵士への攻撃（サンダーなど）の防御（盾を出す `kind: "soldiers"`）を聞かない。JS は聞く。仕様の「攻撃を受けたときの防御」の一部が Rust にない
+- 兵士への攻撃（`damageEnemySoldiers`：サンダー・雷光・大雷など）も、当たる兵士の持ち主が盾を持っていれば、当たる前に防御を聞く（`kind: "soldiers"`、`defenseRequested` に `soldierIds`）。前は Rust のコアだけ聞かずに当たっていた。テスト：`js_vs_rust_parity.test.mjs` の盾のテスト（直す前の wasm では落ちる）
+- まだ Rust で聞かない攻撃：城への魔法が先頭の兵士に当たるとき（クラシック）など、JS の `requestDefense` を使う残りの場所。Rust のコアを使うのは通常モードだけなので、通常モードのカードでは今のところ差はない
 
