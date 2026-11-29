@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
-use redb::{ReadableTable, Table, TableDefinition};
+use redb::{ReadOnlyTable, ReadableTable, Table, TableDefinition, TableError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -85,22 +85,76 @@ struct Ctx<'a> {
     now: i64,
 }
 
-impl Ctx<'_> {
+/// 読むだけの操作（書き込みの Ctx と、読み取り専用の Reader で共通）
+trait Store {
+    fn friend_raw(&self, id: &str) -> Result<Option<String>, Fail>;
+    fn account_raw(&self, id: &str) -> Result<Option<String>, Fail>;
+    fn code_user_raw(&self, code: &str) -> Result<Option<String>, Fail>;
+
+    /// 記録がなければ空。壊れていたらエラー（空にして上書きし、消してしまわない）
     fn load(&self, id: &str) -> Result<FriendRecord, Fail> {
-        let g = self.friends.get(id).map_err(se)?;
-        Ok(g.and_then(|v| serde_json::from_str(v.value()).ok()).unwrap_or_default())
+        match self.friend_raw(id)? {
+            None => Ok(FriendRecord::default()),
+            Some(s) => serde_json::from_str(&s).map_err(|e| Fail::Storage(format!("フレンドの記録が壊れています: {e}"))),
+        }
     }
+    fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
+        Ok(self.account_raw(id)?.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+    fn name_of(&self, id: &str) -> Result<String, Fail> {
+        Ok(self.account(id)?.map(|a| a.name).unwrap_or_else(|| "（不明）".into()))
+    }
+    fn user_of_code(&self, code: &str) -> Result<Option<String>, Fail> {
+        self.code_user_raw(code)
+    }
+    fn blocked_either(&self, a: &str, b: &str) -> Result<bool, Fail> {
+        Ok(has(&self.load(a)?.blocked, b) || has(&self.load(b)?.blocked, a))
+    }
+}
+
+impl Store for Ctx<'_> {
+    fn friend_raw(&self, id: &str) -> Result<Option<String>, Fail> {
+        Ok(self.friends.get(id).map_err(se)?.map(|v| v.value().to_string()))
+    }
+    fn account_raw(&self, id: &str) -> Result<Option<String>, Fail> {
+        Ok(self.accounts.get(id).map_err(se)?.map(|v| v.value().to_string()))
+    }
+    fn code_user_raw(&self, code: &str) -> Result<Option<String>, Fail> {
+        Ok(self.codes.get(code).map_err(se)?.map(|v| v.value().to_string()))
+    }
+}
+
+/// 読み取りトランザクション（commit しない）。まだ書かれていない表は None
+struct Reader {
+    friends: Option<ReadOnlyTable<&'static str, &'static str>>,
+    codes: Option<ReadOnlyTable<&'static str, &'static str>>,
+    accounts: ReadOnlyTable<&'static str, &'static str>,
+}
+
+fn get_raw(t: &Option<ReadOnlyTable<&'static str, &'static str>>, id: &str) -> Result<Option<String>, Fail> {
+    match t {
+        None => Ok(None),
+        Some(t) => Ok(t.get(id).map_err(se)?.map(|v| v.value().to_string())),
+    }
+}
+
+impl Store for Reader {
+    fn friend_raw(&self, id: &str) -> Result<Option<String>, Fail> {
+        get_raw(&self.friends, id)
+    }
+    fn account_raw(&self, id: &str) -> Result<Option<String>, Fail> {
+        Ok(self.accounts.get(id).map_err(se)?.map(|v| v.value().to_string()))
+    }
+    fn code_user_raw(&self, code: &str) -> Result<Option<String>, Fail> {
+        get_raw(&self.codes, code)
+    }
+}
+
+impl Ctx<'_> {
     fn save(&mut self, id: &str, rec: &FriendRecord) -> Result<(), Fail> {
         let s = serde_json::to_string(rec).map_err(se)?;
         self.friends.insert(id, s.as_str()).map_err(se)?;
         Ok(())
-    }
-    fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
-        let g = self.accounts.get(id).map_err(se)?;
-        Ok(g.and_then(|v| serde_json::from_str(v.value()).ok()))
-    }
-    fn name_of(&self, id: &str) -> Result<String, Fail> {
-        Ok(self.account(id)?.map(|a| a.name).unwrap_or_else(|| "（不明）".into()))
     }
     /// 自分のコード。なければ作って保存（かぶったらやり直す）
     fn ensure_code(&mut self, id: &str) -> Result<String, Fail> {
@@ -116,12 +170,6 @@ impl Ctx<'_> {
             self.code_of.insert(id, code.as_str()).map_err(se)?;
             return Ok(code);
         }
-    }
-    fn user_of_code(&self, code: &str) -> Result<Option<String>, Fail> {
-        Ok(self.codes.get(code).map_err(se)?.map(|v| v.value().to_string()))
-    }
-    fn blocked_either(&self, a: &str, b: &str) -> Result<bool, Fail> {
-        Ok(has(&self.load(a)?.blocked, b) || has(&self.load(b)?.blocked, a))
     }
     /// 申請を消して、双方のフレンドにする（上限は呼ぶ前に確かめる）
     fn make_friends(&mut self, a: &str, b: &str) -> Result<(), Fail> {
@@ -147,6 +195,9 @@ fn run(state: &AppState, req: &Req, f: impl FnOnce(&mut Ctx, &str) -> Result<Val
         Ok(a) => a,
         Err(e) => return e,
     };
+    if let Err(Fail::Logical(r)) = req.check() {
+        return (StatusCode::OK, Json(json!({ "ok": false, "reason": r })));
+    }
     let now = (state.clock)();
     let db = state.db.lock().unwrap();
     let out = (|| -> Result<Value, Fail> {
@@ -164,6 +215,10 @@ fn run(state: &AppState, req: &Req, f: impl FnOnce(&mut Ctx, &str) -> Result<Val
         txn.commit().map_err(se)?;
         Ok(v)
     })();
+    finish(out)
+}
+
+fn finish(out: Result<Value, Fail>) -> Resp {
     match out {
         Ok(mut v) => {
             v["ok"] = json!(true);
@@ -173,6 +228,35 @@ fn run(state: &AppState, req: &Req, f: impl FnOnce(&mut Ctx, &str) -> Result<Val
         Err(Fail::Storage(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
     }
 }
+
+/// 読むだけの API。読み取りトランザクションで読み、commit しない
+fn run_read(state: &AppState, req: &Req, f: impl FnOnce(&Reader, &str) -> Result<Value, Fail>) -> Resp {
+    state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let acc = match ranked::authenticate(state, &req.user_id, &req.secret) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    if let Err(Fail::Logical(r)) = req.check() {
+        return (StatusCode::OK, Json(json!({ "ok": false, "reason": r })));
+    }
+    let db = state.db.lock().unwrap();
+    let out = (|| -> Result<Value, Fail> {
+        let txn = db.begin_read().map_err(se)?;
+        let opt = |def| match txn.open_table(def) {
+            Ok(t) => Ok(Some(t)),
+            Err(TableError::TableDoesNotExist(_)) => Ok(None),
+            Err(e) => Err(se(e)),
+        };
+        let r = Reader { friends: opt(FRIENDS_TABLE)?, codes: opt(CODES_TABLE)?, accounts: txn.open_table(ACCOUNTS_TABLE).map_err(se)? };
+        f(&r, &acc.user_id)
+    })();
+    finish(out)
+}
+
+const MAX_ID_LEN: usize = 64;
+const MAX_CODE_LEN: usize = 32;
+/// 検索で見る名前の最大数。超えたらそこで打ち切る
+pub const SCAN_LIMIT: usize = 5000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,6 +274,15 @@ pub struct Req {
     accept: Option<bool>,
 }
 
+impl Req {
+    fn check(&self) -> Result<(), Fail> {
+        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
+            return no("入力が長すぎます");
+        }
+        Ok(())
+    }
+}
+
 fn target(req: &Req) -> Result<&str, Fail> {
     match req.target_id.as_deref() {
         Some(t) if !t.is_empty() => Ok(t),
@@ -202,51 +295,48 @@ pub async fn api_code(State(state): State<Arc<AppState>>, Json(req): Json<Req>) 
 }
 
 pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
-    run(&state, &req, |c, me| {
-        let q: String = req.q.as_deref().unwrap_or("").chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>().trim().to_string();
+    run_read(&state, &req, |c, me| {
+        // 数える前に先頭64文字で切る（長い入力で重くならないように）
+        let q: String = req.q.as_deref().unwrap_or("").chars().take(64).map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>().trim().to_string();
         let n = q.chars().count();
         if n == 0 || n > 16 {
             return no("1〜16文字で入れてください");
         }
-        let mut ids: Vec<String> = Vec::new();
-        // フレンドコードの完全一致を先に
-        if let Some(u) = c.user_of_code(&ranked::normalize_code(&q))? {
-            ids.push(u);
-        }
-        // 表示名の部分一致（大文字小文字は区別しない）。名前の順に並べる
-        let needle = q.to_lowercase();
-        let mut by_name: Vec<(String, String)> = Vec::new();
-        for r in c.accounts.iter().map_err(se)? {
-            let (k, v) = r.map_err(se)?;
-            if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
-                if a.name.to_lowercase().contains(&needle) {
-                    by_name.push((a.name, k.value().to_string()));
-                }
-            }
-        }
-        by_name.sort();
-        ids.extend(by_name.into_iter().map(|(_, id)| id));
         let mine = c.load(me)?;
-        let mut results = Vec::new();
-        for id in ids {
-            if id == me || results.iter().any(|r: &Value| r["userId"] == json!(id)) {
-                continue;
+        let mut results: Vec<Value> = Vec::new();
+        let push = |c: &Reader, id: &str, results: &mut Vec<Value>| -> Result<(), Fail> {
+            // 外すのは自分がブロックした相手だけ（ブロックされた側の検索には出る。申請で断る）
+            if id == me || has(&mine.blocked, id) || results.iter().any(|r| r["userId"] == json!(id)) {
+                return Ok(());
             }
-            if has(&mine.blocked, &id) || has(&c.load(&id)?.blocked, me) {
-                continue;
-            }
-            let request = if has(&mine.outgoing, &id) {
+            let request = if has(&mine.outgoing, id) {
                 "outgoing"
-            } else if has(&mine.incoming, &id) {
+            } else if has(&mine.incoming, id) {
                 "incoming"
             } else {
                 "none"
             };
-            results.push(json!({ "userId": id, "name": c.name_of(&id)?, "isFriend": has(&mine.friends, &id), "request": request }));
-            if results.len() >= MAX_SEARCH {
+            results.push(json!({ "userId": id, "name": c.name_of(id)?, "isFriend": has(&mine.friends, id), "request": request }));
+            Ok(())
+        };
+        // フレンドコードの完全一致を先に
+        if let Some(u) = c.user_of_code(&ranked::normalize_code(&q))? {
+            push(c, &u, &mut results)?;
+        }
+        // 表示名の部分一致（大文字小文字は区別しない）。20件集まるか、SCAN_LIMIT 件見たら打ち切る
+        let needle = q.to_lowercase();
+        for (scanned, r) in c.accounts.iter().map_err(se)?.enumerate() {
+            if results.len() >= MAX_SEARCH || scanned >= SCAN_LIMIT {
                 break;
             }
+            let (k, v) = r.map_err(se)?;
+            if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
+                if a.name.to_lowercase().contains(&needle) {
+                    push(c, k.value(), &mut results)?;
+                }
+            }
         }
+        results.truncate(MAX_SEARCH);
         Ok(json!({ "results": results }))
     })
 }
@@ -316,7 +406,7 @@ pub async fn api_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req
                 return no("フレンドは50人までです");
             }
             if c.load(from)?.friends.len() >= MAX_FRIENDS {
-                return no("相手のフレンドが上限のため、承認できません");
+                return no("承認できませんでした");
             }
             c.make_friends(me, from)?;
             return Ok(json!({ "state": "accepted" }));
@@ -361,12 +451,12 @@ pub async fn api_remove(State(state): State<Arc<AppState>>, Json(req): Json<Req>
     })
 }
 
-fn describe(c: &Ctx, list: &[Entry], at_key: &str) -> Result<Vec<Value>, Fail> {
+fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, Fail> {
     list.iter().map(|e| Ok(json!({ "userId": e.user_id, "name": c.name_of(&e.user_id)?, at_key: e.at }))).collect()
 }
 
 pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
-    run(&state, &req, |c, me| {
+    run_read(&state, &req, |c, me| {
         let r = c.load(me)?;
         Ok(json!({
             "friends": describe(c, &r.friends, "addedAt")?,

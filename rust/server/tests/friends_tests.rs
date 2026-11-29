@@ -263,11 +263,11 @@ async fn block_hides_search_refuses_requests_and_removes_friendship() {
     assert_eq!(lc["outgoing"].as_array().unwrap().len(), 0);
     assert_eq!(ids(&la["blocked"]).len(), 2);
     assert_eq!(lb["blocked"].as_array().unwrap().len(), 0, "ブロックされた側の一覧には出ない");
-    // 検索から消える（双方向）
+    // 検索から消えるのは、自分がブロックした相手だけ。ブロックされた側の検索には出る
     assert_eq!(f(&e, &a, "search", json!({ "q": "Bob" })).await["results"].as_array().unwrap().len(), 0);
-    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 0);
+    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 1);
     let code_a = f(&e, &a, "code", json!({})).await["code"].clone();
-    assert_eq!(f(&e, &b, "search", json!({ "q": code_a })).await["results"].as_array().unwrap().len(), 0, "コードでも出ない");
+    assert_eq!(f(&e, &b, "search", json!({ "q": code_a })).await["results"].as_array().unwrap().len(), 1, "コードでも出る");
     // 申請は断る：ブロックされた側とした側で同じ文
     let r1 = f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
     let r2 = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
@@ -280,7 +280,7 @@ async fn block_hides_search_refuses_requests_and_removes_friendship() {
     // 解除すると、また検索・申請できる
     assert_eq!(f(&e, &a, "unblock", json!({ "targetId": b["userId"] })).await["ok"], true);
     assert_eq!(f(&e, &a, "unblock", json!({ "targetId": b["userId"] })).await["ok"], false, "ブロックしていない");
-    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 1);
+    assert_eq!(f(&e, &a, "search", json!({ "q": "Bob" })).await["results"].as_array().unwrap().len(), 1, "解除すると出る");
     assert_eq!(f(&e, &b, "request", json!({ "targetId": a["userId"] })).await["ok"], true);
     // 自分・存在しない相手はブロックできない
     assert_eq!(f(&e, &a, "block", json!({ "targetId": a["userId"] })).await["ok"], false);
@@ -296,4 +296,96 @@ async fn search_is_capped_at_twenty() {
     }
     let r = f(&e, &me, "search", json!({ "q": "PLAYER" })).await;
     assert_eq!(r["results"].as_array().unwrap().len(), 20, "大文字小文字は区別せず、最大20件");
+}
+
+#[tokio::test]
+async fn mutual_request_with_full_other_side_is_refused_and_keeps_requests() {
+    let e = env("mutual_full");
+    let a = guest(&e, "A").await;
+    let b = guest(&e, "B").await;
+    f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    for i in 0..50 {
+        let o = guest(&e, &format!("O{i}")).await;
+        f(&e, &o, "request", json!({ "targetId": b["userId"] })).await;
+        assert_eq!(f(&e, &b, "respond", json!({ "targetId": o["userId"], "accept": true })).await["ok"], true);
+    }
+    let r = f(&e, &a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!((r["ok"].clone(), r["reason"].clone()), (json!(false), json!("申請を送れませんでした")), "{r}");
+    assert_eq!(ids(&list(&e, &a).await["incoming"]), vec![b["userId"].as_str().unwrap()], "届いていた申請は残る");
+    assert_eq!(ids(&list(&e, &b).await["outgoing"]), vec![a["userId"].as_str().unwrap()]);
+    assert_eq!(list(&e, &a).await["friends"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn accept_when_requester_is_full_does_not_reveal_and_keeps_request() {
+    let e = env("accept_full");
+    let a = guest(&e, "A").await;
+    let x = guest(&e, "X").await;
+    f(&e, &x, "request", json!({ "targetId": a["userId"] })).await;
+    for i in 0..50 {
+        let o = guest(&e, &format!("O{i}")).await;
+        f(&e, &o, "request", json!({ "targetId": x["userId"] })).await;
+        f(&e, &x, "respond", json!({ "targetId": o["userId"], "accept": true })).await;
+    }
+    let r = f(&e, &a, "respond", json!({ "targetId": x["userId"], "accept": true })).await;
+    assert_eq!((r["ok"].clone(), r["reason"].clone()), (json!(false), json!("承認できませんでした")), "{r}");
+    assert_eq!(list(&e, &a).await["incoming"].as_array().unwrap().len(), 1);
+    assert_eq!(list(&e, &a).await["friends"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn block_limit_is_two_hundred() {
+    let e = env("block_limit");
+    let me = guest(&e, "Me").await;
+    for i in 0..201 {
+        let o = guest(&e, &format!("B{i}")).await;
+        let r = f(&e, &me, "block", json!({ "targetId": o["userId"] })).await;
+        assert_eq!(r["ok"], i < 200, "{i}: {r}");
+        if i == 200 {
+            assert_eq!(r["reason"], "ブロックは200人までです");
+        }
+    }
+    assert_eq!(list(&e, &me).await["blocked"].as_array().unwrap().len(), 200);
+}
+
+#[tokio::test]
+async fn blocking_the_receiver_clears_my_outgoing_request() {
+    let e = env("block_out");
+    let a = guest(&e, "A").await;
+    let b = guest(&e, "B").await;
+    f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    assert_eq!(f(&e, &b, "block", json!({ "targetId": a["userId"] })).await["ok"], true);
+    assert_eq!(list(&e, &b).await["outgoing"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&e, &a).await["incoming"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn search_results_expose_only_id_name_and_state() {
+    let e = env("keys");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bobby").await;
+    let r = f(&e, &a, "search", json!({ "q": "Bobby" })).await;
+    let mut keys: Vec<&String> = r["results"][0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["isFriend", "name", "request", "userId"]);
+    let text = r.to_string();
+    assert!(!text.contains(b["secret"].as_str().unwrap()) && !text.contains(a["secret"].as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn unknown_target_reason_and_long_inputs_are_refused() {
+    let e = env("inputs");
+    let a = guest(&e, "A").await;
+    let r = f(&e, &a, "request", json!({ "targetId": "g_none" })).await;
+    assert_eq!(r["reason"], "相手が見つかりません");
+    let long = "x".repeat(65);
+    for act in ["request", "respond", "cancel", "remove", "block", "unblock"] {
+        let r = f(&e, &a, act, json!({ "targetId": long, "accept": true })).await;
+        assert_eq!((r["ok"].clone(), r["reason"].clone()), (json!(false), json!("入力が長すぎます")), "{act}");
+    }
+    let r = f(&e, &a, "request", json!({ "code": "A".repeat(33) })).await;
+    assert_eq!(r["reason"], "入力が長すぎます");
+    // q は先頭64文字で切ってから数える（16文字を超えるので断る）
+    let r = f(&e, &a, "search", json!({ "q": "a".repeat(100_000) })).await;
+    assert_eq!(r["ok"], false);
 }
