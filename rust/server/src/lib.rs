@@ -130,6 +130,8 @@ pub struct Room {
     pub ranked: Option<RankedMeta>,
     /// 最後に操作があった時刻（ミリ秒。ランクマッチの放置の判定に使う）
     pub last_action_at: i64,
+    /// 合言葉の部屋で、本人確認つきで入った人（席 → userId）。フレンドの「対戦中」に使う
+    pub users: HashMap<String, String>,
 }
 
 impl Room {
@@ -145,6 +147,7 @@ impl Room {
             ai_rng: Mulberry32::new(777 ^ seq),
             ranked: None,
             last_action_at: 0,
+            users: HashMap::new(),
         }
     }
 
@@ -470,6 +473,33 @@ struct JoinReq {
     name: Option<String>,
     #[serde(default)]
     cpu: Option<bool>,
+    /// 省略できる。ゲストの本人確認（フレンドに「対戦中」と見せるため）。合わなければ、記録しないだけで入れる
+    #[serde(default)]
+    user_id: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+/// 操作がこれだけないと、対戦中とみなさない（放置された部屋がずっと「対戦中」にならないように）
+pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
+
+/// いま対戦中（始まっていて、終わっていなくて、最近操作がある部屋にいる）の userId
+pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
+    let now = (state.clock)();
+    let rooms: Vec<Arc<Mutex<Room>>> = state.rooms.read().unwrap().values().cloned().collect();
+    let mut out = std::collections::HashSet::new();
+    for r in rooms {
+        let room = r.lock().unwrap();
+        let phase = room.game.phase();
+        if phase == "ready" || phase == "gameOver" || now - room.last_action_at > BUSY_IDLE_MS {
+            continue;
+        }
+        out.extend(room.users.values().cloned());
+        if let Some(m) = &room.ranked {
+            out.extend(m.users.iter().map(|(_, u)| u.clone()));
+        }
+    }
+    out
 }
 
 async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) -> impl IntoResponse {
@@ -478,6 +508,12 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
     if pass.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "reason": "合言葉を入力してください" })));
     }
+
+    // 本人確認（任意）。部屋の鍵を持つ前に済ませる
+    let joined_user = match (req.user_id.as_deref(), req.secret.as_deref()) {
+        (Some(u), Some(sec)) if !u.is_empty() => ranked::authenticate(&state, u, sec).ok().map(|a| a.user_id),
+        _ => None,
+    };
 
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap();
@@ -520,8 +556,13 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             room.cpu_seats.push("p2".into());
         }
 
+        if let Some(u) = &joined_user {
+            room.users.insert(seat_id.clone(), u.clone());
+        }
+
         let mut started = false;
         if room.seats.len() >= 2 && room.game.phase() == "ready" {
+            room.touch((state.clock)());
             let evs = room.game.start();
             room.push_events(evs);
             // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
