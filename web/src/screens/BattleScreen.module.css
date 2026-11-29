@@ -328,6 +328,7 @@
 }
 
 .envPill {
+  position: relative;
   padding: 3px 9px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(246, 231, 192, 0.96) 100%);
@@ -336,6 +337,16 @@
   font-size: 11px;
   font-weight: 900;
   cursor: pointer;
+}
+
+/* 盤面の上の場所を取らないよう、見た目は小さいまま押せる範囲だけ44pxに広げる */
+.envPill::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -10px;
+  bottom: -10px;
 }
 
 .envPopover {

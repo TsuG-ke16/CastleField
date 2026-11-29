@@ -1279,7 +1279,7 @@ export function BattleScreen() {
               type="button"
               onClick={markTutorialSeen}
               aria-label="ヒントを閉じる"
-              style={{ background: 'none', border: 'none', fontWeight: 900, fontSize: 14, cursor: 'pointer', padding: '0 4px' }}
+              style={{ background: 'none', border: 'none', fontWeight: 900, fontSize: 14, cursor: 'pointer', padding: '0 4px', minWidth: 44, minHeight: 44, margin: '-12px -6px' }}
             >
               ×
             </button>
@@ -1467,6 +1467,8 @@ export function BattleScreen() {
               onClick={() => setShowStamps((v) => !v)}
               aria-label="スタンプ"
               style={{
+                minWidth: 44,
+                minHeight: 44,
                 background: showStamps
                   ? 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)'
                   : 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
@@ -1485,7 +1487,10 @@ export function BattleScreen() {
             <button
               type="button"
               onClick={() => setHandCollapsed((v) => !v)}
+              aria-label={handCollapsed ? '手札を広げる' : '手札をたたむ'}
               style={{
+                minWidth: 44,
+                minHeight: 44,
                 background: 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
                 color: '#fff6e0',
                 border: '1.5px solid #ffd98a',
@@ -1705,7 +1710,7 @@ export function BattleScreen() {
                   <PaintedIcon name="close" size={16} />
                 </RoundButton>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
                 <GameButton
                   size="sm"
                   variant={muted ? 'normal-stone' : 'selected-royal'}
