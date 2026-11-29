@@ -20,10 +20,10 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 | `/api/friends/respond` | `targetId`、`accept`（true/false。**省略はエラー**） | `state: "accepted"` / `"declined"`。拒否は申請を消すだけ（相手には知らせない。再申請できる） |
 | `/api/friends/cancel` | `targetId` | 自分が出した申請の取り消し |
 | `/api/friends/remove` | `targetId` | フレンド解除（双方向） |
-| `/api/friends/list` | — | `friends: [{ userId, name, avatar, iconFrame, addedAt }]`、`incoming` / `outgoing: [{ …, requestedAt }]`、`blocked: [{ …, blockedAt }]`（解除の画面用に足した）。`avatar` / `iconFrame` はプロフィール（`/api/account/profile`）の値で、設定していなければ `null` |
+| `/api/friends/list` | — | `friends: [{ userId, name, avatar, iconFrame, addedAt, status }]`（`status` は `online` / `offline` / `hidden`）、`incoming` / `outgoing: [{ …, requestedAt }]`、`blocked: [{ …, blockedAt }]`（解除の画面用に足した）。`avatar` / `iconFrame` はプロフィール（`/api/account/profile`）の値で、設定していなければ `null` |
 | `/api/friends/block` | `targetId` | ブロック。二人のフレンド・どちら向きの申請も消える。すでにブロック中でも ok |
 | `/api/friends/unblock` | `targetId` | ブロック解除（していなければ断る） |
-| `/api/friends/settings` | `settings`（省略できる）：`{ acceptRequests?, searchable? }`（真偽値） | `settings: { acceptRequests, searchable }`（変えたあとの値。省略なら読むだけ）。知らないキー・真偽値でない値は「設定が正しくありません」で、何も変えない。`list` の返事にも `settings` が入る |
+| `/api/friends/settings` | `settings`（省略できる）：`{ acceptRequests?, searchable?, acceptInvites?, showOnline? }`（真偽値） | `settings: { acceptRequests, searchable, acceptInvites, showOnline }`（変えたあとの値。省略なら読むだけ）。知らないキー・真偽値でない値は「設定が正しくありません」で、何も変えない。`list` の返事にも `settings` が入る |
 
 フレンドコードは10文字。文字は引き継ぎコードと同じ（0・O・1・I を使わない32文字。`ranked::new_code`）。**引き継ぎコードとは別の表**に持ち、使っても消えない。入力は小文字・ハイフン混じりでもよい。
 
@@ -45,12 +45,24 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 
 入力の長さ：`targetId` は64文字、`code` は32文字まで（超えたら ok:false）。`q` は先頭64文字で切ってから数える（16文字を超えたら断る）。保存した記録が壊れていたら、空として上書きせず 500 で止める。
 
+| `/api/friends/invite` | `targetId`（フレンドだけ） | `inviteId`、`passphrase`（合言葉）、`expiresAt`。招いた人は、この合言葉で `/api/join` に入って待つ |
+| `/api/friends/invites` | — | `invites: [{ inviteId, userId, name, avatar, iconFrame, at, expiresAt }]`（自分に届いている招待。新しい順。合言葉は入れない） |
+| `/api/friends/inviteRespond` | `inviteId`、`accept`（省略はエラー） | `state: "accepted"` と `passphrase`／`state: "declined"`。招待は1回きり |
+
+## オンライン状態と招待（旧 Node 版を移した。メモリだけ）
+
+- **オンライン**：`list` か `invites` を呼んでから75秒以内なら `online`。相手が「オンライン状態を見せる」を OFF にしていれば `hidden`。**対戦中（`in_match`）はまだない**（合言葉の部屋はアカウントとつながっていないため）
+- **招待**：フレンドにだけ送れる。サーバーが合言葉（`f-` ＋20文字。推測できない）を決め、招いた人と、承認した人にだけ渡す。2分で消える。同じ相手への古い招待は置きかえる。1分に6回まで（「招待が多すぎます。少し待ってください」）。フレンドでない・「招待を受けない」相手は、同じ文「このフレンドは招待できません」で断る。解除・ブロックしたあとは、届いていた招待も出ない・承認できない
+- 招待もオンライン状態も、サーバーを起動し直すと消える
+- 画面：フレンドの行に「招待」ボタンと、オンラインの緑の点。押すとバトルのタブへ移り、「○○さんを招待しました（2分間有効）。「出陣する！」で入室できます」の帯が出る（合言葉対戦の準備をした状態）。招かれた人には、**どの画面にいても**上に「○○さんから対戦の招待が届きました［参加する］［断る］」が出る（`web/src/screens/FriendInviteToast.tsx`。サーバーに記録のある端末だけ15秒ごとに読む。対戦中・裏にあるときは読まない）。参加するとバトルのタブで同じ帯が出る。フレンド画面は開いている間20秒ごとに読み直す
+
 ## 受け取りの設定（旧 Node 版の `/api/social/settings` のうち2つ）
 
 - **`acceptRequests`**（初期値 true）：false なら、届く申請を「申請を送れませんでした」で断る（ブロック・上限と同じ文。断られた理由は相手に分からない）。ただし**自分が申請した相手から申請が来たとき**は、承認と同じなので成立させる（Node 版は断っていた）。すでに届いている申請は消さない
 - **`searchable`**（初期値 true）：false なら名前検索に出ない。フレンドコードの検索・コードでの申請では見つかる（Node 版と同じ）
 - 保存はフレンドの記録（`friends` 表）の中。前からある記録は、どちらも true として読む
-- 招待を受けない・オンライン状態の公開は、招待・オンライン状態がまだないので入れていない
+- **`acceptInvites`**（初期値 true）：false なら対戦の招待を受けない
+- **`showOnline`**（初期値 true）：false ならフレンドには `hidden`（画面は「状態は非公開」）
 
 ## ブロックの扱い
 
@@ -69,7 +81,7 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 | 検索 | 2〜16文字・前方一致・フレンドコードは8文字 | 1〜16文字・部分一致・コードは10文字 |
 | 拒否 | `declined` として残し、24時間は再申請できない | 申請を消すだけ。すぐ再申請できる |
 | 回数制限（検索1分20回・申請1時間10回） | あり（DB に記録） | あり（メモリだけ） |
-| 申請を受けない設定・検索に出ない設定 | あり | あり（招待・オンライン状態の設定はない） |
+| 受けない設定（申請・招待・オンライン状態・検索） | あり | あり |
 | 取り消す申請がない・解除済みの相手 | ok のまま | `ok: false` と理由 |
 
 ## 注意（将来のために）
@@ -91,11 +103,15 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 
 ## まだやっていないこと
 
-- フレンドへの招待・観戦・パーティー・オンライン状態
+- 観戦・パーティー、オンライン状態の「対戦中」
 - 公開設定 `friends`（`docs/accounts.md`）の反映（プロフィールの公開範囲をフレンドにだけ見せる）
 - 表示名の索引（今は全アカウントを順に見る。5000件で打ち切り）
 - 偽アカウントで受信待ちを埋められる問題の対策（1人1時間10件の制限で遅くはなったが、ゲストを作り直せば続けられる）
 
 ## テスト
 
-`rust/server/tests/friends_tests.rs`：コード発行（再発行で同じ・文字集合）、検索→申請→承認→一覧→解除、コードで申請、相互申請の即成立、自分・重複・存在しない相手・誤った secret、拒否・取り消し、フレンド50人・受信50件・送信20件の上限（上限で承認に失敗しても申請が残る）、ブロック（検索除外・申請拒否・フレンド解除・同じ文）、検索20件、検索・申請の回数制限（時計を進めると戻る）、一覧にアバターが出る、受け取りの設定（申請を断る・名前検索に出ない・コードでは見つかる・自分が申請した相手からは成立）。
+`rust/server/tests/friends_tests.rs`：コード発行（再発行で同じ・文字集合）、検索→申請→承認→一覧→解除、コードで申請、相互申請の即成立、自分・重複・存在しない相手・誤った secret、拒否・取り消し、フレンド50人・受信50件・送信20件の上限（上限で承認に失敗しても申請が残る）、ブロック（検索除外・申請拒否・フレンド解除・同じ文）、検索20件、検索・申請の回数制限（時計を進めると戻る）、一覧にアバターが出る、受け取りの設定（申請を断る・名前検索に出ない・コードでは見つかる・自分が申請した相手からは成立）、オンライン状態（75秒・非公開）、招待（承認で同じ合言葉・1回きり・他人は返事できない・2分で消える・置きかえ・断る・受けない設定・解除後は消える・1分6回）。
+
+## 一緒に直したこと
+
+- **合言葉対戦で、先に入った人が「対戦相手を待っています」のまま進まなかった**：2人目が入って試合が始まっても、サーバーは先に入っていた人に新しい盤面（state）を送っていなかった（イベントだけ届き、画面は「始まる前」の盤面のまま）。始まったときに `push_sync` で全員に盤面を送るようにした（`rust/server/src/lib.rs` の `api_join`）。テスト：`tests/online_tests.rs` の `first_player_receives_started_state_when_second_joins`（直す前は落ちることを確かめた）

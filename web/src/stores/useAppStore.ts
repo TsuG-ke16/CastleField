@@ -252,6 +252,11 @@ interface AppStoreState {
   setAvatarCardType: (cardType: string) => void;
   setEngineMode: (engineMode: EngineMode) => void;
   setOnlinePassphrase: (passphrase: string) => void;
+  /** 招待された部屋（URL の ?room= かフレンドの招待）。バトルのタブに「準備OK」の帯を出す */
+  invitedRoom: { passphrase: string; label: string } | null;
+  setInvitedRoom: (room: { passphrase: string; label: string } | null) => void;
+  /** 合言葉対戦の準備をしてバトルのタブへ（フレンドの招待で使う） */
+  prepareFriendRoom: (passphrase: string, label: string) => void;
   setOnlineServerUrl: (url: string) => void;
   setSelectedDeckId: (deckId: string) => void;
   setSelectedStageId: (stageId: string) => void;
@@ -324,6 +329,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     avatarCardType: initial.avatarCardType ?? 'infantry',
     engineMode: initial.engineMode ?? 'rust-wasm',
     onlinePassphrase: '',
+    invitedRoom: null,
     onlineServerUrl: '',
     selectedDeckId: initial.selectedDeckId ?? 'costBalance',
     selectedStageId: initial.selectedStageId ?? 'meadow',
@@ -447,6 +453,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       savePatch({ engineMode });
     },
     setOnlinePassphrase: (onlinePassphrase) => set({ onlinePassphrase }),
+    setInvitedRoom: (invitedRoom) => set({ invitedRoom }),
+    prepareFriendRoom: (passphrase, label) => {
+      soundManager.play('tap');
+      set({ playMode: 'casual', onlinePassphrase: passphrase, invitedRoom: { passphrase, label }, tab: 'battle' });
+    },
     setOnlineServerUrl: (onlineServerUrl) => set({ onlineServerUrl }),
     setSelectedDeckId: (selectedDeckId) => {
       soundManager.play('tap');

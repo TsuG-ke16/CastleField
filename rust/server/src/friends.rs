@@ -36,6 +36,44 @@ pub const SEARCH_PER_MINUTE: usize = 20;
 /// 新しい申請（返事待ちになるもの）は1時間に10件まで（旧 Node 版と同じ。即成立・断られた申請は数えない）
 pub const REQUESTS_PER_HOUR: usize = 10;
 
+/// オンラインとみなす時間（最後に一覧・招待を読んでから。画面は開いている間ときどき読む）
+pub const PRESENCE_MS: i64 = 75_000;
+/// 招待の有効期限
+pub const INVITE_TTL_MS: i64 = 2 * 60_000;
+/// 招待は1分に6回まで（旧 Node 版と同じ）
+pub const INVITES_PER_MINUTE: usize = 6;
+
+#[derive(Clone)]
+struct Invite {
+    id: String,
+    from: String,
+    to: String,
+    passphrase: String,
+    at: i64,
+}
+
+/// オンライン状態と招待（メモリだけ。サーバーを起動し直すと消える）
+#[derive(Default)]
+pub struct Live {
+    seen: HashMap<String, i64>,
+    invites: Vec<Invite>,
+}
+
+impl Live {
+    fn touch(&mut self, user: &str, now: i64) {
+        if self.seen.len() > 10_000 {
+            self.seen.retain(|_, &mut t| now - t <= PRESENCE_MS);
+        }
+        self.seen.insert(user.to_string(), now);
+    }
+    fn online(&self, user: &str, now: i64) -> bool {
+        self.seen.get(user).is_some_and(|&t| now - t <= PRESENCE_MS)
+    }
+    fn sweep(&mut self, now: i64) {
+        self.invites.retain(|i| now - i.at <= INVITE_TTL_MS);
+    }
+}
+
 /// 回数の制限（メモリだけ。サーバーを起動し直すと消える）
 #[derive(Default)]
 pub struct RateLimits {
@@ -84,6 +122,12 @@ struct FriendRecord {
     /// 名前検索に出るか（false でもフレンドコードでは見つかる。旧 Node 版と同じ）
     #[serde(default = "yes")]
     searchable: bool,
+    /// 対戦の招待を受けるか
+    #[serde(default = "yes")]
+    accept_invites: bool,
+    /// フレンドにオンライン状態を見せるか
+    #[serde(default = "yes")]
+    show_online: bool,
     #[serde(default)]
     friends: Vec<Entry>,
     /// 届いた申請
@@ -98,13 +142,18 @@ struct FriendRecord {
 
 impl Default for FriendRecord {
     fn default() -> Self {
-        FriendRecord { accept_requests: true, searchable: true, friends: vec![], incoming: vec![], outgoing: vec![], blocked: vec![] }
+        FriendRecord { accept_requests: true, searchable: true, accept_invites: true, show_online: true, friends: vec![], incoming: vec![], outgoing: vec![], blocked: vec![] }
     }
 }
 
 impl FriendRecord {
     fn settings_json(&self) -> Value {
-        json!({ "acceptRequests": self.accept_requests, "searchable": self.searchable })
+        json!({
+            "acceptRequests": self.accept_requests,
+            "searchable": self.searchable,
+            "acceptInvites": self.accept_invites,
+            "showOnline": self.show_online,
+        })
     }
 }
 
@@ -330,11 +379,14 @@ pub struct Req {
     accept: Option<bool>,
     #[serde(default)]
     settings: Option<Value>,
+    #[serde(default)]
+    invite_id: Option<String>,
 }
 
 impl Req {
     fn check(&self) -> Result<(), Fail> {
-        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
+        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN)
+            || self.invite_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
             return no("入力が長すぎます");
         }
         Ok(())
@@ -532,11 +584,33 @@ fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, 
         .collect()
 }
 
+/// フレンドのオンライン状態：online / offline / hidden（相手が見せない設定）
+fn with_status(c: &impl Store, live: &Live, mut list: Vec<Value>, now: i64) -> Result<Vec<Value>, Fail> {
+    for v in list.iter_mut() {
+        let id = v["userId"].as_str().unwrap_or("").to_string();
+        let status = if !c.load(&id)?.show_online {
+            "hidden"
+        } else if live.online(&id, now) {
+            "online"
+        } else {
+            "offline"
+        };
+        v["status"] = json!(status);
+    }
+    Ok(list)
+}
+
 pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
     run_read(&state, &req, |c, me| {
         let r = c.load(me)?;
+        let now = (state.clock)();
+        let friends = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.touch(me, now);
+            with_status(c, &live, describe(c, &r.friends, "addedAt")?, now)?
+        };
         Ok(json!({
-            "friends": describe(c, &r.friends, "addedAt")?,
+            "friends": friends,
             "incoming": describe(c, &r.incoming, "requestedAt")?,
             "outgoing": describe(c, &r.outgoing, "requestedAt")?,
             "blocked": describe(c, &r.blocked, "blockedAt")?,
@@ -598,11 +672,93 @@ pub async fn api_settings(State(state): State<Arc<AppState>>, Json(req): Json<Re
                 match k.as_str() {
                     "acceptRequests" => r.accept_requests = b,
                     "searchable" => r.searchable = b,
+                    "acceptInvites" => r.accept_invites = b,
+                    "showOnline" => r.show_online = b,
                     _ => return no("設定が正しくありません"),
                 }
             }
             c.save(me, &r)?;
         }
         Ok(json!({ "settings": r.settings_json() }))
+    })
+}
+
+/// フレンドを対戦に招く。サーバーが合言葉を決めて返す（招いた人と、承認した人にだけ渡す）。
+/// 招いた人は、その合言葉でふつうの部屋（/api/join）に入って待つ
+pub async fn api_invite(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let to = target(&req)?.to_string();
+        let mine = c.load(me)?;
+        // フレンドでない・招待を受けない相手は同じ文で断る（設定を明かさない）
+        if to == me || !has(&mine.friends, &to) || !c.load(&to)?.accept_invites {
+            return no("このフレンドは招待できません");
+        }
+        let now = (state.clock)();
+        if !state.friend_limits.lock().unwrap().hit(me, "invite", INVITES_PER_MINUTE, 60_000, now) {
+            return no("招待が多すぎます。少し待ってください");
+        }
+        let mut live = state.friend_live.lock().unwrap();
+        live.sweep(now);
+        live.touch(me, now);
+        // 同じ相手への古い招待は置きかえる
+        live.invites.retain(|i| !(i.from == me && i.to == to));
+        let inv = Invite {
+            id: crate::util::random_hex(9),
+            from: me.to_string(),
+            to,
+            passphrase: format!("f-{}{}", ranked::new_code(), ranked::new_code()).to_lowercase(),
+            at: now,
+        };
+        let out = json!({ "inviteId": inv.id, "passphrase": inv.passphrase, "expiresAt": now + INVITE_TTL_MS });
+        live.invites.push(inv);
+        Ok(out)
+    })
+}
+
+/// 自分に届いている招待（新しい順）。呼ぶとオンラインになる（画面はときどき読む）
+pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let now = (state.clock)();
+        let mine = c.load(me)?;
+        let pending: Vec<Invite> = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.sweep(now);
+            live.touch(me, now);
+            live.invites.iter().filter(|i| i.to == me).cloned().collect()
+        };
+        let mut out = Vec::new();
+        // フレンドでなくなった（解除・ブロック）相手からの招待は出さない
+        for i in pending.iter().rev().filter(|i| has(&mine.friends, &i.from)) {
+            let mut v = c.person(&i.from)?;
+            v["inviteId"] = json!(i.id);
+            v["at"] = json!(i.at);
+            v["expiresAt"] = json!(i.at + INVITE_TTL_MS);
+            out.push(v);
+        }
+        Ok(json!({ "invites": out }))
+    })
+}
+
+/// 招待に返事する。承認すると合言葉を返す（その合言葉で /api/join に入る）
+pub async fn api_invite_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let Some(id) = req.invite_id.as_deref().filter(|s| !s.is_empty()) else { return no("招待を指定してください") };
+        let Some(accept) = req.accept else { return no("参加するか断るかを指定してください") };
+        let now = (state.clock)();
+        let inv = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.sweep(now);
+            let Some(pos) = live.invites.iter().position(|i| i.id == id && i.to == me) else {
+                return no("その招待はもうありません");
+            };
+            live.invites.remove(pos)
+        };
+        if !accept {
+            return Ok(json!({ "state": "declined" }));
+        }
+        if !has(&c.load(me)?.friends, &inv.from) {
+            return no("その招待はもうありません");
+        }
+        Ok(json!({ "state": "accepted", "passphrase": inv.passphrase }))
     })
 }
