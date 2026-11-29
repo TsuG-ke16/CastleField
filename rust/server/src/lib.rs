@@ -736,6 +736,8 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
             room.push_events(evs);
             action_to_value(r)
         }
+        // 何も変えずに、今の盤面と seq を返す（つなぎ直すとき、席の鍵がまだ使えるかを確かめる）
+        "getState" => json!({ "ok": true }),
         "stamp" => {
             let sid: String = req.args.first().and_then(|v| v.as_str()).unwrap_or("hello").chars().take(32).collect();
             room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));

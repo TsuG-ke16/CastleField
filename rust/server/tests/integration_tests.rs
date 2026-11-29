@@ -137,9 +137,9 @@ async fn join_play_reconnect_finish_and_reward() {
 
     // 対戦：手番の人がターンを終える（2回）
     let token_of = |pid: &str| if pid == pa { ta.clone() } else { tb.clone() };
-    // 知らない操作（noop）を送ると、何も変えずに今の盤面と seq が返る。手番の人を知るのに使う
+    // getState は何も変えずに今の盤面と seq を返す。手番の人を知るのに使う
     for _ in 0..2 {
-        let cur = post(&s, "/api/action", json!({ "token": ta, "method": "noop" })).await;
+        let cur = post(&s, "/api/action", json!({ "token": ta, "method": "getState" })).await;
         let cur_player = cur["state"]["currentPlayer"].as_str().unwrap().to_string();
         let r = post(&s, "/api/action", json!({ "token": token_of(&cur_player), "method": "endTurn" })).await;
         assert_eq!(r["result"]["ok"], true, "{r}");
@@ -148,7 +148,7 @@ async fn join_play_reconnect_finish_and_reward() {
     let ev = read_until_event(&mut wa, "turnStarted").await;
     last_seq = last_seq.max(ev["seq"].as_u64().unwrap());
     // 届いている分を読み切る（今の seq を知る）
-    let now_seq = post(&s, "/api/action", json!({ "token": ta, "method": "noop" })).await["seq"].as_u64().unwrap();
+    let now_seq = post(&s, "/api/action", json!({ "token": ta, "method": "getState" })).await["seq"].as_u64().unwrap();
     while last_seq < now_seq {
         let msg = tokio::time::timeout(Duration::from_secs(5), wa.next()).await.unwrap().unwrap().unwrap();
         if let Message::Text(t) = msg {
@@ -166,7 +166,7 @@ async fn join_play_reconnect_finish_and_reward() {
     let gone = read_connection_of(&mut wb, &pa).await;
     assert_eq!(gone["event"]["playerId"], json!(pa));
     assert_eq!(gone["event"]["connected"], false);
-    let cur = post(&s, "/api/action", json!({ "token": tb, "method": "noop" })).await;
+    let cur = post(&s, "/api/action", json!({ "token": tb, "method": "getState" })).await;
     let cur_player = cur["state"]["currentPlayer"].as_str().unwrap().to_string();
     let r = post(&s, "/api/action", json!({ "token": token_of(&cur_player), "method": "endTurn" })).await;
     assert_eq!(r["result"]["ok"], true, "{r}");

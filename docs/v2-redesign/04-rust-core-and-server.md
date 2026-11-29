@@ -131,3 +131,11 @@ CLAUDE.md の STEP 4「試合中に相手が抜けたとき」を v2 に入れ�
 - SSE（`/api/stream`）には送らない（v2 の画面は WebSocket だけを使う）
 - テスト：`rust/server/tests/integration_tests.rs`
 
+## ページを読み直したときのつなぎ直し（合言葉の部屋。2026-11-29）
+
+CLAUDE.md の STEP 4「ページを読み直した・閉じて開き直した人は、同じタブなら元の部屋につなぎ直す」を v2 に入れた。
+- 画面は、合言葉の部屋に入ったら席の鍵（`token`・`playerId`・合言葉・サーバー）を `sessionStorage`（`cf2_online_room`。タブごと）に覚える（`web/src/engine/onlineResume.ts`）
+- 起動したとき、覚えた鍵で `/api/action` の `getState`（何も変えずに今の盤面と seq を返す。新しく足した）を呼び、試合が続いていれば、その席にそのままつなぐ（`OnlineEngineAdapter.attach`）。終わっていた・鍵が使えない（サーバーの起動し直しなど）ときは忘れる
+- 自分から出た（「ホームに戻る」「やめる」）・試合が終わったら忘れる（読み直しても入り直さない）
+- ランクマッチのつなぎ直しは、まだ（待合室からの席の鍵の受け取り方が別のため）
+

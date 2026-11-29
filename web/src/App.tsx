@@ -12,6 +12,7 @@ import { GameButton, RoundButton } from './components/ui/GameButton';
 import { FramedAvatar, iconFrameImage } from './components/ui/FramedAvatar';
 import { rankedApi } from './engine/rankedClient';
 import { FriendInviteToast } from './screens/FriendInviteToast';
+import { findResumableRoom } from './engine/onlineResume';
 
 const BattleScreen = lazy(() => import('./screens/BattleScreen').then((m) => ({ default: m.BattleScreen })));
 const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ default: m.DeckScreen })));
@@ -174,6 +175,19 @@ export function App() {
     const t = window.setTimeout(() => setWalletMessage(null), 3200);
     return () => window.clearTimeout(t);
   }, [walletMessage, setWalletMessage]);
+
+  // 同じタブでページを読み直したとき、合言葉の部屋の試合が続いていれば、元の席につなぎ直す
+  const resumeCasualBattle = useAppStore((st) => st.resumeCasualBattle);
+  useEffect(() => {
+    if (loading) return;
+    let alive = true;
+    void findResumableRoom(useAppStore.getState().onlineServerUrl).then((room) => {
+      if (alive && room && !useAppStore.getState().inBattle) resumeCasualBattle(room);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [loading, resumeCasualBattle]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
