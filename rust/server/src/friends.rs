@@ -584,12 +584,14 @@ fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, 
         .collect()
 }
 
-/// フレンドのオンライン状態：online / offline / hidden（相手が見せない設定）
-fn with_status(c: &impl Store, live: &Live, mut list: Vec<Value>, now: i64) -> Result<Vec<Value>, Fail> {
+/// フレンドのオンライン状態：in_match（対戦中）/ online / offline / hidden（相手が見せない設定）
+fn with_status(c: &impl Store, live: &Live, busy: &std::collections::HashSet<String>, mut list: Vec<Value>, now: i64) -> Result<Vec<Value>, Fail> {
     for v in list.iter_mut() {
         let id = v["userId"].as_str().unwrap_or("").to_string();
         let status = if !c.load(&id)?.show_online {
             "hidden"
+        } else if busy.contains(&id) {
+            "in_match"
         } else if live.online(&id, now) {
             "online"
         } else {
@@ -601,13 +603,15 @@ fn with_status(c: &impl Store, live: &Live, mut list: Vec<Value>, now: i64) -> R
 }
 
 pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    // 部屋の鍵は db の鍵より先に、別に取る（鍵の順番をそろえて、止まらないように）
+    let busy = crate::busy_users(&state);
     run_read(&state, &req, |c, me| {
         let r = c.load(me)?;
         let now = (state.clock)();
         let friends = {
             let mut live = state.friend_live.lock().unwrap();
             live.touch(me, now);
-            with_status(c, &live, describe(c, &r.friends, "addedAt")?, now)?
+            with_status(c, &live, &busy, describe(c, &r.friends, "addedAt")?, now)?
         };
         Ok(json!({
             "friends": friends,

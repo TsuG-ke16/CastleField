@@ -1,4 +1,5 @@
 import type { ActionResult, GameEvent, GameState } from './types';
+import { loadIdentity } from './rankedClient';
 
 export interface JoinRoomResponse {
   ok: boolean;
@@ -38,6 +39,8 @@ export async function joinOnlineRoom(
   options: { name?: string; cpu?: boolean; serverUrl?: string } = {}
 ): Promise<JoinRoomResponse> {
   const base = normalizeBaseUrl(options.serverUrl);
+  // サーバーにゲストの記録があれば添える（フレンドに「対戦中」と見せるため）。なければ黙って作らない
+  const id = loadIdentity(options.serverUrl);
   const res = await fetch(`${base}/api/join`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -45,6 +48,7 @@ export async function joinOnlineRoom(
       passphrase,
       name: options.name || 'プレイヤー',
       cpu: Boolean(options.cpu),
+      ...(id ? { userId: id.userId, secret: id.secret } : {}),
     }),
   });
   return (await res.json()) as JoinRoomResponse;

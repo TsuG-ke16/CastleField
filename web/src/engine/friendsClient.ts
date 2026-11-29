@@ -39,7 +39,7 @@ export interface FriendSettings {
 }
 
 /** フレンドのオンライン状態。hidden は相手が見せない設定 */
-export type FriendStatus = 'online' | 'offline' | 'hidden';
+export type FriendStatus = 'in_match' | 'online' | 'offline' | 'hidden';
 
 export interface FriendInvite {
   inviteId: string;

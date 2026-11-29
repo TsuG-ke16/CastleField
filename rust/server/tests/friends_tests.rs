@@ -587,3 +587,28 @@ async fn invites_are_limited_to_six_per_minute() {
     e.advance(60_000);
     assert_eq!(f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await["ok"], true);
 }
+
+#[tokio::test]
+async fn friend_in_a_started_room_is_in_match() {
+    let e = env("inmatch");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    befriend(&e, &a, &b).await;
+    // B は本人確認つきで入る。まだ相手がいない（始まっていない）うちは対戦中ではない
+    let j = post(&e, "/api/join", with(&b, json!({ "passphrase": "friend-room", "name": "Bob" }))).await;
+    assert_eq!(j["ok"], true, "{j}");
+    list(&e, &b).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "online");
+    // 本人確認のない人・鍵の違う人も入れる（記録しないだけ）
+    let j2 = post(&e, "/api/join", json!({ "passphrase": "friend-room", "name": "X", "userId": a["userId"], "secret": "wrong" })).await;
+    assert_eq!(j2["started"], true, "{j2}");
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "in_match");
+    assert_eq!(list(&e, &b).await["friends"][0]["status"], "online", "鍵の違う A は対戦中にしない");
+    // 見せない設定なら hidden のまま
+    f(&e, &b, "settings", json!({ "settings": { "showOnline": false } })).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "hidden");
+    f(&e, &b, "settings", json!({ "settings": { "showOnline": true } })).await;
+    // 10分操作がなければ、対戦中とみなさない
+    e.advance(10 * 60_000 + 1);
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
+}

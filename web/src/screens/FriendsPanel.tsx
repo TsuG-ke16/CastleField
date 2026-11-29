@@ -107,6 +107,7 @@ function Row({ who, sub, online, children }: { who: Person; sub?: string; online
 }
 
 function statusLabel(status?: string): string | undefined {
+  if (status === 'in_match') return '対戦中';
   if (status === 'online') return 'オンライン';
   if (status === 'hidden') return '状態は非公開';
   return undefined;
@@ -433,7 +434,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div style={mutedStyle}>まだフレンドがいません。コードを教え合うか、名前で探して申請しましょう。</div>
         ) : (
           list.friends.map((e) => (
-            <Row key={e.userId} who={e} sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)} online={e.status === 'online'}>
+            <Row key={e.userId} who={e} sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)} online={e.status === 'online' || e.status === 'in_match'}>
               <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => inviteFriend(e)}>
                 招待
               </GameButton>
