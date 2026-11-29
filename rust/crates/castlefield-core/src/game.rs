@@ -90,7 +90,8 @@ pub struct Game {
     next_card_seq: u32,
     next_soldier_seq: u32,
     next_monster_seq: u32,
-    monster_cooldown: u32,
+    /// 2人の間（道の組）ごとの、次に魔物が出てよい周回の手前（JS の monsterCooldown：round + monsterCooldownRounds + 1。これより後の周回で出る）
+    monster_cooldown: BTreeMap<String, u32>,
     mulligan_done: Vec<String>,
     /// 兵士が城に着いて防御を聞いているあいだ、まだ動いていない兵士（進軍する人・兵士の順）。返事のあとで続きを進める（JS の advanceSoldiers(player, queue)）
     march_resume: Option<(String, Vec<String>)>,
@@ -271,7 +272,7 @@ impl Game {
             next_card_seq,
             next_soldier_seq: 0,
             next_monster_seq: 0,
-            monster_cooldown: 0,
+            monster_cooldown: BTreeMap::new(),
             mulligan_done: Vec::new(),
             march_resume: None,
             events: Vec::new(),
@@ -1748,14 +1749,21 @@ impl Game {
                 });
             }
             "redrawHand" => {
-                let cnt = self.players[pid].hand.len();
-                let removed: Vec<String> = self.players.get_mut(pid).unwrap().hand.drain(..).map(|h| h.card_type).collect();
-                if self.config.rules.deck_mode == "shared" {
-                    self.shared_discard.extend(removed);
-                } else {
-                    self.players.get_mut(pid).unwrap().discard.extend(removed);
+                // 先に同じ枚数を引いてから、元の手札を捨てる（捨てたカードをすぐ引き戻さないように。JS と同じ）
+                let old: Vec<HandCard> = self.players[pid].hand.clone();
+                self.draw_cards(pid, old.len());
+                let old_ids: Vec<String> = old.iter().map(|h| h.card_id.clone()).collect();
+                self.players.get_mut(pid).unwrap().hand.retain(|h| !old_ids.contains(&h.card_id));
+                for h in old {
+                    let gone = self.config.cards.get(&h.card_type).is_some_and(|d| d.monster.is_some());
+                    match (self.config.rules.deck_mode == "shared", gone) {
+                        (true, false) => self.shared_discard.push(h.card_type),
+                        (true, true) => self.shared_exhausted.push(h.card_type),
+                        (false, false) => self.players.get_mut(pid).unwrap().discard.push(h.card_type),
+                        (false, true) => self.players.get_mut(pid).unwrap().exhausted.push(h.card_type),
+                    }
                 }
-                self.draw_cards(pid, cnt);
+                self.events.push(GameEvent::CardDiscarded { player_id: pid.into(), card_ids: old_ids });
             }
             "stealCard" => {
                 let count = def.amount.unwrap_or(1) as usize;
@@ -1977,12 +1985,31 @@ impl Game {
                 p.armor = (p.armor + add).min(max_a);
             }
             "healCastleOrMp" => {
+                // スライム：城HPか MP のどちらかをランダムに回復（満タンの方は選ばない。片方だけなら乱数を使わない。JS と同じ）
                 let amt = def.amount.unwrap_or(5);
-                if self.players[pid].castle_hp < self.players[pid].castle_max_hp {
+                let p = &self.players[pid];
+                let mut options = Vec::new();
+                if p.castle_hp < p.castle_max_hp {
+                    options.push("hp");
+                }
+                if self.config.rules.max_mp > 0 && p.mp < p.max_mp {
+                    options.push("mp");
+                }
+                let pick = match options.len() {
+                    0 => "hp",
+                    1 => options[0],
+                    n => options[self.rng.next_usize(n)],
+                };
+                if pick == "hp" {
                     self.heal_castle(pid, amt);
                 } else {
                     let p = self.players.get_mut(pid).unwrap();
+                    let before = p.mp;
                     p.mp = (p.mp + amt).min(p.max_mp);
+                    let (delta, mp) = (p.mp - before, p.mp);
+                    if delta != 0 {
+                        self.events.push(GameEvent::MpChanged { player_id: pid.into(), delta, mp, reason: "card".into() });
+                    }
                 }
             }
             "damageCastleAndHeal" => {
@@ -2192,11 +2219,24 @@ impl Game {
                 }
             }
             if let Some(mid) = monster {
-                if self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid) {
-                    let atk = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned().map(|x| self.attack_of(pid, &x)).unwrap_or(0);
-                    let mon_atk = self.monsters.iter().find(|m| m.monster_id == mid).map(|m| m.attack).unwrap_or(0);
-                    self.damage_monster(&mid, atk, pid);
-                    self.damage_soldier(pid, &sid, mon_atk, "fight");
+                // 魔物と戦う（JS の fightMonster）：お互いに同時に与える（属性も効く）。魔物を倒すのは、兵士が受けたあと
+                if let Some(me) = self.players[pid].soldiers.iter().find(|x| x.soldier_id == sid).cloned() {
+                    if let Some(mon) = self.monsters.iter().find(|m| m.monster_id == mid).cloned() {
+                        let square = self.to_road_square(pid, &me.road_id, me.position);
+                        self.events.push(GameEvent::MonsterClashed {
+                            player_id: pid.into(),
+                            soldier_id: sid.clone(),
+                            monster_id: mid.clone(),
+                            road_id: me.road_id.clone(),
+                            square,
+                        });
+                        let to_monster = self.attack_of(pid, &me) + self.element_bonus(me.element.as_deref(), mon.element.as_deref());
+                        let to_soldier = mon.attack + self.element_bonus(mon.element.as_deref(), me.element.as_deref());
+                        self.damage_monster_only(&mid, to_monster);
+                        self.damage_soldier_keep(pid, &sid, to_soldier, "fight");
+                        self.defeat_monster_if_dead(&mid, pid);
+                        self.remove_if_dead(pid, &sid);
+                    }
                 }
                 continue;
             }
@@ -2366,7 +2406,8 @@ impl Game {
             .find(|m| m.road_id == s.road_id && in_range(to_pos(m.square)))
             .map(|m| m.monster_id.clone())
         {
-            let amount = self.attack_of(pid, s);
+            let mon_el = self.monsters.iter().find(|m| m.monster_id == mid).and_then(|m| m.element.clone());
+            let amount = self.attack_of(pid, s) + self.element_bonus(s.element.as_deref(), mon_el.as_deref());
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
@@ -2518,9 +2559,28 @@ impl Game {
         }
     }
 
+    /// 兵士にダメージ（倒れたらすぐ消す）
     fn damage_soldier(&mut self, pid: &str, sid: &str, amount: i32, cause: &str) {
+        self.damage_soldier_keep(pid, sid, amount, cause);
+        self.remove_if_dead(pid, sid);
+    }
+
+    /// HPが0以下なら消す（soldierDestroyed "killed"）
+    fn remove_if_dead(&mut self, pid: &str, sid: &str) {
+        let dead = self.players[pid].soldiers.iter().any(|x| x.soldier_id == sid && x.hp <= 0);
+        if dead {
+            self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
+            self.events.push(GameEvent::SoldierDestroyed {
+                player_id: pid.into(),
+                soldier_id: sid.into(),
+                reason: "killed".into(),
+            });
+        }
+    }
+
+    /// 兵士にダメージだけ与える（盾が先に受ける・土の精霊で軽く。消すのは remove_if_dead）
+    fn damage_soldier_keep(&mut self, pid: &str, sid: &str, amount: i32, cause: &str) {
         let amount = self.earth_reduce(pid, amount);
-        let mut died = false;
         if let Some(s) = self.players.get_mut(pid).unwrap().soldiers.iter_mut().find(|x| x.soldier_id == sid) {
             let blocked = s.shield.min(amount);
             s.shield -= blocked;
@@ -2535,81 +2595,114 @@ impl Game {
                 cause: cause.into(),
                 blocked,
             });
-            if s.hp <= 0 {
-                died = true;
-            }
-        }
-        if died {
-            self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
-            self.events.push(GameEvent::SoldierDestroyed {
-                player_id: pid.into(),
-                soldier_id: sid.into(),
-                reason: "killed".into(),
-            });
         }
     }
 
+    /// 魔物にダメージを与えて、0になったら倒す（魔法・射撃。兵士との戦いは damage_monster_only → 兵士の受けるダメージ → defeat_monster_if_dead の順）
     fn damage_monster(&mut self, mid: &str, amount: i32, killer_pid: &str) {
-        let mut reward_info = None;
+        self.damage_monster_only(mid, amount);
+        self.defeat_monster_if_dead(mid, killer_pid);
+    }
+
+    fn damage_monster_only(&mut self, mid: &str, amount: i32) {
         if let Some(m) = self.monsters.iter_mut().find(|x| x.monster_id == mid) {
-            m.hp -= amount;
-            let hp = m.hp.max(0);
-            self.events.push(GameEvent::MonsterDamaged {
-                monster_id: mid.into(),
-                amount,
-                hp,
-            });
-            if m.hp <= 0 {
-                reward_info = Some((m.monster_type.clone(), m.reward));
-            }
-        }
-        if let Some((mtype, reward)) = reward_info {
-            self.monsters.retain(|x| x.monster_id != mid);
-            self.monster_cooldown = self.config.rules.monster_cooldown_rounds;
-            let p = self.players.get_mut(killer_pid).unwrap();
-            p.coins += reward;
-            let coins = p.coins;
-            let beast_key = format!("beast_{mtype}");
-            if self.config.cards.contains_key(&beast_key) {
-                self.next_card_seq += 1;
-                p.hand.push(HandCard {
-                    card_id: format!("c{:02}", self.next_card_seq),
-                    card_type: beast_key,
-                });
-            }
-            self.events.push(GameEvent::MonsterDefeated {
-                monster_id: mid.into(),
-                player_id: killer_pid.into(),
-                reward,
-            });
-            self.events.push(GameEvent::CoinsChanged {
-                player_id: killer_pid.into(),
-                delta: reward,
-                coins,
-                reason: "reward".into(),
-            });
+            m.hp = (m.hp - amount).max(0);
+            self.events.push(GameEvent::MonsterDamaged { monster_id: mid.into(), amount, hp: m.hp });
         }
     }
 
-    fn tick_monsters(&mut self) {
-        let mut attacks = Vec::new();
-        for m in &mut self.monsters {
-            if m.attack_in <= 1 {
-                m.attack_in = m.attack_every.max(1);
-                attacks.push((m.monster_id.clone(), m.road_id.clone(), m.castle_attack));
-            } else {
-                m.attack_in -= 1;
+    /// 魔物のHPが0なら倒す（JS の defeatMonsterIfDead）：しばらくその2人の間には出ない。ごほうび（ラッキーなら1つ上のレアリティ）のカードと、
+    /// 魔物のカード（cards.json の monster がその魔物のカード）が、とどめを刺した人の手札に入る
+    fn defeat_monster_if_dead(&mut self, mid: &str, killer_pid: &str) {
+        let Some(i) = self.monsters.iter().position(|m| m.monster_id == mid && m.hp <= 0) else {
+            return;
+        };
+        let m = self.monsters.remove(i);
+        if let Some(road) = self.roads.iter().find(|r| r.road_id == m.road_id) {
+            let pair = Self::pair_id(road);
+            self.monster_cooldown.insert(pair, self.round + self.config.rules.monster_cooldown_rounds + 1);
+        }
+        let base = m.reward_rarity.clone();
+        let mut reward_rarity = base.clone();
+        let mut lucky = false;
+        let chance = self.config.rules.reward_lucky_chance;
+        if let Some(b) = &base {
+            if self.config.rarities.is_some() && chance > 0.0 {
+                if let Some(next) = self.next_rarity_with_cards(b) {
+                    if self.rng.next_f64() < chance {
+                        reward_rarity = Some(next);
+                        lucky = true;
+                    }
+                }
             }
         }
-        for (mid, rid, dmg) in attacks {
+        let piece_type = self.config.cards.iter().find(|(_, d)| d.monster.as_deref() == Some(m.monster_type.as_str())).map(|(k, _)| k.clone());
+        self.events.push(GameEvent::MonsterDefeated {
+            monster_id: mid.into(),
+            player_id: killer_pid.into(),
+            reward: m.reward,
+            reward_rarity: reward_rarity.clone(),
+            base_rarity: base,
+            lucky,
+            piece_type: piece_type.clone(),
+        });
+        if let Some(pt) = piece_type {
+            self.give_card(killer_pid, pt);
+        }
+        if m.reward > 0 {
+            let p = self.players.get_mut(killer_pid).unwrap();
+            p.coins += m.reward;
+            let coins = p.coins;
+            self.events.push(GameEvent::CoinsChanged { player_id: killer_pid.into(), delta: m.reward, coins, reason: "reward".into() });
+        }
+        if let Some(r) = reward_rarity {
+            if let Some(t) = self.sample_type_of_rarity(&r) {
+                self.give_card(killer_pid, t);
+            }
+        }
+    }
+
+    /// 山札を通さずに1枚手札に入れる（cardDrawn を出す）
+    fn give_card(&mut self, pid: &str, card_type: String) {
+        self.next_card_seq += 1;
+        let cid = format!("c{:02}", self.next_card_seq);
+        self.players.get_mut(pid).unwrap().hand.push(HandCard { card_id: cid.clone(), card_type });
+        self.events.push(GameEvent::CardDrawn { player_id: pid.into(), card_ids: vec![cid] });
+    }
+
+    /// 戦いのダメージ：攻撃力 ＋ 属性が強ければ elementBonus（JS の fightDamage。ステージ・天候の上乗せはまだ）
+    fn element_bonus(&self, a: Option<&str>, b: Option<&str>) -> i32 {
+        match (a, b) {
+            (Some(x), Some(y)) if beats_element(x, y) => self.config.rules.element_bonus,
+            _ => 0,
+        }
+    }
+
+    /// 放置された魔物は attackEvery 周ごとに、道の両はしのどちらか1つの城を攻める（城壁は効かない。castleDamaged は出さない。JS の monstersAttackCastles）。
+    /// ダメージは攻めるたびに growth ずつ重くなり、夜は nightMonsterAttack が乗る
+    fn tick_monsters(&mut self) {
+        let ids: Vec<String> = self.monsters.iter().map(|m| m.monster_id.clone()).collect();
+        for mid in ids {
+            let Some(i) = self.monsters.iter().position(|m| m.monster_id == mid) else { continue };
+            let m = &mut self.monsters[i];
+            m.attack_in = m.attack_in.saturating_sub(1);
+            if m.attack_in > 0 {
+                continue;
+            }
+            m.attack_in = m.attack_every.max(1);
+            let rid = m.road_id.clone();
             let targets = self
                 .roads
                 .iter()
                 .find(|r| r.road_id == rid)
                 .map(|r| r.players.clone())
                 .unwrap_or_else(|| ["p1".into(), "p2".into()]);
-            // 道の両はしのどちらか1つの城（ランダム）。城壁は効かない。castleDamaged は出さない（JS と同じ。前は両方の城を城壁ごしに攻めていた）
             let pid = targets[self.rng.next_usize(2)].clone();
+            let night = if self.time == "night" { self.config.rules.night_monster_attack } else { 0 };
+            let m = &mut self.monsters[i];
+            let dmg = m.next_castle_attack() + night;
+            m.attack_count += 1;
+            m.castle_attack = m.next_castle_attack();
             let p = self.players.get_mut(&pid).unwrap();
             let before = p.castle_hp;
             p.castle_hp = (p.castle_hp - dmg).max(0);
@@ -2628,55 +2721,174 @@ impl Game {
         }
     }
 
+    /// 道の組のID（同じ2人の間のレーンは同じ組。JS の road.pairId）
+    fn pair_id(road: &Road) -> String {
+        format!("{}-{}", road.players[0], road.players[1])
+    }
+
+    /// rarities.json のうち、合成・ラッキーの並び（スペシャルを除く。低い順。JS の chainOrder）
+    fn chain_order(&self) -> Vec<String> {
+        self.config
+            .rarities
+            .as_ref()
+            .map(|r| r.iter().filter(|(_, d)| !d.special).map(|(k, _)| k.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// base の1つ上のレアリティ（そのレアリティのカードがあるものだけ。JS の nextRarityWithCards）
+    fn next_rarity_with_cards(&self, base: &str) -> Option<String> {
+        let order = self.chain_order();
+        let i = order.iter().position(|r| r == base)?;
+        let next = order.get(i + 1)?;
+        self.config
+            .cards
+            .values()
+            .any(|d| d.rarity.as_deref() == Some(next.as_str()) && d.weight.unwrap_or(1.0) > 0.0)
+            .then(|| next.clone())
+    }
+
+    /// そのレアリティのカードを、weight の重みで1枚選ぶ（cards.json の順。JS の sampleTypeOfRarity）
+    fn sample_type_of_rarity(&mut self, rarity: &str) -> Option<String> {
+        let entries: Vec<(String, f64)> = self
+            .config
+            .cards
+            .iter()
+            .filter(|(_, d)| d.rarity.as_deref() == Some(rarity) && d.weight.unwrap_or(1.0) > 0.0)
+            .map(|(k, d)| (k.clone(), d.weight.unwrap_or(1.0)))
+            .collect();
+        let total: f64 = entries.iter().map(|(_, w)| w).sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let mut x = self.rng.next_f64() * total;
+        for (t, w) in &entries {
+            x -= w;
+            if x < 0.0 {
+                return Some(t.clone());
+            }
+        }
+        entries.last().map(|(t, _)| t.clone())
+    }
+
+    /// 魔物の種類の今の出やすさ（後半ほど、ごほうびのレアリティが高い魔物が出やすい。JS の monsterWeight）
+    fn monster_weight(&self, def: &crate::data::MonsterDef) -> f64 {
+        let order = self.chain_order();
+        let rank = def.reward_rarity.as_ref().and_then(|r| order.iter().position(|x| x == r)).unwrap_or(0) as f64;
+        let late = (self.round as f64 - self.config.rules.monster_first_round as f64).max(0.0);
+        def.weight.unwrap_or(1.0) * (1.0 + self.config.rules.monster_late_bias * rank * late)
+    }
+
+    /// 放置された魔物は monsterEvolveEvery 周ごとに育つ（JS の evolveMonsters。魔物の出現の前）
+    fn evolve_monsters(&mut self) {
+        let every = self.config.rules.monster_evolve_every;
+        if every == 0 {
+            return;
+        }
+        let mult = self.config.rules.monster_evolve_multiplier;
+        for i in 0..self.monsters.len() {
+            self.monsters[i].age += 1;
+            if !self.monsters[i].age.is_multiple_of(every) {
+                continue;
+            }
+            let next = match &self.monsters[i].reward_rarity {
+                Some(r) if self.config.rarities.is_some() => self.next_rarity_with_cards(&r.clone()),
+                _ => None,
+            };
+            let m = &mut self.monsters[i];
+            m.evolve(mult, next);
+            self.events.push(GameEvent::MonsterEvolved {
+                monster_id: m.monster_id.clone(),
+                reward_rarity: m.reward_rarity.clone(),
+                hp: m.hp,
+                max_hp: m.max_hp,
+                attack: m.attack,
+                castle_attack: m.castle_attack,
+                count: m.evolve_count,
+            });
+        }
+    }
+
+    /// 周回の始め：魔物を育ててから、魔物がいない2人の間ごとに monsterSpawnChance の確率で1体出す（JS の spawnMonsters）
     fn maybe_spawn_monster(&mut self) {
-        if self.round < self.config.rules.monster_first_round || !self.monsters.is_empty() {
-            return;
-        }
-        if self.monster_cooldown > 0 {
-            self.monster_cooldown -= 1;
-            return;
-        }
-        // 確率が0なら乱数を使わない（JS と同じ。使うと、そのあとの山札の混ぜ方などがずれる）
+        self.evolve_monsters();
         let chance = self.config.rules.monster_spawn_chance;
-        if chance <= 0.0 || self.rng.next_f64() >= chance {
+        // 確率が0なら乱数を使わない（JS と同じ。使うと、そのあとの山札の混ぜ方などがずれる）
+        if self.round < self.config.rules.monster_first_round || chance <= 0.0 {
             return;
         }
-        let Some(monsters) = &self.config.monsters else {
+        let Some(monsters) = self.config.monsters.clone() else {
             return;
         };
-        let keys: Vec<String> = monsters.keys().cloned().collect();
-        if keys.is_empty() || self.roads.is_empty() {
+        if monsters.is_empty() {
             return;
         }
-        let mkey = &keys[self.rng.next_usize(keys.len())];
-        let mdef = &monsters[mkey];
-        let road = &self.roads[self.rng.next_usize(self.roads.len())];
-        let sq = road.length / 2;
-        self.next_monster_seq += 1;
-        let mid = format!("m{:02}", self.next_monster_seq);
-        let mon = Monster {
-            monster_id: mid.clone(),
-            monster_type: mkey.clone(),
-            road_id: road.road_id.clone(),
-            square: sq,
-            hp: mdef.hp,
-            max_hp: mdef.hp,
-            attack: mdef.attack,
-            element: mdef.element.clone(),
-            attack_in: mdef.attack_every.max(1),
-            attack_every: mdef.attack_every.max(1),
-            reward: 2,
-            castle_attack: mdef.castle_attack,
-        };
-        self.events.push(GameEvent::MonsterAppeared {
-            monster_id: mid,
-            monster_type: mkey.clone(),
-            road_id: road.road_id.clone(),
-            square: sq,
-            hp: mdef.hp,
-            attack: mdef.attack,
-        });
-        self.monsters.push(mon);
+        let mut pair_ids: Vec<String> = Vec::new();
+        for r in &self.roads {
+            let id = Self::pair_id(r);
+            if !pair_ids.contains(&id) {
+                pair_ids.push(id);
+            }
+        }
+        for pair in pair_ids {
+            let lanes: Vec<Road> = self.roads.iter().filter(|r| Self::pair_id(r) == pair).cloned().collect();
+            if self.monsters.iter().any(|m| lanes.iter().any(|r| r.road_id == m.road_id)) {
+                continue;
+            }
+            // 魔物を倒したところには、しばらく出ない
+            if self.monster_cooldown.get(&pair).copied().unwrap_or(0) > self.round {
+                continue;
+            }
+            if self.rng.next_f64() >= chance {
+                continue;
+            }
+            let total: f64 = monsters.values().map(|d| self.monster_weight(d)).sum();
+            let mut x = self.rng.next_f64() * total;
+            let mut mkey = monsters.keys().last().cloned().unwrap_or_default();
+            for (k, d) in monsters.iter() {
+                x -= self.monster_weight(d);
+                if x < 0.0 {
+                    mkey = k.clone();
+                    break;
+                }
+            }
+            let mdef = monsters[&mkey].clone();
+            self.next_monster_seq += 1;
+            let mid = format!("m{:02}", self.next_monster_seq);
+            // 出る道はランダム（道が1本のときは乱数を使わない）
+            let road = if lanes.len() == 1 { lanes[0].clone() } else { lanes[self.rng.next_usize(lanes.len())].clone() };
+            let sq = self.config.rules.lane_length / 2;
+            let mut mon = Monster {
+                monster_id: mid.clone(),
+                monster_type: mkey.clone(),
+                road_id: road.road_id.clone(),
+                square: sq,
+                hp: mdef.hp,
+                max_hp: mdef.hp,
+                attack: mdef.attack,
+                element: mdef.element.clone(),
+                attack_in: mdef.attack_every.max(1),
+                attack_every: mdef.attack_every.max(1),
+                reward: mdef.reward.unwrap_or(0),
+                castle_attack: mdef.castle_attack,
+                attack_count: 0,
+                growth: self.config.rules.monster_attack_growth,
+                reward_rarity: mdef.reward_rarity.clone(),
+                evolve_count: 0,
+                age: 0,
+                power: 1.0,
+                base_castle_attack: mdef.castle_attack,
+            };
+            mon.castle_attack = mon.next_castle_attack();
+            self.events.push(GameEvent::MonsterAppeared {
+                monster_id: mid,
+                monster_type: mkey.clone(),
+                road_id: road.road_id.clone(),
+                square: sq,
+                hp: mdef.hp,
+                attack: mdef.attack,
+            });
+            self.monsters.push(mon);
+        }
     }
 
     fn to_road_square(&self, pid: &str, road_id: &str, pos: usize) -> usize {
@@ -2717,47 +2929,30 @@ impl Game {
         }
     }
 
+    /// そのカードを出すのに必要な MP（JS の mpCostOf と同じ）。MP を使わない設定（maxMp 0）・魔物のカードは 0。
+    /// 攻撃の魔法・精霊・攻撃サイコロは、カードの mpCost かレアリティの mpCost。mpAllCards なら、ほかのカードもカードの mpCost（サイコロ・マナ回復は除く）
     fn mp_cost_of(&self, def: &CardDef) -> i32 {
-        if let Some(c) = def.mp_cost {
-            return c;
+        if self.config.rules.max_mp <= 0 || def.monster.is_some() {
+            return 0;
         }
-        if !self.config.rules.mp_all_cards {
-            let eff = def.effect.as_deref().unwrap_or("");
-            let needs_mp = matches!(
-                eff,
-                "damageEnemyCastle"
-                    | "damageEnemySoldiers"
-                    | "poisonEnemy"
-                    | "freezeEnemySoldiers"
-                    | "summonSpirit"
-                    | "chainBlast"
-                    | "ignitionBurst"
-                    | "armorBlast"
-                    | "drainCastle"
-                    | "sacrificeAttack"
-                    | "damageAllSoldiers"
-                    | "pushBackEnemySoldiers"
-                    | "purifyFlare"
-                    | "poisonEnemySoldiers"
-                    | "singleDamage"
-                    | "weakenAttack"
-                    | "randomElementDamage"
-                    | "breathAttack"
-                    | "poisonEnemyCastle"
-                    | "vulnerableCastle"
-                    | "bloodPact"
-                    | "sealMp"
-            );
-            if !needs_mp {
-                return 0;
-            }
+        const MP_EFFECTS: [&str; 22] = [
+            "damageEnemyCastle", "damageEnemySoldiers", "poisonEnemySoldiers", "poisonEnemy", "freezeEnemySoldiers",
+            "pushBackEnemySoldiers", "chainBlast", "singleDamage", "weakenAttack", "randomElementDamage", "ignitionBurst",
+            "armorBlast", "purifyFlare", "summonSpirit", "drainCastle", "sacrificeAttack", "damageAllSoldiers", "breathAttack",
+            "poisonEnemyCastle", "vulnerableCastle", "bloodPact", "sealMp",
+        ];
+        let eff = def.effect.as_deref().unwrap_or("");
+        let attack_dice = eff == "dice" && def.dice.as_deref() == Some("attack");
+        let mp_spell = def.kind == "spell" && (MP_EFFECTS.contains(&eff) || attack_dice);
+        if self.config.rules.mp_all_cards && !mp_spell && eff != "dice" && eff != "gainMp" {
+            return def.mp_cost.unwrap_or(0);
         }
-        if let Some(r) = def.rarity.as_deref().and_then(|rk| self.config.rarities.as_ref()?.get(rk)) {
-            if let Some(cost) = r.mp_cost {
-                return cost;
-            }
+        if !mp_spell {
+            return 0;
         }
-        0
+        def.mp_cost
+            .or_else(|| def.rarity.as_deref().and_then(|rk| self.config.rarities.as_ref()?.get(rk)).and_then(|r| r.mp_cost))
+            .unwrap_or(0)
     }
 
     fn has_usable_defense(&self, pid: &str) -> bool {
