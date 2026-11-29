@@ -128,6 +128,8 @@ export function BattleScreen() {
   const [activeEngine, setActiveEngine] = useState<'rust-wasm' | 'js-legacy' | 'online' | 'factions' | 'classic'>(engineMode);
   const [onlineSeatId, setOnlineSeatId] = useState<'p1' | 'p2'>('p1');
   const [onlineStatus, setOnlineStatus] = useState<OnlineConnStatus | null>(null);
+  /** オンラインで、相手の接続が切れているか（サーバーの seatConnection） */
+  const [opponentAway, setOpponentAway] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
@@ -227,6 +229,7 @@ export function BattleScreen() {
           const online = OnlineEngineAdapter.attach(data, rankedTicket.token, rankedTicket.playerId, rankedTicket.state, {
             serverUrl: onlineServerUrl,
             onStatus: (st) => !cancelled && setOnlineStatus(st),
+            onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
           });
           adapter = online;
           resolvedMode = 'online';
@@ -243,6 +246,7 @@ export function BattleScreen() {
               serverUrl: onlineServerUrl,
               name: playerNameRef.current,
               onStatus: (st) => !cancelled && setOnlineStatus(st),
+              onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
             });
             adapter = online;
             resolvedMode = 'online';
@@ -964,12 +968,22 @@ export function BattleScreen() {
         </div>
       )}
 
+      {activeEngine === 'online' && playMode !== 'ranked' && opponentAway && gameState.phase !== 'gameOver' && gameState.phase !== 'ready' && (
+        <div className={styles.idleClaim} role="status">
+          <span>接続が切れています。戻るのを待っています…</span>
+          {/* 「やめる」は部屋を出てホームへ戻る（勝ち負けはつかない。CLAUDE.md の STEP 4） */}
+          <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
+            やめる
+          </GameButton>
+        </div>
+      )}
+
       {playMode === 'ranked' &&
         gameState.phase !== 'gameOver' &&
         (gameState.phase === 'defend' ? gameState.defense?.defenderId !== activeSide : !myTurn) &&
         idleNow - idleSince >= IDLE_CLAIM_MS && (
           <div className={styles.idleClaim} role="status">
-            <span>相手が動きません</span>
+            <span>{opponentAway ? '相手の接続が切れています' : '相手が動きません'}</span>
             <GameButton
               size="sm"
               variant="selected-royal"

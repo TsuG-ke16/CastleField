@@ -89,6 +89,16 @@ async fn read_until_event(ws: &mut Ws, ty: &str) -> Value {
     }
 }
 
+/// その席の接続の知らせ（seatConnection）が来るまで読む（自分がつないだ知らせなどは飛ばす）
+async fn read_connection_of(ws: &mut Ws, seat: &str) -> Value {
+    loop {
+        let v = read_until_event(ws, "seatConnection").await;
+        if v["event"]["playerId"] == seat {
+            return v;
+        }
+    }
+}
+
 async fn guest(s: &Server, name: &str) -> Value {
     let g = post(s, "/api/account/guest", json!({ "name": name })).await;
     json!({ "userId": g["userId"], "secret": g["secret"] })
@@ -112,6 +122,13 @@ async fn join_play_reconnect_finish_and_reward() {
     assert_eq!(jb["started"], true);
     let tb = jb["token"].as_str().unwrap().to_string();
     let (pa, pb) = (ja["playerId"].as_str().unwrap().to_string(), jb["playerId"].as_str().unwrap().to_string());
+
+    // B もつなぐ。つないだ直後に、席ごとの接続の様子（seatConnections）が届く
+    let mut wb = connect(&s, &tb, 0).await;
+    let (_, _) = read_until_state(&mut wb).await;
+    let conns = read_until_event(&mut wb, "seatConnections").await;
+    assert_eq!(conns["event"]["seats"][&pa], true, "{conns}");
+    assert_eq!(conns["event"]["seats"][&pb], true, "{conns}");
 
     // 先に入っていた A にも、始まったあとの盤面が届く
     let (_, st1) = read_until_state(&mut wa).await;
@@ -145,6 +162,10 @@ async fn join_play_reconnect_finish_and_reward() {
     // 切断：A が接続を閉じている間に、試合が進む
     wa.close(None).await.unwrap();
     drop(wa);
+    // B に「A の接続が切れた」が届く
+    let gone = read_connection_of(&mut wb, &pa).await;
+    assert_eq!(gone["event"]["playerId"], json!(pa));
+    assert_eq!(gone["event"]["connected"], false);
     let cur = post(&s, "/api/action", json!({ "token": tb, "method": "noop" })).await;
     let cur_player = cur["state"]["currentPlayer"].as_str().unwrap().to_string();
     let r = post(&s, "/api/action", json!({ "token": token_of(&cur_player), "method": "endTurn" })).await;
@@ -155,6 +176,9 @@ async fn join_play_reconnect_finish_and_reward() {
     // 再接続：取りこぼしたイベントが、順番どおり・抜けなく届いてから、今の盤面が届く
     let mut wa = connect(&s, &ta, last_seq).await;
     let (missed, st2) = read_until_state(&mut wa).await;
+    // B に「A が戻った」が届く
+    let back = read_connection_of(&mut wb, &pa).await;
+    assert_eq!((back["event"]["playerId"].clone(), back["event"]["connected"].clone()), (json!(pa), json!(true)));
     let seqs: Vec<u64> = missed.iter().map(|m| m["seq"].as_u64().unwrap()).collect();
     assert!(!seqs.is_empty(), "取りこぼしが届く");
     assert_eq!(seqs, ((last_seq + 1)..=seq_after).collect::<Vec<_>>(), "抜けなく順番どおり");
@@ -172,7 +196,6 @@ async fn join_play_reconnect_finish_and_reward() {
     assert_eq!(r["result"]["ok"], true, "{r}");
     let over = read_until_event(&mut wa, "gameOver").await;
     assert_eq!(over["event"]["winner"], json!(pa));
-    let _ = pb;
 
     // 報酬の反映：勝った A・負けた B のお財布に、対戦の報酬が入る
     let before_a = post(&s, "/api/economy/wallet", a.clone()).await["coins"].as_i64().unwrap();
