@@ -127,11 +127,11 @@ fn defense_reflection_blocks_and_reflects_damage() {
     p2_cards.insert("fireball".into(), 10);
     cfg.decks.as_mut().unwrap().insert(
         "testP1".into(),
-        DeckDef { name: "p1".into(), cards: p1_cards, cost_deck: false },
+        DeckDef { name: "p1".into(), cards: p1_cards.into_iter().collect(), cost_deck: false },
     );
     cfg.decks.as_mut().unwrap().insert(
         "testP2".into(),
-        DeckDef { name: "p2".into(), cards: p2_cards, cost_deck: false },
+        DeckDef { name: "p2".into(), cards: p2_cards.into_iter().collect(), cost_deck: false },
     );
     cfg.rules.deck_mode = "own".into();
     cfg.setup.as_mut().unwrap().decks = Some(vec!["testP1".into(), "testP2".into()]);
@@ -163,8 +163,8 @@ fn wall_vs_fireball_config(seed: u32) -> GameConfig {
     let mut p2_cards = BTreeMap::new();
     p2_cards.insert("fireball".into(), 10);
     let decks = cfg.decks.as_mut().unwrap();
-    decks.insert("testP1".into(), DeckDef { name: "p1".into(), cards: p1_cards, cost_deck: false });
-    decks.insert("testP2".into(), DeckDef { name: "p2".into(), cards: p2_cards, cost_deck: false });
+    decks.insert("testP1".into(), DeckDef { name: "p1".into(), cards: p1_cards.into_iter().collect(), cost_deck: false });
+    decks.insert("testP2".into(), DeckDef { name: "p2".into(), cards: p2_cards.into_iter().collect(), cost_deck: false });
     cfg.rules.deck_mode = "own".into();
     cfg.setup.as_mut().unwrap().decks = Some(vec!["testP1".into(), "testP2".into()]);
     cfg

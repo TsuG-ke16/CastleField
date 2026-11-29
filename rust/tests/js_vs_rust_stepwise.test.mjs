@@ -54,15 +54,16 @@ function deckCards(spec) {
   return Object.fromEntries(types.map((t) => [t, Math.floor(30 / types.length)]));
 }
 
-function config(a, b) {
-  const decks = { ...read('decks.json'), dA: { name: 'a', cards: deckCards(a), costDeck: false }, dB: { name: 'b', cards: deckCards(b), costDeck: false } };
+// real：data/decks.json の見本デッキ（コスト制）をそのまま使う（a・b はデッキのID）
+function config(a, b, { seed = 11, real = false } = {}) {
+  const decks = real ? read('decks.json') : { ...read('decks.json'), dA: { name: 'a', cards: deckCards(a), costDeck: false }, dB: { name: 'b', cards: deckCards(b), costDeck: false } };
   return {
     cards: read('cards.json'),
-    rules: { ...read('rules.json'), deckMode: 'own', mulligan: false, monsterSpawnChance: 0, weatherChangeChance: 0, nightChance: 0 },
+    rules: { ...read('rules.json'), deckMode: real ? 'cost' : 'own', mulligan: false, monsterSpawnChance: 0, weatherChangeChance: 0, nightChance: 0 },
     monsters: read('monsters.json'), upgrades: read('upgrades.json'), castles: read('castles.json'), decks,
     rarities: read('rarities.json'), stages: read('stages.json'), weather: read('weather.json'),
-    setup: { stage: 'meadow', firstPlayer: 'p1', castles: ['standard', 'standard'], decks: ['dA', 'dB'] },
-    seed: 11,
+    setup: { stage: 'meadow', firstPlayer: 'p1', castles: ['standard', 'standard'], decks: real ? [a, b] : ['dA', 'dB'] },
+    seed,
   };
 }
 
@@ -75,8 +76,8 @@ const snap = (st, viewer) => ({
 });
 
 /** 同じ手を打ちながら比べ、最初に食い違った手（なければ null）を返す */
-function runPair(a, b, maxSteps = 300) {
-  const cfg = config(a, b);
+function runPair(a, b, maxSteps = 300, opts = {}) {
+  const cfg = config(a, b, opts);
   const js = new Game({ ...cfg, rng: mulberry32(cfg.seed) });
   js.start();
   const [p, l] = (() => {
@@ -162,4 +163,15 @@ for (const [a, b] of PAIRS) {
     const diff = runPair(a, b);
     assert.equal(diff, null, JSON.stringify(diff));
   });
+}
+
+// 見本のデッキ（data/decks.json の書かれた順のまま。Rust も JSON のキーの順を保つ）で、種を変えて最後まで一致する
+const REAL = [['costBalance', 'costAssault'], ['costAssault', 'costFortress'], ['costFortress', 'costBalance']];
+for (const [a, b] of REAL) {
+  for (const seed of [1, 21, 55, 144]) {
+    test(`JS と Rust が1手ずつ一致する：見本デッキ ${a} vs ${b}（種 ${seed}）`, () => {
+      const diff = runPair(a, b, 300, { seed, real: true });
+      assert.equal(diff, null, JSON.stringify(diff));
+    });
+  }
 }
