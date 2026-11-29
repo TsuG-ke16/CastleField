@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { cardTypeToImagePath } from '../engine/dataLoader';
+import { decodeDeckCode, encodeDeckCode } from '../engine/deckCode';
 import { GameCard } from '../components/ui/GameCard';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
@@ -24,24 +25,42 @@ const RARITY_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'legendary', label: 'UR' },
 ];
 
+const ELEM_META: Record<string, { label: string; bg: string; border: string; color: string }> = {
+  fire: { label: '火属性', bg: 'linear-gradient(180deg, #fff3e3 0%, #ffd2a8 100%)', border: '#c95624', color: '#7a2508' },
+  water: { label: '水属性', bg: 'linear-gradient(180deg, #ebf7ff 0%, #b5deff 100%)', border: '#2c68b8', color: '#173e75' },
+  wind: { label: '風属性', bg: 'linear-gradient(180deg, #effef6 0%, #b2ecd0 100%)', border: '#278252', color: '#134d2e' },
+  earth: { label: '土属性', bg: 'linear-gradient(180deg, #fff9ec 0%, #e5c68e 100%)', border: '#8c6028', color: '#4a2e1a' },
+  light: { label: '光属性', bg: 'linear-gradient(180deg, #fffce0 0%, #ffe073 100%)', border: '#b88212', color: '#5a3808' },
+  dark: { label: '闇属性', bg: 'linear-gradient(180deg, #4b3d7d 0%, #261b47 100%)', border: '#8c6ad9', color: '#f3e8ff' },
+};
+
 export function DeckScreen() {
   const {
     data,
     selectedDeckId,
     setSelectedDeckId,
     customDeck,
+    customDecks,
+    activeCustomSlot,
+    selectCustomSlot,
+    renameCustomDeck,
     clonePresetToCustomDeck,
     updateCustomDeckCard,
     resetCustomDeck,
+    importCustomDeck,
     setTab,
   } = useAppStore();
 
   const [subMode, setSubMode] = useState<'deck' | 'catalog'>('deck');
   const [kindFilter, setKindFilter] = useState('all');
   const [rarityFilter, setRarityFilter] = useState('all');
+  const [inDeckOnly, setInDeckOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [inspectType, setInspectType] = useState<string | null>(null);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
+  const [shareOpen, setShareOpen] = useState(false);
+  const [importDraft, setImportDraft] = useState('');
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
 
   const decks = data?.decks || {};
   const cards = data?.cards || {};
@@ -52,8 +71,9 @@ export function DeckScreen() {
   const activeCardsMap: Record<string, number> = isCustom
     ? customDeck
     : (decks[selectedDeckId] || decks[deckKeysList[0]] || { cards: {} }).cards;
+  const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
   const activeDeckName = isCustom
-    ? '★ オリジナルデッキ'
+    ? `★ ${activeCustomName}`
     : (decks[selectedDeckId] || decks[deckKeysList[0]])?.name || 'デッキ';
 
   const cardDeckCost = (typeKey: string): number => {
@@ -66,13 +86,24 @@ export function DeckScreen() {
     let total = 0;
     let totalCost = 0;
     const kinds = { soldier: 0, spell: 0, weapon: 0, defense: 0 };
+    const rarityCounts: Record<string, number> = {
+      common: 0,
+      uncommon: 0,
+      rare: 0,
+      epic: 0,
+      legendary: 0,
+    };
     for (const [k, count] of entries) {
       total += count;
       totalCost += cardDeckCost(k) * count;
       const def = cards[k];
-      if (def && def.kind in kinds) kinds[def.kind] += count;
+      if (def) {
+        if (def.kind in kinds) kinds[def.kind] += count;
+        const rk = def.rarity || 'common';
+        rarityCounts[rk] = (rarityCounts[rk] ?? 0) + count;
+      }
     }
-    return { entries, total, totalCost, kinds };
+    return { entries, total, totalCost, kinds, rarityCounts };
   }, [activeCardsMap, cards, rarities]);
 
   const filteredCatalog = useMemo(() => {
@@ -87,6 +118,11 @@ export function DeckScreen() {
       return true;
     });
   }, [cards, kindFilter, rarityFilter, query]);
+
+  const deckEditorCards = useMemo(() => {
+    if (!inDeckOnly) return filteredCatalog;
+    return filteredCatalog.filter(([key]) => (customDeck[key] ?? 0) > 0);
+  }, [filteredCatalog, inDeckOnly, customDeck]);
 
   const fusionChain = useMemo(() => {
     if (!inspectType || !cards[inspectType]) return [];
@@ -118,6 +154,13 @@ export function DeckScreen() {
 
   return (
     <section className={styles.page} aria-label="デッキと図鑑">
+      <div className={styles.headerRow}>
+        <h1 className={styles.title}>{subMode === 'deck' ? 'デッキ工房' : '王国のカード図鑑'}</h1>
+        <span className={`${styles.headerPill} tabular`}>
+          {subMode === 'deck' ? `${stats.total}枚 ・ コスト ${stats.totalCost}/100` : `全 ${totalCatalogCount} 種`}
+        </span>
+      </div>
+
       <div className={styles.topTabRow}>
         <div style={{ display: 'flex', gap: 6 }}>
           <GameButton
@@ -147,7 +190,7 @@ export function DeckScreen() {
               variant={isCustom ? 'selected-royal' : 'normal-stone'}
               onClick={() => setSelectedDeckId('custom')}
             >
-              ★オリジナル
+              ★ {activeCustomName}
             </GameButton>
             {Object.entries(decks).map(([id, d]) => (
               <GameButton
@@ -161,11 +204,37 @@ export function DeckScreen() {
             ))}
           </div>
 
+          {isCustom && (
+            <div className={styles.slotStrip} aria-label="マイデッキ枠">
+              {customDecks.map((slot, i) => (
+                <GameButton
+                  key={i}
+                  size="sm"
+                  variant={activeCustomSlot === i ? 'selected-royal' : 'normal-stone'}
+                  onClick={() => selectCustomSlot(i)}
+                >
+                  {slot.name || `デッキ${i + 1}`}
+                </GameButton>
+              ))}
+            </div>
+          )}
+
           <div className={styles.layout}>
             <ParchmentSheet className={styles.summaryCol}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 15 }}>{activeDeckName}</strong>
-                <span className="tabular" style={{ fontWeight: 900, fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                {isCustom ? (
+                  <input
+                    type="text"
+                    className={styles.renameInput}
+                    value={activeCustomName}
+                    maxLength={14}
+                    aria-label="デッキ名を変更"
+                    onChange={(e) => renameCustomDeck(activeCustomSlot, e.target.value)}
+                  />
+                ) : (
+                  <strong style={{ fontSize: 15 }}>{activeDeckName}</strong>
+                )}
+                <span className="tabular" style={{ fontWeight: 900, fontSize: 13, flexShrink: 0 }}>
                   {stats.total}枚 / コスト {stats.totalCost}
                 </span>
               </div>
@@ -184,26 +253,56 @@ export function DeckScreen() {
                   </div>
                   <span className="tabular">{stats.totalCost}/100</span>
                 </div>
-                {[
-                  { label: '兵士', val: stats.kinds.soldier, color: '#3465cc' },
-                  { label: '魔法', val: stats.kinds.spell, color: '#de4f46' },
-                  { label: '武器', val: stats.kinds.weapon, color: '#e4881a' },
-                  { label: '防御', val: stats.kinds.defense, color: '#4ea85f' },
-                ].map((row) => (
-                  <div key={row.label} className={styles.barRow}>
-                    <span>{row.label}</span>
-                    <div className={styles.barTrack}>
-                      <div
-                        className={styles.barFill}
-                        style={{
-                          width: `${stats.total ? Math.round((row.val / stats.total) * 100) : 0}%`,
-                          background: row.color,
-                        }}
-                      />
-                    </div>
-                    <span className="tabular">{row.val}</span>
-                  </div>
-                ))}
+
+                {/* デッキ構成グラフ（種別比率＋レアリティ別分布） */}
+                <div className={styles.stackedBar} title="種別比率">
+                  {[
+                    { key: 'soldier', val: stats.kinds.soldier, color: '#3465cc' },
+                    { key: 'spell', val: stats.kinds.spell, color: '#de4f46' },
+                    { key: 'weapon', val: stats.kinds.weapon, color: '#e4881a' },
+                    { key: 'defense', val: stats.kinds.defense, color: '#4ea85f' },
+                  ].map((seg) => (
+                    <div
+                      key={seg.key}
+                      className={styles.stackedSeg}
+                      style={{
+                        width: `${stats.total ? (seg.val / stats.total) * 100 : 0}%`,
+                        background: seg.color,
+                      }}
+                    />
+                  ))}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 800 }}>
+                  <span style={{ color: '#3465cc' }}>■兵士 {stats.kinds.soldier}</span>
+                  <span style={{ color: '#de4f46' }}>■魔法 {stats.kinds.spell}</span>
+                  <span style={{ color: '#e4881a' }}>■武器 {stats.kinds.weapon}</span>
+                  <span style={{ color: '#4ea85f' }}>■防御 {stats.kinds.defense}</span>
+                </div>
+
+                <div className={styles.rarityDistRow} aria-label="レアリティ別枚数グラフ">
+                  {[
+                    { id: 'common', label: 'C' },
+                    { id: 'uncommon', label: 'UC' },
+                    { id: 'rare', label: 'R' },
+                    { id: 'epic', label: 'SR' },
+                    { id: 'legendary', label: 'UR' },
+                  ].map((rk) => {
+                    const cnt = stats.rarityCounts[rk.id] ?? 0;
+                    const maxR = Math.max(1, ...Object.values(stats.rarityCounts));
+                    return (
+                      <div key={rk.id} className={styles.rarityBarCol}>
+                        <span className="tabular">{cnt}</span>
+                        <div className={styles.rarityBarTrack}>
+                          <div
+                            className={styles.rarityBarFill}
+                            style={{ height: `${Math.round((cnt / maxR) * 100)}%` }}
+                          />
+                        </div>
+                        <span>{rk.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -223,12 +322,32 @@ export function DeckScreen() {
                     初期に戻す
                   </GameButton>
                 )}
+                <GameButton
+                  variant="normal-stone"
+                  size="sm"
+                  onClick={() => {
+                    setShareOpen(true);
+                    setShareStatus(null);
+                  }}
+                >
+                  共有コード
+                </GameButton>
               </div>
+              {isCustom && stats.totalCost > 100 && (
+                <div style={{ fontSize: 11, fontWeight: 900, color: '#a82a24', background: '#fde8e8', border: '1.5px solid #de4f46', borderRadius: 8, padding: '4px 8px' }}>
+                  コスト上限(100)を超えています（現在 {stats.totalCost}）。カードを減らしてください。
+                </div>
+              )}
+              {isCustom && stats.total === 0 && (
+                <div style={{ fontSize: 11, fontWeight: 900, color: '#8a562d', background: '#fff3cd', border: '1.5px solid #d4a64a', borderRadius: 8, padding: '4px 8px' }}>
+                  カードが0枚です。1枚以上追加してください。
+                </div>
+              )}
             </ParchmentSheet>
 
             {isCustom ? (
-              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className={styles.filterRow}>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className={styles.searchRow}>
                   <input
                     type="search"
                     className={styles.searchInput}
@@ -236,6 +355,9 @@ export function DeckScreen() {
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  <span className={`${styles.countPill} tabular`}>{deckEditorCards.length} 件</span>
+                </div>
+                <div className={styles.chipStrip}>
                   {KIND_FILTERS.map((k) => (
                     <button
                       key={k.id}
@@ -247,9 +369,28 @@ export function DeckScreen() {
                     </button>
                   ))}
                 </div>
+                <div className={styles.chipStrip}>
+                  <button
+                    type="button"
+                    className={`${styles.chip} ${inDeckOnly ? styles.chipActive : ''}`}
+                    onClick={() => setInDeckOnly((v) => !v)}
+                  >
+                    採用中のみ ({stats.entries.length}種)
+                  </button>
+                  {RARITY_FILTERS.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className={`${styles.chip} ${rarityFilter === r.id ? styles.chipActive : ''}`}
+                      onClick={() => setRarityFilter(r.id)}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
 
                 <div className={styles.cardsCol}>
-                  {filteredCatalog.map(([typeKey, def]) => {
+                  {deckEditorCards.map(([typeKey, def]) => {
                     const cnt = customDeck[typeKey] ?? 0;
                     return (
                       <div key={typeKey} className={styles.cardTile}>
@@ -310,8 +451,8 @@ export function DeckScreen() {
       )}
 
       {subMode === 'catalog' && (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className={styles.filterRow}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className={styles.searchRow}>
             <input
               type="search"
               className={styles.searchInput}
@@ -319,6 +460,9 @@ export function DeckScreen() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <span className={`${styles.countPill} tabular`}>{filteredCatalog.length} 件</span>
+          </div>
+          <div className={styles.chipStrip}>
             {KIND_FILTERS.map((k) => (
               <button
                 key={k.id}
@@ -330,7 +474,7 @@ export function DeckScreen() {
               </button>
             ))}
           </div>
-          <div className={styles.filterRow}>
+          <div className={styles.chipStrip}>
             {RARITY_FILTERS.map((r) => (
               <button
                 key={r.id}
@@ -341,9 +485,6 @@ export function DeckScreen() {
                 {r.label}
               </button>
             ))}
-            <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 900 }} className="tabular">
-              {filteredCatalog.length} 件
-            </span>
           </div>
 
           <div className={styles.cardsCol}>
@@ -364,7 +505,7 @@ export function DeckScreen() {
         <div className={styles.modalBackdrop} onClick={() => setInspectType(null)}>
           <div style={{ width: '100%', maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 17 }}>{inspectedDef.name}</strong>
                 <RoundButton onClick={() => setInspectType(null)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
@@ -389,6 +530,22 @@ export function DeckScreen() {
                   onPointerLeave={() => setTilt({ rx: 0, ry: 0, gx: 50, gy: 50, active: false })}
                   style={{
                     transform: `perspective(560px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) scale(${tilt.active ? 1.04 : 1})`,
+                    borderColor:
+                      inspectedDef.rarity === 'legendary'
+                        ? '#d98212'
+                        : inspectedDef.rarity === 'epic'
+                          ? '#8837b8'
+                          : inspectedDef.rarity === 'rare'
+                            ? '#2f65c4'
+                            : inspectedDef.rarity === 'uncommon'
+                              ? '#2f7d44'
+                              : '#4a2e1a',
+                    boxShadow:
+                      inspectedDef.rarity === 'legendary'
+                        ? '0 6px 16px rgba(255, 184, 51, 0.42), inset 0 1.5px 0 #ffffff'
+                        : inspectedDef.rarity === 'epic'
+                          ? '0 6px 14px rgba(154, 72, 209, 0.36), inset 0 1.5px 0 #ffffff'
+                          : '0 4px 10px rgba(74, 46, 26, 0.24), inset 0 1.5px 0 #ffffff',
                   }}
                 >
                   <img
@@ -407,21 +564,69 @@ export function DeckScreen() {
                     />
                   )}
                 </div>
-                <div style={{ flex: 1, fontSize: 12, fontWeight: 800, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div>種別: {KIND_FILTERS.find((k) => k.id === inspectedDef.kind)?.label || inspectedDef.kind}</div>
-                  <div>レア度: {rarities[inspectedDef.rarity || 'common']?.name || inspectedDef.rarity || 'コモン'}（編成コスト {cardDeckCost(inspectType)}）</div>
-                  {inspectedDef.mpCost !== undefined && <div>消費MP: {inspectedDef.mpCost}</div>}
+                <div style={{ flex: 1, fontSize: 11, fontWeight: 900, display: 'flex', flexWrap: 'wrap', gap: 5, alignContent: 'flex-start' }}>
+                  <span style={{ padding: '2px 8px', borderRadius: 999, background: '#fffaf0', border: '1.5px solid #c9a25e' }}>
+                    {KIND_FILTERS.find((k) => k.id === inspectedDef.kind)?.label || inspectedDef.kind}
+                  </span>
+                  <span style={{ padding: '2px 8px', borderRadius: 999, background: '#fffaf0', border: '1.5px solid #c9a25e' }}>
+                    {rarities[inspectedDef.rarity || 'common']?.name || inspectedDef.rarity || 'コモン'}（コスト {cardDeckCost(inspectType)}）
+                  </span>
+                  {inspectedDef.element && ELEM_META[inspectedDef.element] && (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        background: ELEM_META[inspectedDef.element].bg,
+                        border: `1.5px solid ${ELEM_META[inspectedDef.element].border}`,
+                        color: ELEM_META[inspectedDef.element].color,
+                      }}
+                    >
+                      {inspectedDef.element === 'fire' ||
+                      inspectedDef.element === 'water' ||
+                      inspectedDef.element === 'wind' ||
+                      inspectedDef.element === 'earth' ? (
+                        <PaintedIcon name={inspectedDef.element} size={13} />
+                      ) : inspectedDef.element === 'light' ? (
+                        '✦'
+                      ) : (
+                        '☾'
+                      )}
+                      <span>{ELEM_META[inspectedDef.element].label}</span>
+                    </span>
+                  )}
+                  {inspectedDef.mpCost !== undefined && (
+                    <span style={{ padding: '2px 8px', borderRadius: 999, background: '#ebf2ff', border: '1.5px solid #3465cc', color: '#22479b' }}>
+                      消費MP {inspectedDef.mpCost}
+                    </span>
+                  )}
                   {inspectedDef.kind === 'soldier' && (
-                    <div>
+                    <span style={{ padding: '2px 8px', borderRadius: 999, background: '#fffaf0', border: '1.5px solid #c9a25e' }}>
                       攻撃 {inspectedDef.attack ?? 0} / HP {inspectedDef.hp ?? 0}
-                      {inspectedDef.range ? ` / 射程 ${inspectedDef.range}` : ` / 速度 ${inspectedDef.speed ?? 1}`}
-                    </div>
+                      {inspectedDef.range && inspectedDef.range > 1
+                        ? ` / 射程 ${inspectedDef.range}`
+                        : ` / 速度 ${inspectedDef.speed ?? 1}`}
+                    </span>
                   )}
                 </div>
               </div>
 
               {inspectedDef.description && (
-                <p style={{ margin: 0, fontSize: 12, fontWeight: 700, lineHeight: 1.55, background: '#fbf3dc', padding: 8, borderRadius: 10 }}>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    lineHeight: 1.55,
+                    background: 'linear-gradient(180deg, #fffdf6 0%, #f7e9c8 100%)',
+                    border: '1.5px solid #c9a25e',
+                    boxShadow: 'inset 0 1.5px 0 #ffffff',
+                    padding: 9,
+                    borderRadius: 10,
+                  }}
+                >
                   {inspectedDef.description}
                 </p>
               )}
@@ -455,19 +660,110 @@ export function DeckScreen() {
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {(customDeck[inspectType] ?? 0) > 0 && (
+                  <GameButton
+                    size="sm"
+                    variant="normal-stone"
+                    onClick={() => updateCustomDeckCard(inspectType, -1)}
+                  >
+                    -1
+                  </GameButton>
+                )}
                 <GameButton
                   size="sm"
                   variant="normal-stone"
-                  style={{ flex: 1 }}
+                  style={{ flex: '1 1 160px', minWidth: 0 }}
+                  disabled={(customDeck[inspectType] ?? 0) >= 6}
                   onClick={() => updateCustomDeckCard(inspectType, 1)}
                 >
-                  オリジナルに追加 ({customDeck[inspectType] ?? 0}枚)
+                  ★ {activeCustomName} に追加 ({customDeck[inspectType] ?? 0}枚)
                 </GameButton>
                 <GameButton size="sm" variant="primary-gold" onClick={() => setInspectType(null)}>
                   閉じる
                 </GameButton>
               </div>
+            </ParchmentSheet>
+          </div>
+        </div>
+      )}
+
+      {shareOpen && (
+        <div className={styles.modalBackdrop} onClick={() => setShareOpen(false)}>
+          <div style={{ width: '100%', maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
+                <strong style={{ fontSize: 17 }}>デッキ共有コード</strong>
+                <RoundButton onClick={() => setShareOpen(false)} aria-label="閉じる">
+                  <PaintedIcon name="close" size={16} />
+                </RoundButton>
+              </div>
+
+              <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>
+                現在のデッキ（{activeDeckName}）の共有コード：
+              </div>
+              <textarea
+                readOnly
+                rows={3}
+                aria-label="共有コード出力"
+                className={styles.codeTextarea}
+                value={encodeDeckCode(activeCardsMap)}
+              />
+              <GameButton
+                size="sm"
+                variant="normal-stone"
+                fullWidth
+                onClick={async () => {
+                  const code = encodeDeckCode(activeCardsMap);
+                  try {
+                    await navigator.clipboard?.writeText(code);
+                    setShareStatus('共有コードをコピーしました！');
+                  } catch {
+                    setShareStatus('上の枠からテキストをコピーしてください。');
+                  }
+                }}
+              >
+                コードをコピー
+              </GameButton>
+
+              <div style={{ borderTop: '1.5px dashed #c9b075', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <strong style={{ fontSize: 13 }}>共有コードを読み込む</strong>
+                <textarea
+                  rows={2}
+                  aria-label="共有コード入力"
+                  placeholder="CF2-..."
+                  className={styles.codeTextarea}
+                  value={importDraft}
+                  onChange={(e) => setImportDraft(e.target.value)}
+                />
+                <GameButton
+                  size="sm"
+                  variant="primary-gold"
+                  fullWidth
+                  onClick={() => {
+                    const res = decodeDeckCode(importDraft, cards);
+                    if (!res.ok) {
+                      setShareStatus(res.reason);
+                      return;
+                    }
+                    importCustomDeck(res.cards);
+                    setImportDraft('');
+                    setShareStatus(
+                      res.skipped > 0
+                        ? `読み込み完了！（${Object.keys(res.cards).length}種・未対応${res.skipped}件除外）`
+                        : `読み込み完了！（${Object.keys(res.cards).length}種）`
+                    );
+                  }}
+                >
+                  ★ {activeCustomName} に読み込む
+                </GameButton>
+              </div>
+
+              {shareStatus && (
+                <div style={{ fontSize: 12, fontWeight: 900, color: '#24479b', textAlign: 'center' }} role="status">
+                  {shareStatus}
+                </div>
+              )}
             </ParchmentSheet>
           </div>
         </div>

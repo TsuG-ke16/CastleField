@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useAppStore } from '../stores/useAppStore';
+import { computePlayerProgression, useAppStore } from '../stores/useAppStore';
 import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
@@ -11,7 +11,7 @@ import { getSkinFilter } from '../engine/skinUtils';
 import type { CardDef, GameEvent, GameState, HandCard, PlayTarget, StampDef } from '../engine/types';
 import { soundManager } from '../audio/soundManager';
 import { BattleFxOverlay, type BattleFxHandle } from '../pixi/BattleFxOverlay';
-import { BattleFieldScene } from '../scene3d/BattleFieldScene';
+import { BattleFieldView } from '../scene3d/BattleFieldView';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { GameCard } from '../components/ui/GameCard';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
@@ -26,6 +26,20 @@ interface MatchSummary {
   damageDealt: number;
   cardsPlayed: number;
   monstersDefeated: number;
+}
+
+function describeUpgrade(u: { description?: string; effect?: string; amount?: number }): string {
+  if (u.description && u.description.trim()) return u.description;
+  switch (u.effect) {
+    case 'repairCastle':
+      return `城HPを${u.amount ?? 0}回復`;
+    case 'drawCards':
+      return `カードを${u.amount ?? 0}枚引く`;
+    case 'sharpenSoldiers':
+      return `盤面の味方兵士の攻撃+${u.amount ?? 0}`;
+    default:
+      return 'コインで戦力を強化';
+  }
 }
 
 function summarizeEvent(ev: GameEvent): string | null {
@@ -48,6 +62,10 @@ function summarizeEvent(ev: GameEvent): string | null {
       return `カード合成成功！上位カードへ進化`;
     case 'spellReflected':
       return `反射で魔法を跳ね返した！(${ev.amount})`;
+    case 'diceRolled': {
+      const val = ev.roll ?? ev.value ?? ev.result ?? '';
+      return `🎲 ダイス結果: ${val}`;
+    }
     case 'gameOver':
       return ev.winner ? `決着！ ${ev.winner === 'p1' ? 'P1' : 'P2'} の勝利` : '引き分け';
     default:
@@ -69,14 +87,28 @@ export function BattleScreen() {
     selectedFactionId,
     unlockedSkills,
     customDeck,
+    customDecks,
+    activeCustomSlot,
     cpuLevel,
+    playerName,
     engineMode,
     onlinePassphrase,
     onlineServerUrl,
     selectedCastleSkin,
     selectedSoldierSkin,
+    selectedBackSkin,
     quality,
+    setQuality,
+    muted,
+    toggleMute,
+    bgmMuted,
+    toggleBgmMute,
+    stats,
     mulliganEnabled,
+    reducedMotion,
+    tutorialSeen,
+    markTutorialSeen,
+    addMatchHistory,
     exitBattle,
     reportMatchReward,
     recordMatchResult,
@@ -97,7 +129,10 @@ export function BattleScreen() {
   const [onlineSeatId, setOnlineSeatId] = useState<'p1' | 'p2'>('p1');
   const [onlineStatus, setOnlineStatus] = useState<OnlineConnStatus | null>(null);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
 
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [selectedCard, setSelectedCard] = useState<HandCard | null>(null);
@@ -109,6 +144,7 @@ export function BattleScreen() {
   const [showMenu, setShowMenu] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [showStamps, setShowStamps] = useState(false);
+  const [showEnvDetail, setShowEnvDetail] = useState(false);
   const [myStamp, setMyStamp] = useState<{ id: number; text: string } | null>(null);
   const [oppStamp, setOppStamp] = useState<{ id: number; text: string } | null>(null);
   const [showUpgrades, setShowUpgrades] = useState(false);
@@ -117,7 +153,12 @@ export function BattleScreen() {
   const [discardSelected, setDiscardSelected] = useState<string[]>([]);
   const [mulliganSelected, setMulliganSelected] = useState<string[]>([]);
   const [cutIn, setCutIn] = useState<{ id: number; name: string; typeKey: string; rarity: string } | null>(null);
+  const [dicePop, setDicePop] = useState<{ id: number; text: string } | null>(null);
+  const [turnBanner, setTurnBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
+  const prevTurnKeyRef = useRef<string | null>(null);
   const [battleLog, setBattleLog] = useState<string[]>([]);
+  const reducedRef = useRef(reducedMotion);
+  reducedRef.current = reducedMotion;
   const [summary, setSummary] = useState<MatchSummary>({
     winner: null,
     turns: 1,
@@ -130,6 +171,8 @@ export function BattleScreen() {
   const popCounterRef = useRef(0);
   const recordedMatchRef = useRef(false);
   const viewerSideRef = useRef<'p1' | 'p2'>('p1');
+  const battleLogRef = useRef<string[]>([]);
+  battleLogRef.current = battleLog;
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -198,6 +241,7 @@ export function BattleScreen() {
           try {
             const online = await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), {
               serverUrl: onlineServerUrl,
+              name: playerNameRef.current,
               onStatus: (st) => !cancelled && setOnlineStatus(st),
             });
             adapter = online;
@@ -250,26 +294,49 @@ export function BattleScreen() {
         }
         const myS = viewerSideRef.current;
         if (ev.type === 'turnStarted') {
-          if (ev.playerId === myS || playMode === 'local') setToastMsg('あなたの番！カードを出そう');
-          else setToastMsg('相手の番です…');
+          if (ev.playerId === myS || playMode === 'local') {
+            soundManager.play('turn');
+            setToastMsg('あなたの番！カードを出そう');
+          } else {
+            setToastMsg('相手の番です…');
+          }
         } else if (ev.type === 'castleDamaged') {
           const amt = Number(ev.amount || 0);
           if (ev.playerId !== myS) statsAccRef.current.damageDealt += amt;
           soundManager.play('hit');
           fxRef.current?.burst('fire');
-          setShakePower(Math.min(1.6, 0.5 + amt * 0.08));
-          setTimeout(() => setShakePower(0), 220);
+          if (!reducedRef.current) {
+            setShakePower(Math.min(1.6, 0.5 + amt * 0.08));
+            setTimeout(() => setShakePower(0), 220);
+          }
           setDamagePop({ id: ++popCounterRef.current, text: `-${amt}` });
           setTimeout(() => setDamagePop(null), 650);
         } else if (ev.type === 'soldierDeployed') {
           soundManager.play('deploy');
           fxRef.current?.burst('deploy');
         } else if (ev.type === 'soldiersClashed') {
+          soundManager.play('clash');
           fxRef.current?.burst('clash');
         } else if (ev.type === 'spellCast') {
-          soundManager.play('spell');
           const stName = String(ev.spellType || '').toLowerCase();
-          fxRef.current?.burst(stName.includes('thunder') || stName.includes('bolt') || stName.includes('frost') ? 'thunder' : 'fire');
+          const fxKind =
+            stName.includes('thunder') || stName.includes('bolt') || stName.includes('lightning')
+              ? 'thunder'
+              : stName.includes('water') || stName.includes('aqua') || stName.includes('ice') || stName.includes('frost') || stName.includes('spring') || stName.includes('wave')
+                ? 'water'
+                : stName.includes('wind') || stName.includes('gale') || stName.includes('leaf') || stName.includes('storm')
+                  ? 'wind'
+                  : stName.includes('earth') || stName.includes('quake') || stName.includes('rock') || stName.includes('root') || stName.includes('meteor') || stName.includes('hammer')
+                    ? 'earth'
+                    : 'fire';
+          soundManager.play(fxKind === 'thunder' ? 'thunder' : 'spell');
+          fxRef.current?.burst(fxKind);
+        } else if (ev.type === 'spellReflected') {
+          soundManager.play('shield');
+          fxRef.current?.burst('shield');
+        } else if (ev.type === 'cardsFused') {
+          soundManager.play('fuse');
+          fxRef.current?.burst('fuse');
         } else if (ev.type === 'castleHealed') {
           soundManager.play('heal');
           fxRef.current?.burst('heal');
@@ -282,9 +349,19 @@ export function BattleScreen() {
             setCutIn({ id: cid, name: def.name, typeKey: cardType, rarity: def.rarity });
             setTimeout(() => setCutIn((cur) => (cur?.id === cid ? null : cur)), 950);
           }
-        } else if (ev.type === 'monsterDefeated' && ev.playerId === myS) {
-          statsAccRef.current.monstersDefeated += 1;
+        } else if (ev.type === 'monsterAppeared') {
+          soundManager.play('monster');
+        } else if (ev.type === 'monsterDefeated') {
+          soundManager.play('monsterDown');
+          if (ev.playerId === myS) statsAccRef.current.monstersDefeated += 1;
+        } else if (ev.type === 'diceRolled') {
+          const val = ev.roll ?? ev.value ?? ev.result ?? '';
+          const did = ++popCounterRef.current;
+          soundManager.play('dice');
+          setDicePop({ id: did, text: `🎲 ダイス結果: ${val}` });
+          setTimeout(() => setDicePop((cur) => (cur?.id === did ? null : cur)), 1350);
         } else if (ev.type === 'stampSent' && ev.playerId !== myS) {
+          soundManager.play('stamp');
           const sid = String(ev.stampId || '');
           const found = (data.stamps || []).find((s) => s.id === sid);
           const id = ++popCounterRef.current;
@@ -297,9 +374,27 @@ export function BattleScreen() {
         } else if (ev.type === 'gameOver') {
           const w = String(ev.winner || '');
           const won = w === myS;
+          const finalSt = adapter.getState(myS);
           if (!recordedMatchRef.current) {
             recordedMatchRef.current = true;
             recordMatchResult(won, statsAccRef.current.cardsPlayed);
+            addMatchHistory({
+              id: `${Date.now()}`,
+              at: Date.now(),
+              mode,
+              playMode,
+              stage: finalSt.stage || selectedStageId,
+              won,
+              turns: finalSt.turn,
+              damageDealt: statsAccRef.current.damageDealt,
+              cardsPlayed: statsAccRef.current.cardsPlayed,
+              monstersDefeated: statsAccRef.current.monstersDefeated,
+              deckLabel:
+                selectedDeckId === 'custom'
+                  ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
+                  : data.decks?.[selectedDeckId]?.name || selectedDeckId,
+              log: battleLogRef.current.slice(0, 15),
+            });
             if (won) {
               soundManager.play('victory');
               fxRef.current?.burst('victory');
@@ -309,7 +404,6 @@ export function BattleScreen() {
               reportMatchReward(false, playMode === 'ranked');
             }
           }
-          const finalSt = adapter.getState(myS);
           setSummary({
             winner: w || null,
             turns: finalSt.turn,
@@ -381,6 +475,18 @@ export function BattleScreen() {
   viewerSideRef.current = activeSide;
   const oppSide: 'p1' | 'p2' = activeSide === 'p1' ? 'p2' : 'p1';
 
+  useEffect(() => {
+    if (!gameState || gameState.phase !== 'main') return;
+    const turnKey = `${gameState.turn}:${gameState.currentPlayer}`;
+    if (prevTurnKeyRef.current === turnKey) return;
+    prevTurnKeyRef.current = turnKey;
+    const mine = gameState.currentPlayer === activeSide;
+    const bid = ++popCounterRef.current;
+    setTurnBanner({ id: bid, mine, text: mine ? '⚔ あなたのターン' : '🛡 相手のターン' });
+    const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === bid ? null : cur)), 780);
+    return () => window.clearTimeout(t);
+  }, [gameState?.turn, gameState?.currentPlayer, gameState?.phase, activeSide]);
+
   // Automatic CPU turn driver only when playMode === 'cpu'
   useEffect(() => {
     const adapter = adapterRef.current;
@@ -421,8 +527,13 @@ export function BattleScreen() {
 
   useEffect(() => {
     if (!pMe || pMe.castleMaxHp <= 0) return;
-    soundManager.setBgmMode(pMe.castleHp / pMe.castleMaxHp <= 0.34 ? 'pinch' : 'battle');
-  }, [pMe?.castleHp, pMe?.castleMaxHp]);
+    const hpRatio = pMe.castleHp / pMe.castleMaxHp;
+    const hasMonster = (gameState?.monsters?.length || 0) > 0;
+    const isNight = gameState?.time === 'night';
+    soundManager.setBgmMode(
+      hpRatio <= 0.34 ? 'pinch' : hasMonster ? 'monster' : isNight ? 'night' : 'battle'
+    );
+  }, [pMe?.castleHp, pMe?.castleMaxHp, gameState?.monsters?.length, gameState?.time]);
 
   const myCastleFilter = useMemo(
     () => getSkinFilter(data, selectedCastleSkin, 'blue'),
@@ -431,6 +542,10 @@ export function BattleScreen() {
   const mySoldierFilter = useMemo(
     () => getSkinFilter(data, selectedSoldierSkin, 'blue'),
     [data, selectedSoldierSkin]
+  );
+  const myBackFilter = useMemo(
+    () => getSkinFilter(data, selectedBackSkin, 'blue'),
+    [data, selectedBackSkin]
   );
 
   const highlightRoadIds = useMemo(
@@ -586,12 +701,15 @@ export function BattleScreen() {
     setTargets([]);
     const res = adapter.endTurn();
     if (!res.ok) showToast(res.reason || 'ターンを終えられません');
-    else showToast(playMode === 'local' ? '端末を相手へ渡してください…' : '相手の番です…');
+    else {
+      if (!tutorialSeen) markTutorialSeen();
+      showToast(playMode === 'local' ? '端末を相手へ渡してください…' : '相手の番です…');
+    }
     refreshState();
   };
 
   const handleSendStamp = (stamp: StampDef) => {
-    soundManager.play('tap');
+    soundManager.play('stamp');
     setShowStamps(false);
     const id = ++popCounterRef.current;
     setMyStamp({ id, text: `${stamp.icon} ${stamp.label}` });
@@ -608,6 +726,72 @@ export function BattleScreen() {
       }, 520);
     }
   };
+
+  const shortcutRef = useRef({
+    handleCardTap: (_c: HandCard) => {},
+    handleEndTurn: () => {},
+    hand: [] as HandCard[],
+    phase: '' as string,
+    myTurn: false,
+    showMenu: false,
+    showUpgrades: false,
+    showStamps: false,
+    showEnvDetail: false,
+    selectedCard: null as HandCard | null,
+    fuseMode: false,
+    blocked: false,
+  });
+  shortcutRef.current = {
+    handleCardTap,
+    handleEndTurn,
+    hand: pMe?.hand || [],
+    phase: gameState?.phase || '',
+    myTurn,
+    showMenu,
+    showUpgrades,
+    showStamps,
+    showEnvDetail,
+    selectedCard,
+    fuseMode,
+    blocked: Boolean(onlineError || !gameState || (playMode === 'local' && activeSide !== confirmedSide)),
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      const s = shortcutRef.current;
+      if (s.blocked || s.phase === 'gameOver') return;
+      if (e.key === 'Escape') {
+        if (s.showUpgrades) setShowUpgrades(false);
+        else if (s.showStamps) setShowStamps(false);
+        else if (s.showEnvDetail) setShowEnvDetail(false);
+        else if (s.showMenu) setShowMenu(false);
+        else if (s.selectedCard || s.fuseMode) {
+          setSelectedCard(null);
+          setTargets([]);
+          setFuseMode(false);
+          setFuseFirst(null);
+        } else {
+          setShowMenu(true);
+        }
+        return;
+      }
+      if ((e.key === ' ' || e.key === 'Enter') && !s.showMenu && !s.showUpgrades && !s.selectedCard && s.myTurn && s.phase === 'main') {
+        e.preventDefault();
+        s.handleEndTurn();
+        return;
+      }
+      if (e.key >= '1' && e.key <= '9' && !s.showMenu && !s.showUpgrades && s.myTurn) {
+        const card = s.hand[Number(e.key) - 1];
+        if (card) s.handleCardTap(card);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   if (onlineError) {
     return (
@@ -636,8 +820,51 @@ export function BattleScreen() {
 
   if (!gameState || !pMe || !pOpp) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, fontWeight: 900 }}>
-        <div>{playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}</div>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100%',
+          gap: 12,
+          padding: 20,
+          background: 'radial-gradient(circle at 50% 42%, #fff8e2 0%, #c6e6ff 60%, #7ec2f5 100%)',
+        }}
+      >
+        <div
+          style={{
+            width: 88,
+            height: 88,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle at 50% 38%, #ffffff 0%, #f6e7c7 72%, #e2c58a 100%)',
+            border: '2.5px solid #4a2e1a',
+            boxShadow: 'inset 0 2px 6px rgba(74, 46, 26, 0.18), 0 6px 16px rgba(74, 46, 26, 0.25)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <img
+            src="/assets/v2/icons/emblem-castlefield.webp"
+            alt="CastleField"
+            style={{ width: 66, height: 66, objectFit: 'contain' }}
+          />
+        </div>
+        <div
+          style={{
+            padding: '6px 16px',
+            borderRadius: 999,
+            background: 'rgba(255, 250, 236, 0.96)',
+            border: '2px solid #4a2e1a',
+            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.24)',
+            fontSize: 13,
+            fontWeight: 900,
+            color: '#4a2e1a',
+          }}
+        >
+          {playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}
+        </div>
         <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
           キャンセル
         </GameButton>
@@ -664,7 +891,7 @@ export function BattleScreen() {
                 : '相手の番'}
         </span>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className={styles.hudRight}>
           <span
             className={styles.hudPill}
             title={
@@ -679,31 +906,63 @@ export function BattleScreen() {
                       : 'Legacy JS エンジン稼働中'
             }
           >
-            {activeEngine === 'online'
-              ? onlineStatus === 'waiting'
-                ? '⏳ 相手待ち'
-                : '🟢 オンライン'
-              : activeEngine === 'factions'
-                ? '⚔ 4陣営'
-                : activeEngine === 'classic'
-                  ? '📜 クラシック'
-                  : activeEngine === 'rust-wasm'
-                    ? '🦀 Rust'
-                    : 'JS'}
+            {activeEngine === 'online' ? (
+              onlineStatus === 'waiting' ? (
+                <>⏳<span className={styles.engineText}> 相手待ち</span></>
+              ) : onlineStatus === 'reconnecting' ? (
+                <>🟡<span className={styles.engineText}> 再接続中</span></>
+              ) : onlineStatus === 'closed' ? (
+                <>🔴<span className={styles.engineText}> 切断</span></>
+              ) : (
+                <>🟢<span className={styles.engineText}> オンライン</span></>
+              )
+            ) : activeEngine === 'factions' ? (
+              <>⚔<span className={styles.engineText}> 4陣営</span></>
+            ) : activeEngine === 'classic' ? (
+              <>📜<span className={styles.engineText}> クラシック</span></>
+            ) : activeEngine === 'rust-wasm' ? (
+              <>🦀<span className={styles.engineText}> Rust</span></>
+            ) : (
+              'JS'
+            )}
           </span>
-          <span className={`${styles.hudPill} tabular`}>{gameState.round}周目</span>
+          <span className={`${styles.hudPill} tabular`}>{gameState.round}周</span>
           {pMe.maxMp !== undefined && (
             <span className={`${styles.hudPill} tabular`}>
               <PaintedIcon name="mp" size={14} />
               {pMe.mp ?? 0}/{pMe.maxMp}
             </span>
           )}
-          <span className={`${styles.hudPill} tabular`}>山{gameState.deckCount ?? 0}</span>
+          <span className={`${styles.hudPill} tabular`}>
+            <img
+              src="/assets/v2/ui/frames/card-back-v2.webp"
+              alt="山札"
+              style={{ width: 12, height: 16, objectFit: 'contain', filter: myBackFilter }}
+            />
+            山{gameState.deckCount ?? 0} 捨{gameState.discardCount ?? 0}
+          </span>
           <RoundButton onClick={() => setShowMenu(true)} aria-label="対戦メニュー">
             <PaintedIcon name="settings" size={18} />
           </RoundButton>
         </div>
       </header>
+
+      {activeEngine === 'online' && onlineStatus === 'reconnecting' && (
+        <div
+          role="status"
+          style={{
+            padding: '5px 10px',
+            background: '#fff3cd',
+            borderBottom: '2px solid #4a2e1a',
+            color: '#6b4200',
+            fontSize: 11,
+            fontWeight: 900,
+            textAlign: 'center',
+          }}
+        >
+          🟡 サーバーと再接続しています… 電波が安定すると自動で再開します
+        </div>
+      )}
 
       {playMode === 'ranked' &&
         gameState.phase !== 'gameOver' &&
@@ -732,7 +991,7 @@ export function BattleScreen() {
           </div>
         )}
 
-      <div className={styles.arenaWrap}>
+      <div className={`${styles.arenaWrap} ${isDefensePrompt ? styles.defendAlert : ''}`}>
         <div className={styles.hpOverlayTop}>
           <div className={styles.castleSign}>
             {playMode === 'ranked' && rankedTicket?.opponent && (
@@ -771,7 +1030,7 @@ export function BattleScreen() {
             <PaintedIcon name="heart" size={16} />
             <div className={styles.hpBarOuter}>
               <div
-                className={styles.hpBarFillOpp}
+                className={`${styles.hpBarFillOpp} ${pOpp.castleHp > 0 && pOpp.castleHp <= Math.floor(pOpp.castleMaxHp * 0.3) ? styles.hpBarLow : ''}`}
                 style={{ width: `${Math.max(0, Math.min(100, (pOpp.castleHp / pOpp.castleMaxHp) * 100))}%` }}
               />
             </div>
@@ -780,16 +1039,86 @@ export function BattleScreen() {
         </div>
 
         <div className={styles.envBadges}>
-          <span className={styles.envPill}>
-            {stageInfo?.icon || '🌿'} {(stageInfo?.name || '草原').split('（')[0]}
-          </span>
+          <button
+            type="button"
+            className={styles.envPill}
+            onClick={() => setShowEnvDetail((v) => !v)}
+            aria-label="地形と天候の詳細"
+          >
+            {stageInfo?.icon || '🌿'} {(stageInfo?.name || '草原').split('（')[0]} ⓘ
+          </button>
           {gameState.weather && (
-            <span className={styles.envPill}>
+            <button
+              type="button"
+              className={styles.envPill}
+              onClick={() => setShowEnvDetail((v) => !v)}
+            >
               ☁ {gameState.weather.name || gameState.weather.id}
-            </span>
+            </button>
           )}
-          {gameState.time === 'night' && <span className={styles.envPill}>🌙 夜</span>}
+          {gameState.time === 'night' && (
+            <button
+              type="button"
+              className={styles.envPill}
+              onClick={() => setShowEnvDetail((v) => !v)}
+            >
+              🌙 夜
+            </button>
+          )}
         </div>
+
+        {showEnvDetail && (
+          <div className={styles.envPopover}>
+            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 4, borderBottom: '1.5px dashed #c9a25e' }}>
+                <strong style={{ fontSize: 13 }}>
+                  {stageInfo?.icon || '🌿'} {stageInfo?.name || '草原'}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setShowEnvDetail(false)}
+                  aria-label="地形詳細を閉じる"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    fontSize: 16,
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                    padding: '0 4px',
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
+                {stageInfo?.description || '標準の戦場です。'}
+              </div>
+              {gameState.weather && (
+                <div style={{ fontSize: 11, fontWeight: 800, borderTop: '1px dashed #c9b075', paddingTop: 4 }}>
+                  ☁ {gameState.weather.name || gameState.weather.id}:{' '}
+                  {data?.weather?.[gameState.weather.id]?.description || '戦場全体に天候効果が発生中'}
+                </div>
+              )}
+              <div style={{ fontSize: 11, fontWeight: 800 }}>
+                {gameState.time === 'night' ? '🌙 夜：獣・隠密・魔物の攻撃が強化' : '☀ 昼：通常コンディション'}
+              </div>
+            </ParchmentSheet>
+          </div>
+        )}
+
+        <AnimatePresence>
+          {dicePop && (
+            <motion.div
+              key={dicePop.id}
+              initial={{ scale: 0.78, x: '-50%', y: -8, opacity: 0 }}
+              animate={{ scale: 1, x: '-50%', y: 0, opacity: 1 }}
+              exit={{ scale: 0.85, x: '-50%', opacity: 0 }}
+              className={styles.diceBanner}
+            >
+              {dicePop.text}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <AnimatePresence>
           {damagePop && (
@@ -801,6 +1130,21 @@ export function BattleScreen() {
               className={styles.damagePop}
             >
               {damagePop.text}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {turnBanner && (
+            <motion.div
+              key={turnBanner.id}
+              initial={reducedMotion ? { opacity: 1, x: '-50%', y: '-50%' } : { scale: 0.8, x: '-50%', y: '-42%', opacity: 0 }}
+              animate={{ scale: 1, x: '-50%', y: '-50%', opacity: 1 }}
+              exit={reducedMotion ? { opacity: 0, x: '-50%', y: '-50%' } : { scale: 0.94, x: '-50%', y: '-56%', opacity: 0 }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.2 }}
+              className={`${styles.turnBanner} ${turnBanner.mine ? styles.turnBannerMe : styles.turnBannerOpp}`}
+            >
+              {turnBanner.text}
             </motion.div>
           )}
         </AnimatePresence>
@@ -857,7 +1201,7 @@ export function BattleScreen() {
           )}
         </AnimatePresence>
 
-        <BattleFieldScene
+        <BattleFieldView
           state={gameState}
           quality={quality}
           shakePower={shakePower}
@@ -881,6 +1225,7 @@ export function BattleScreen() {
           weatherId={gameState.weather?.id}
           isNight={gameState.time === 'night'}
           quality={quality}
+          reducedMotion={reducedMotion}
         />
 
         <div className={styles.hpOverlayBottom}>
@@ -895,7 +1240,7 @@ export function BattleScreen() {
             <PaintedIcon name="heart" size={16} />
             <div className={styles.hpBarOuter}>
               <div
-                className={styles.hpBarFillMe}
+                className={`${styles.hpBarFillMe} ${pMe.castleHp > 0 && pMe.castleHp <= Math.floor(pMe.castleMaxHp * 0.3) ? styles.hpBarLow : ''}`}
                 style={{ width: `${Math.max(0, Math.min(100, (pMe.castleHp / pMe.castleMaxHp) * 100))}%` }}
               />
             </div>
@@ -905,6 +1250,41 @@ export function BattleScreen() {
       </div>
 
       <footer className={styles.controlsDock}>
+        {!tutorialSeen && playMode === 'cpu' && gameState.phase === 'main' && myTurn && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '5px 10px',
+              borderRadius: 12,
+              background: 'linear-gradient(180deg, #fff8d6 0%, #f7dc88 100%)',
+              border: '2px solid #4a2e1a',
+              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.28)',
+              fontSize: 11,
+              fontWeight: 900,
+              color: '#4a2e1a',
+            }}
+            role="status"
+          >
+            <span>
+              {statsAccRef.current.cardsPlayed > 0
+                ? '③ 行動が終わったら右下の「ターン終了」を押そう！'
+                : selectedCard
+                  ? '② 「使う」または光っている場所をタップして発動！'
+                  : '① 下の手札からカードをタップして選ぼう！'}
+            </span>
+            <button
+              type="button"
+              onClick={markTutorialSeen}
+              aria-label="ヒントを閉じる"
+              style={{ background: 'none', border: 'none', fontWeight: 900, fontSize: 14, cursor: 'pointer', padding: '0 4px' }}
+            >
+              ×
+            </button>
+          </div>
+        )}
         <div className={styles.toastBanner}>{toastMsg}</div>
         <AnimatePresence>
           {selectedCard && cards[selectedCard.type] && !isDefensePrompt && (
@@ -945,7 +1325,19 @@ export function BattleScreen() {
         </AnimatePresence>
 
         {isDefensePrompt && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#fff3cd', padding: '6px 10px', borderRadius: 12, border: '2px solid #4a2e1a' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              background: 'linear-gradient(180deg, #fff4d1 0%, #f9d89c 100%)',
+              padding: '6px 10px',
+              borderRadius: 12,
+              border: '2px solid #a82a24',
+              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(168, 42, 36, 0.28)',
+            }}
+          >
             <span style={{ fontSize: 12, fontWeight: 900 }}>
               攻撃（{gameState.defense?.amount}）が飛んできた！防御カードを出すか選択：
             </span>
@@ -963,7 +1355,19 @@ export function BattleScreen() {
         )}
 
         {gameState.phase === 'mulligan' && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#e7f2ff', padding: '6px 10px', borderRadius: 12, border: '2px solid #4a2e1a' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              background: 'linear-gradient(180deg, #f0f6ff 0%, #d4e4ff 100%)',
+              padding: '6px 10px',
+              borderRadius: 12,
+              border: '2px solid #22479b',
+              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(34, 71, 155, 0.24)',
+            }}
+          >
             <span style={{ fontSize: 12, fontWeight: 900 }}>
               初期手札マリガン：引き直すカードを選択 ({mulliganSelected.length}枚)
             </span>
@@ -987,7 +1391,19 @@ export function BattleScreen() {
         )}
 
         {needDiscardCount > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: '#ffe3cd', padding: '6px 10px', borderRadius: 12, border: '2px solid #4a2e1a' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              background: 'linear-gradient(180deg, #fff1dc 0%, #fad0a2 100%)',
+              padding: '6px 10px',
+              borderRadius: 12,
+              border: '2px solid #b85616',
+              boxShadow: 'inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(184, 86, 22, 0.24)',
+            }}
+          >
             <span style={{ fontSize: 12, fontWeight: 900 }}>
               手札上限オーバー！あと {needDiscardCount} 枚選んで捨てる ({discardSelected.length}/{needDiscardCount})
             </span>
@@ -1051,11 +1467,14 @@ export function BattleScreen() {
               onClick={() => setShowStamps((v) => !v)}
               aria-label="スタンプ"
               style={{
-                background: showStamps ? '#3465cc' : 'rgba(255,246,224,0.2)',
+                background: showStamps
+                  ? 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)'
+                  : 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
                 color: '#fff6e0',
                 border: '1.5px solid #ffd98a',
                 borderRadius: 10,
-                padding: '6px 8px',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 0 rgba(44, 24, 10, 0.36)',
+                padding: '6px 9px',
                 fontSize: 12,
                 fontWeight: 900,
                 cursor: 'pointer',
@@ -1067,11 +1486,12 @@ export function BattleScreen() {
               type="button"
               onClick={() => setHandCollapsed((v) => !v)}
               style={{
-                background: 'rgba(255,246,224,0.2)',
+                background: 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
                 color: '#fff6e0',
                 border: '1.5px solid #ffd98a',
                 borderRadius: 10,
-                padding: '6px 8px',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 0 rgba(44, 24, 10, 0.36)',
+                padding: '6px 9px',
                 fontSize: 12,
                 fontWeight: 900,
                 cursor: 'pointer',
@@ -1105,6 +1525,9 @@ export function BattleScreen() {
                 <motion.div
                   key={c.cardId}
                   style={{ flexShrink: 0, touchAction: 'pan-x' }}
+                  initial={reducedMotion ? false : { opacity: 0, y: 18, scale: 0.92 }}
+                  animate={{ opacity: 1, y: isSel ? -10 : 0, scale: isSel ? 1.03 : 1 }}
+                  transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 420, damping: 28 }}
                   drag={playable && !fuseMode && gameState.phase === 'main' ? 'y' : false}
                   dragDirectionLock
                   dragConstraints={{ top: -90, bottom: 0 }}
@@ -1121,7 +1544,7 @@ export function BattleScreen() {
                     card={def}
                     width={92}
                     selected={isSel}
-                    disabled={myTurn && gameState.phase === 'main' && !playable}
+                    disabled={(myTurn && gameState.phase === 'main' && !playable) || (isDefensePrompt && !playable)}
                     onClick={() => handleCardTap(c)}
                   />
                 </motion.div>
@@ -1131,12 +1554,56 @@ export function BattleScreen() {
         )}
       </footer>
 
+      {activeEngine === 'online' && onlineStatus === 'waiting' && gameState.phase === 'ready' && (
+        <div className={styles.handoffCurtain}>
+          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'center' }}>
+            <strong style={{ fontSize: 18 }}>対戦相手を待っています…</strong>
+            <div style={{ fontSize: 13, fontWeight: 900, background: '#fbf3dc', padding: '6px 10px', borderRadius: 10, border: '1.5px solid #c9b075' }}>
+              合言葉：{onlinePassphrase}
+            </div>
+            <GameButton
+              variant="primary-gold"
+              fullWidth
+              onClick={async () => {
+                const url = `${window.location.origin}/?room=${encodeURIComponent(onlinePassphrase.trim())}&stage=${encodeURIComponent(selectedStageId)}`;
+                try {
+                  await navigator.clipboard?.writeText(url);
+                  setInviteCopied(true);
+                  setTimeout(() => setInviteCopied(false), 2400);
+                } catch {
+                  setInviteCopied(false);
+                }
+              }}
+            >
+              {inviteCopied ? 'コピーしました！' : '招待URLをコピー'}
+            </GameButton>
+            <GameButton variant="normal-stone" size="sm" fullWidth onClick={exitBattle}>
+              ホームへ戻る
+            </GameButton>
+          </ParchmentSheet>
+        </div>
+      )}
+
       {showHandoff && (
         <div className={styles.handoffCurtain}>
-          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center' }}>
-            <strong style={{ fontSize: 18 }}>
+          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center', alignItems: 'center' }}>
+            <span
+              style={{
+                padding: '4px 14px',
+                borderRadius: 999,
+                border: '2px solid #ffd98a',
+                background:
+                  activeSide === 'p1'
+                    ? 'linear-gradient(180deg, #4b7ee6 0%, #24499e 100%)'
+                    : 'linear-gradient(180deg, #e06d26 0%, #a84210 100%)',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 0 rgba(74, 46, 26, 0.3)',
+                color: '#fffaf0',
+                fontSize: 15,
+                fontWeight: 900,
+              }}
+            >
               {activeSide === 'p1' ? 'プレイヤー1（青）' : 'プレイヤー2（赤）'} の番です
-            </strong>
+            </span>
             <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
               {isDefensePrompt ? '防御判定が飛んできました！端末を渡してください。' : '端末を受け取ったら下のボタンを押してください（相手の手札は隠されています）。'}
             </p>
@@ -1159,28 +1626,62 @@ export function BattleScreen() {
         <div className={styles.modalBackdrop} onClick={() => setShowUpgrades(false)}>
           <div style={{ width: '100%', maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 16 }}>コインで強化（所持 {pMe.coins}）</strong>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: 8,
+                  borderBottom: '1.5px dashed #c9a25e',
+                }}
+              >
+                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 16 }}>
+                  <PaintedIcon name="coin" size={18} />
+                  <span>コインで強化（所持 {pMe.coins}）</span>
+                </strong>
                 <RoundButton onClick={() => setShowUpgrades(false)} aria-label="閉じる">
                   <PaintedIcon name="close" size={16} />
                 </RoundButton>
               </div>
-              {Object.entries(data.upgrades).map(([uid, u]) => (
-                <GameButton
-                  key={uid}
-                  size="sm"
-                  fullWidth
-                  variant="normal-stone"
-                  disabled={!adapterRef.current?.canBuyUpgrade(uid).ok}
-                  onClick={() => {
-                    adapterRef.current?.buyUpgrade(uid);
-                    soundManager.play('coin');
-                    refreshState();
-                  }}
-                >
-                  {u.name}（🪙{u.cost}）
-                </GameButton>
-              ))}
+              <div style={{ maxHeight: '62dvh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {Object.entries(data.upgrades).map(([uid, u]) => {
+                  const canAfford = adapterRef.current?.canBuyUpgrade(uid).ok ?? false;
+                  return (
+                    <div
+                      key={uid}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        background: 'linear-gradient(180deg, #fffef8 0%, #f7e9c8 100%)',
+                        border: '1.5px solid #c9a25e',
+                        boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
+                        borderRadius: 10,
+                        padding: 6,
+                      }}
+                    >
+                      <GameButton
+                        size="sm"
+                        fullWidth
+                        variant={canAfford ? 'primary-gold' : 'normal-stone'}
+                        disabled={!canAfford}
+                        onClick={() => {
+                          adapterRef.current?.buyUpgrade(uid);
+                          soundManager.play('coin');
+                          refreshState();
+                        }}
+                      >
+                        <span>{u.name}（</span>
+                        <PaintedIcon name="coin" size={14} />
+                        <span className="tabular">{u.cost}）</span>
+                      </GameButton>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', padding: '0 4px', lineHeight: 1.4 }}>
+                        {describeUpgrade(u)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </ParchmentSheet>
           </div>
         </div>
@@ -1190,7 +1691,43 @@ export function BattleScreen() {
         <div className={styles.modalBackdrop} onClick={() => setShowMenu(false)}>
           <div style={{ width: '100%', maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
             <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 17, textAlign: 'center' }}>対戦メニュー</strong>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingBottom: 8,
+                  borderBottom: '1.5px dashed #c9a25e',
+                }}
+              >
+                <strong style={{ fontSize: 17 }}>対戦メニュー</strong>
+                <RoundButton onClick={() => setShowMenu(false)} aria-label="閉じる">
+                  <PaintedIcon name="close" size={16} />
+                </RoundButton>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                <GameButton
+                  size="sm"
+                  variant={muted ? 'normal-stone' : 'selected-royal'}
+                  onClick={toggleMute}
+                >
+                  効果音 {muted ? 'OFF' : 'ON'}
+                </GameButton>
+                <GameButton
+                  size="sm"
+                  variant={bgmMuted ? 'normal-stone' : 'selected-royal'}
+                  onClick={toggleBgmMute}
+                >
+                  BGM {bgmMuted ? 'OFF' : 'ON'}
+                </GameButton>
+                <GameButton
+                  size="sm"
+                  variant={quality === '3d' ? 'selected-royal' : 'normal-stone'}
+                  onClick={() => setQuality(quality === '3d' ? '2d' : '3d')}
+                >
+                  {quality === '3d' ? '3D' : '2D省エネ'}
+                </GameButton>
+              </div>
               <GameButton
                 size="sm"
                 variant="normal-stone"
@@ -1204,23 +1741,33 @@ export function BattleScreen() {
                   {battleLog.length === 0 ? 'まだ行動がありません' : battleLog.map((line, i) => <div key={i}>• {line}</div>)}
                 </div>
               )}
-              <GameButton
-                variant="danger-ruby"
-                fullWidth
-                onClick={() => {
-                  setShowMenu(false);
-                  adapterRef.current?.surrender(activeSide);
-                  refreshState();
+              <div
+                style={{
+                  paddingTop: 8,
+                  borderTop: '1.5px dashed #c9a25e',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
                 }}
               >
-                降参する
-              </GameButton>
-              <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
-                ホームに戻る
-              </GameButton>
-              <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
-                試合を続ける
-              </GameButton>
+                <GameButton
+                  variant="danger-ruby"
+                  fullWidth
+                  onClick={() => {
+                    setShowMenu(false);
+                    adapterRef.current?.surrender(activeSide);
+                    refreshState();
+                  }}
+                >
+                  降参する
+                </GameButton>
+                <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
+                  ホームに戻る
+                </GameButton>
+                <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
+                  試合を続ける
+                </GameButton>
+              </div>
             </ParchmentSheet>
           </div>
         </div>
@@ -1233,6 +1780,8 @@ export function BattleScreen() {
           damageDealt={summary.damageDealt}
           cardsPlayed={summary.cardsPlayed}
           monstersDefeated={summary.monstersDefeated}
+          progression={computePlayerProgression(stats)}
+          battleLog={battleLog}
           onRematch={() => {
             if (playMode === 'ranked') {
               // ランクマッチの「もう1回」は、待合室で次の相手を探す

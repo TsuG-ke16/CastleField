@@ -55,6 +55,96 @@ function CameraRig({ tab }: { tab: AppTab }) {
   return null;
 }
 
+const CLOUD_DEFS = [
+  { pos: [-13.5, 7.6, -13] as const, scale: 1.35, speed: 0.22, phase: 0.0 },
+  { pos: [13.8, 6.4, -14] as const, scale: 1.25, speed: 0.18, phase: 1.6 },
+  { pos: [-12.8, 4.0, -5.5] as const, scale: 0.95, speed: 0.26, phase: 3.1 },
+  { pos: [13.2, 4.5, -5] as const, scale: 1.0, speed: 0.2, phase: 4.5 },
+  { pos: [0.5, 9.4, -18.5] as const, scale: 1.5, speed: 0.14, phase: 2.3 },
+];
+
+function FloatingClouds() {
+  const refs = useRef<Array<THREE.Group | null>>([]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    CLOUD_DEFS.forEach((c, idx) => {
+      const g = refs.current[idx];
+      if (!g) return;
+      g.position.x = c.pos[0] + Math.sin(t * c.speed + c.phase) * 1.4;
+      g.position.y = c.pos[1] + Math.cos(t * (c.speed * 1.3) + c.phase) * 0.22;
+    });
+  });
+
+  return (
+    <group>
+      {CLOUD_DEFS.map((c, i) => (
+        <group
+          key={i}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          position={[c.pos[0], c.pos[1], c.pos[2]]}
+          scale={c.scale}
+        >
+          <mesh position={[0, 0.18, 0]}>
+            <sphereGeometry args={[1.05, 12, 10]} />
+            <meshStandardMaterial color="#fffdf7" roughness={0.95} transparent opacity={0.9} />
+          </mesh>
+          <mesh position={[-0.95, -0.05, 0.1]}>
+            <sphereGeometry args={[0.78, 12, 10]} />
+            <meshStandardMaterial color="#fffdf7" roughness={0.95} transparent opacity={0.9} />
+          </mesh>
+          <mesh position={[0.92, -0.08, -0.05]}>
+            <sphereGeometry args={[0.82, 12, 10]} />
+            <meshStandardMaterial color="#fffdf7" roughness={0.95} transparent opacity={0.9} />
+          </mesh>
+          <mesh position={[0.15, -0.18, 0.45]}>
+            <sphereGeometry args={[0.68, 12, 10]} />
+            <meshStandardMaterial color="#fffdf7" roughness={0.95} transparent opacity={0.9} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+const MOTE_SEEDS = Array.from({ length: 14 }, (_, i) => ({
+  angle: (i / 14) * Math.PI * 2,
+  radius: 8.4 + ((i * 5) % 6),
+  yBase: 1.4 + ((i * 3) % 8),
+  speed: 0.9 + (i % 4) * 0.3,
+}));
+
+function SunlitMotes() {
+  const orbitRef = useRef<THREE.Group>(null);
+
+  useFrame(({ clock }, delta) => {
+    if (!orbitRef.current) return;
+    orbitRef.current.rotation.y += delta * 0.08;
+    const t = clock.getElapsedTime();
+    orbitRef.current.children.forEach((child, idx) => {
+      const m = MOTE_SEEDS[idx];
+      if (!m) return;
+      child.position.y = m.yBase + Math.sin(t * m.speed + idx) * 0.35;
+    });
+  });
+
+  return (
+    <group ref={orbitRef}>
+      {MOTE_SEEDS.map((m, i) => (
+        <mesh
+          key={i}
+          position={[Math.cos(m.angle) * m.radius, m.yBase, Math.sin(m.angle) * m.radius]}
+        >
+          <octahedronGeometry args={[0.13, 0]} />
+          <meshBasicMaterial color="#ffe89c" transparent opacity={0.72} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 export function HomeDioramaScene({ tab, mode, quality }: { tab: AppTab; mode: ModeId; quality: '3d' | '2d' }) {
   useEffect(() => {
     useGLTF.preload('/assets/v2/models/home-diorama-v2.glb', DRACO_PATH);
@@ -74,13 +164,22 @@ export function HomeDioramaScene({ tab, mode, quality }: { tab: AppTab; mode: Mo
         }}
       >
         <img
-          src="/assets/bg/home-castle.png"
+          src="/assets/v2/renders/home-portrait.webp"
           alt="王国の城"
-          style={{ width: 'min(92vw, 480px)', maxHeight: '55vh', objectFit: 'contain', filter: 'drop-shadow(0 12px 24px rgba(35,71,153,0.2))' }}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            objectPosition: '50% 42%',
+            filter: 'drop-shadow(0 12px 24px rgba(35,71,153,0.2))',
+          }}
         />
       </div>
     );
   }
+
+  const dirColor = mode === 'factions' ? '#ffe4b5' : mode === 'classic' ? '#fff2cc' : '#ffefc2';
+  const rimColor = mode === 'factions' ? '#c4a8ff' : mode === 'classic' ? '#ffd98a' : '#82c4ff';
 
   return (
     <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
@@ -91,9 +190,11 @@ export function HomeDioramaScene({ tab, mode, quality }: { tab: AppTab; mode: Mo
       >
         <ambientLight intensity={1.15} color="#fff8ea" />
         <hemisphereLight args={['#a8dcff', '#c9a66b', 1.1]} />
-        <directionalLight position={[12, 22, 14]} intensity={2.1} color="#fff4d8" />
-        <directionalLight position={[-10, 8, -12]} intensity={0.8} color="#82c4ff" />
+        <directionalLight position={[12, 22, 14]} intensity={2.15} color={dirColor} />
+        <directionalLight position={[-10, 8, -12]} intensity={0.85} color={rimColor} />
         <Suspense fallback={null}>
+          <FloatingClouds />
+          <SunlitMotes />
           <DioramaModel mode={mode} />
         </Suspense>
         <CameraRig tab={tab} />
