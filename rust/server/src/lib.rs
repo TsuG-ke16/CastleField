@@ -88,6 +88,24 @@ pub fn playable_for(game: &Game, seat: &str) -> Value {
     Value::Array(out)
 }
 
+/// その席が今買える強化（`{ upgradeId: { ok, reason? } }`。旧サーバーの state の `upgrades` と同じ形）。
+/// 自分のメインの場面でなければ、全部 ok:false
+pub fn upgrades_for(game: &Game, seat: &str) -> Value {
+    let mut m = serde_json::Map::new();
+    let my_main = game.phase() == "main" && game.current_player_id() == seat;
+    if let Some(ups) = game.config.upgrades.as_ref() {
+        for id in ups.keys() {
+            let v = if my_main {
+                action_to_value(game.can_buy_upgrade(id))
+            } else {
+                json!({ "ok": false, "reason": "あなたの番ではありません" })
+            };
+            m.insert(id.clone(), v);
+        }
+    }
+    Value::Object(m)
+}
+
 fn event_to_value(ev: &GameEvent) -> Value {
     serde_json::from_str(&ev.to_json().to_json_string()).unwrap_or(Value::Null)
 }
@@ -104,6 +122,9 @@ pub struct SequencedMsg {
     /// state と一緒に送る、その席の手札の各カードを今出せるか（`playable_for`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playable: Option<Value>,
+    /// state と一緒に送る、その席が今買える強化（`upgrades_for`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upgrades: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,7 +233,7 @@ impl Room {
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
-        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None });
+        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None, upgrades: None });
     }
 
     /// その席向けの今の盤面（手札の各カードを今出せるかも添える）
@@ -223,6 +244,7 @@ impl Room {
             event: None,
             state: Some(state_to_value(&self.game.get_state(Some(seat)))),
             playable: Some(playable_for(&self.game, seat)),
+            upgrades: Some(upgrades_for(&self.game, seat)),
         }
     }
 
@@ -257,7 +279,7 @@ impl Room {
     /// ゲームのイベントではない知らせ（スタンプ・ランクの結果）を流す
     pub fn push_raw(&mut self, event: Value) {
         self.seq += 1;
-        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None, playable: None };
+        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None, playable: None, upgrades: None };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
         }
@@ -273,6 +295,7 @@ impl Room {
             event: Some(event_to_value(&event)),
             state: None,
             playable: None,
+            upgrades: None,
         };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
@@ -664,7 +687,7 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             started = true;
         }
         let view = state_to_value(&room.game.get_state(Some(&seat_id)));
-        let playable = playable_for(&room.game, &seat_id);
+        let playable = json!({ "playable": playable_for(&room.game, &seat_id), "upgrades": upgrades_for(&room.game, &seat_id) });
         (seat_id, view, started, playable)
     };
 
@@ -681,7 +704,8 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             "playerId": seat_id,
             "started": started,
             "state": view_val,
-            "playable": playable,
+            "playable": playable["playable"],
+            "upgrades": playable["upgrades"],
         })),
     )
 }
@@ -881,7 +905,8 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
     let playable = playable_for(&room.game, &seat_id);
-    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable })))
+    let upgrades = upgrades_for(&room.game, &seat_id);
+    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable, "upgrades": upgrades })))
 }
 
 #[derive(Deserialize)]
@@ -994,6 +1019,7 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
             event: Some(json!({ "type": "seatConnections", "seats": room.connection_snapshot() })),
             state: None,
             playable: None,
+            upgrades: None,
         }
     };
     let _guard = SeatGuard { room: room_arc.clone(), seat: seat_id.clone() };

@@ -150,6 +150,12 @@ async fn join_play_reconnect_finish_and_reward() {
     assert!(other_resp["playable"].as_array().unwrap().iter().all(|p| p["ok"] == false && p["reason"] == "あなたの番ではありません"));
     // WebSocket の state にも入る
     assert!(st1["playable"].is_array(), "{st1}");
+    // 強化：手番の人は can_buy_upgrade の結果、手番でない人は全部「あなたの番ではありません」
+    let ups = turn_resp["upgrades"].as_object().unwrap();
+    assert!(!ups.is_empty());
+    assert!(ups.values().all(|u| u["ok"].is_boolean()));
+    assert!(other_resp["upgrades"].as_object().unwrap().values().all(|u| u["ok"] == false && u["reason"] == "あなたの番ではありません"));
+    assert!(st1["upgrades"].is_object(), "{st1}");
 
     // 対戦：手番の人がターンを終える（2回）
     let token_of = |pid: &str| if pid == pa { ta.clone() } else { tb.clone() };

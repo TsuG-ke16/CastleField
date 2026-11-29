@@ -164,5 +164,5 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - `playable_for(game, 席)`：`[{ cardId, ok, reason?, needsTarget?, targets: [{ playerId?, roadId?, soldierId?, monsterId? }] }]`。防御の場面は防御する人だけ `can_defend` / `get_defense_targets`、自分の番のメインは `can_play_card` / `get_targets`、ほかは ok:false（「あなたの番ではありません」「相手が防御を選んでいます」「試合は終わりました」）
 - コアの `can_play_card` は対象を選ぶカードを `ok: false`（「対象を選んでください」）で返すので、約束どおり `{ ok: true, needsTarget: true }` にそろえて送る
 - 入れる場所：WebSocket の state のメッセージ（`playable`）、`/api/action` と `/api/join` の返事（`playable`）。画面はあればこれを使い、なければ（古いサーバー）今までどおり推測する
-- 強化（`upgrades`）の買えるかは、まだ送っていない
+- 強化も同じく `upgrades_for(game, 席)`（`{ upgradeId: { ok, reason? } }`。自分のメインの場面でなければ全部 ok:false）を `upgrades` として送る。前の画面の判定はコインしか見ていなかった（回数の上限・買うたびの値段・手番を見ていなかった）
 
