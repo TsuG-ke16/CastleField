@@ -84,7 +84,8 @@
 
 .barRow {
   display: grid;
-  grid-template-columns: 54px 1fr 38px;
+  /* 右の「92/100」は数字の幅に合わせる（38px 固定だと7px はみ出していた） */
+  grid-template-columns: 54px minmax(0, 1fr) max-content;
   align-items: center;
   gap: 8px;
   font-size: 12px;

@@ -1,0 +1,209 @@
+// 画面仕様書（docs/v2-redesign/02-screen-ux-spec.md）の「4. 受け入れ基準」を自動で調べる。
+//   node web/scripts/ux-audit.cjs [URL]   （URL を省略すると http://localhost:8799。Rust サーバーか vite preview を先に起動）
+// 調べること（390×844・360×640・1280×800 の3サイズ × 各画面）：
+//   - ページ全体の横スクロール（はみ出し）
+//   - 画面に出ている文字の `undefined` / `NaN` / `[object Object]`
+//   - 画面の外（左右）にはみ出した文字
+//   - タップ領域が 44×44 CSS px より小さい操作部品
+//   - ショップ（スマホ）は、スクロールなしで商品が4つ以上見えること
+// Playwright は環境にあるものを使う（リポジトリには入れない）。見つかった件数を出し、1件でもあれば終了コード1
+const { chromium } = require('playwright');
+
+const BASE = (process.argv[2] || 'http://localhost:8799').replace(/\/+$/, '');
+const SIZES = [
+  { name: 'phone', width: 390, height: 844 },
+  { name: 'small', width: 360, height: 640 },
+  { name: 'pc', width: 1280, height: 800 },
+];
+const MIN_TAP = 44;
+
+async function nav(page, label) {
+  await page.getByRole('navigation', { name: 'メインナビゲーション' }).getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  await page.waitForTimeout(700);
+}
+
+async function menuSub(page, label) {
+  await nav(page, 'メニュー');
+  // 前に開いたメニューの中の画面にいたら、メニューへ戻る
+  const back = page.getByRole('button', { name: '← メニュー' });
+  if (await back.count()) await back.first().click();
+  await page.getByRole('button', { name: new RegExp(label) }).first().click();
+  await page.waitForTimeout(700);
+}
+
+/** 画面ごとの開き方 */
+const VIEWS = [
+  { name: 'home', open: (p) => nav(p, 'バトル') },
+  { name: 'deck', open: (p) => nav(p, 'デッキ') },
+  { name: 'gacha', open: (p) => nav(p, 'ガチャ') },
+  { name: 'shop', open: (p) => nav(p, 'ショップ') },
+  { name: 'menu', open: (p) => nav(p, 'メニュー') },
+  { name: 'menu/skins', open: (p) => menuSub(p, 'スキン装備') },
+  { name: 'menu/missions', open: (p) => menuSub(p, 'ランキング・実績ミッション') },
+  { name: 'menu/history', open: (p) => menuSub(p, '戦績・対戦履歴') },
+  { name: 'menu/guide', open: (p) => menuSub(p, '遊び方ガイド') },
+  { name: 'menu/friends', open: (p) => menuSub(p, 'フレンドコードで申請') },
+  {
+    name: 'skilltree',
+    open: async (p) => {
+      await menuSub(p, 'スキル作戦図');
+      await p.waitForTimeout(1200);
+    },
+  },
+];
+
+function inspect(minTap) {
+  const out = { overflowX: 0, badText: [], offscreenText: [], clippedBoxes: [], smallTargets: [] };
+  const vw = window.innerWidth;
+  out.overflowX = Math.max(0, document.documentElement.scrollWidth - vw);
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    const st = getComputedStyle(el);
+    return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05;
+  };
+  const label = (el) => (el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.textContent || '';
+    if (!t.trim() || !n.parentElement || !visible(n.parentElement)) continue;
+    if (/undefined|NaN|\[object Object\]/.test(t)) out.badText.push(t.trim().slice(0, 60));
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (r.width > 0 && (r.right > vw + 1 || r.left < -1)) {
+      // 横スクロールする入れ物・切り取る入れ物（省略記号「…」など）が画面の中にあれば、はみ出しとみなさない
+      let el = n.parentElement;
+      let scroller = false;
+      while (el && el !== document.body) {
+        const ox = getComputedStyle(el).overflowX;
+        if (ox === 'auto' || ox === 'scroll') {
+          scroller = true;
+          break;
+        }
+        if (ox === 'hidden' || ox === 'clip') {
+          const er = el.getBoundingClientRect();
+          if (er.left >= -1 && er.right <= vw + 1) {
+            scroller = true;
+            break;
+          }
+        }
+        el = el.parentElement;
+      }
+      if (!scroller) out.offscreenText.push(t.trim().slice(0, 40));
+    }
+  }
+  // グリッドが横にあふれていないか（縦スクロールのグリッドの中で右の列が切れる不具合を見つける）
+  for (const el of document.querySelectorAll('body *')) {
+    const st = getComputedStyle(el);
+    if (st.display !== 'grid' || !visible(el)) continue;
+    if (el.scrollWidth > el.clientWidth + 1) out.clippedBoxes.push(`グリッドが横にあふれる ${el.className || el.tagName}(+${el.scrollWidth - el.clientWidth}px)`);
+  }
+  // 枠のある箱（カード・ボタンなど）が画面の左右の端で切れていないか（横スクロールの入れ物の中は除く）
+  for (const el of document.querySelectorAll('body *')) {
+    const st = getComputedStyle(el);
+    if (st.position === 'fixed' || !(parseFloat(st.borderRightWidth) > 0 || parseFloat(st.borderLeftWidth) > 0)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.width >= vw || r.bottom < 0 || r.top > window.innerHeight) continue;
+    if (r.right <= vw + 1 && r.left >= -1) continue;
+    if (!visible(el)) continue;
+    let p = el.parentElement;
+    let inScroller = false;
+    while (p && p !== document.body) {
+      const ox = getComputedStyle(p).overflowX;
+      if (ox === 'auto' || ox === 'scroll') {
+        inScroller = true;
+        break;
+      }
+      p = p.parentElement;
+    }
+    if (!inScroller) out.clippedBoxes.push(`${label(el)}(${Math.round(r.left)}〜${Math.round(r.right)})`);
+  }
+  for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, [role=button], [role=tab]')) {
+    if (!visible(el) || el.disabled) continue;
+    const r = el.getBoundingClientRect();
+    // 画面の外（スクロールの先）にあるものも数える。大きさだけを見る
+    if (r.width < minTap || r.height < minTap) {
+      // 見えない当たり判定（::after など）で広げているものは、画面に見えていれば実際に押せる範囲を測る
+      if (r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= vw) {
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        // ほかの画面の下に隠れているもの（押せない）は数えない
+        const top = document.elementFromPoint(cx, cy);
+        if (top && top !== el && !el.contains(top) && !top.contains(el)) continue;
+        const h = minTap / 2 - 1;
+        const pts = [[cx, cy - h], [cx, cy + h], [cx - h, cy], [cx + h, cy]];
+        if (pts.every(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit && (hit === el || el.contains(hit)); })) continue;
+      }
+      // range（スライダー）・checkbox は、まわりのラベルで押せる大きさがあればよい
+      const lab = el.closest('label');
+      if (lab) {
+        const lr = lab.getBoundingClientRect();
+        if (lr.width >= minTap && lr.height >= minTap) continue;
+      }
+      out.smallTargets.push(`${label(el)}(${Math.round(r.width)}x${Math.round(r.height)})`);
+    }
+  }
+  return out;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  let problems = 0;
+  const report = [];
+  for (const size of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(2500);
+    for (const view of VIEWS) {
+      try {
+        await view.open(page);
+      } catch (e) {
+        report.push(`[${size.name}] ${view.name}: 開けませんでした (${String(e.message).split('\n')[0]})`);
+        problems++;
+        continue;
+      }
+      const r = await page.evaluate(inspect, MIN_TAP);
+      const lines = [];
+      if (r.overflowX > 1) lines.push(`横スクロール ${r.overflowX}px`);
+      if (r.badText.length) lines.push(`おかしな文字: ${[...new Set(r.badText)].join(' / ')}`);
+      if (r.clippedBoxes.length) lines.push(`画面の端で切れた箱 ${r.clippedBoxes.length}件: ${[...new Set(r.clippedBoxes)].slice(0, 6).join(' / ')}`);
+      if (r.offscreenText.length) lines.push(`画面外の文字: ${[...new Set(r.offscreenText)].slice(0, 6).join(' / ')}`);
+      if (r.smallTargets.length) lines.push(`44px未満のタップ領域 ${r.smallTargets.length}件: ${[...new Set(r.smallTargets)].slice(0, 8).join(' / ')}`);
+      if (view.name === 'shop' && size.name !== 'pc') {
+        const shown = await page.evaluate(() => {
+          const btns = [...document.querySelectorAll('button')].filter((b) => /^(買う|交換|所持済み|装備|ガチャ|ランク報酬)/.test((b.textContent || '').trim()));
+          return btns.filter((b) => {
+            const rc = b.closest('div')?.getBoundingClientRect() || b.getBoundingClientRect();
+            return rc.top >= 0 && rc.top < window.innerHeight;
+          }).length;
+        });
+        if (shown < 4) lines.push(`スクロールなしで見える商品 ${shown}件（4件以上が目安）`);
+      }
+      if (lines.length) {
+        problems += lines.length;
+        report.push(`[${size.name}] ${view.name}:\n  - ${lines.join('\n  - ')}`);
+      }
+      if (process.env.UX_AUDIT_SHOTS) await page.screenshot({ path: `${process.env.UX_AUDIT_SHOTS}/${size.name}-${view.name.replace('/', '-')}.png` });
+      // スキルツリーは別画面なので、戻る
+      if (view.name === 'skilltree') {
+        const back = page.getByRole('button', { name: /戻る|閉じる|←/ }).first();
+        if (await back.count()) await back.click().catch(() => {});
+        await page.waitForTimeout(500);
+      }
+    }
+    if (errors.length) {
+      problems += errors.length;
+      report.push(`[${size.name}] ページのエラー: ${errors.join(' / ')}`);
+    }
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(report.length ? report.join('\n') : '問題なし');
+  console.log(`problems=${problems}`);
+  process.exit(problems ? 1 : 0);
+})();
