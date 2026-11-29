@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { computePlayerProgression, useAppStore } from './stores/useAppStore';
 import { cardTypeToImagePath } from './engine/dataLoader';
 import { soundManager } from './audio/soundManager';
 import { TopBar, BottomNav } from './components/nav/NavChrome';
-import { HomeDioramaScene } from './scene3d/HomeDioramaScene';
+import { HomeBackdrop } from './scene3d/HomeBackdrop';
 import { HomeScreen } from './screens/HomeScreen';
 import { PaintedIcon } from './components/ui/PaintedIcon';
 import { ParchmentSheet } from './components/ui/Surfaces';
@@ -18,6 +19,60 @@ const ShopScreen = lazy(() => import('./screens/ShopScreen').then((m) => ({ defa
 const MenuScreen = lazy(() => import('./screens/MenuScreen').then((m) => ({ default: m.MenuScreen })));
 const SkillTreeScreen = lazy(() => import('./screens/SkillTreeScreen').then((m) => ({ default: m.SkillTreeScreen })));
 
+const TAB_BACKDROPS: Partial<Record<'deck' | 'gacha' | 'shop' | 'menu', { src: string; alt: string; veil: string }>> = {
+  gacha: {
+    src: '/assets/v2/renders/bg-gacha-vault.webp',
+    alt: '王国の召喚宝物庫',
+    veil: 'linear-gradient(180deg, rgba(255, 248, 232, 0.22) 0%, rgba(255, 242, 210, 0.1) 48%, rgba(56, 30, 12, 0.24) 100%)',
+  },
+  shop: {
+    src: '/assets/v2/renders/bg-shop-stall.webp',
+    alt: '王国のアイテムショップ',
+    veil: 'linear-gradient(180deg, rgba(255, 250, 240, 0.28) 0%, rgba(255, 246, 224, 0.18) 52%, rgba(74, 46, 26, 0.2) 100%)',
+  },
+  deck: {
+    src: '/assets/v2/renders/bg-deck-table.webp',
+    alt: '王国の作戦卓',
+    veil: 'linear-gradient(180deg, rgba(44, 24, 10, 0.18) 0%, rgba(255, 246, 224, 0.08) 55%, rgba(44, 24, 10, 0.26) 100%)',
+  },
+  menu: {
+    src: '/assets/v2/renders/bg-menu-hall.webp',
+    alt: '王宮のギャラリー回廊',
+    veil: 'linear-gradient(180deg, rgba(255, 250, 240, 0.24) 0%, rgba(255, 248, 232, 0.12) 55%, rgba(35, 71, 153, 0.14) 100%)',
+  },
+};
+
+function TabBackdrop({ tab }: { tab: 'battle' | 'deck' | 'gacha' | 'shop' | 'menu' }) {
+  if (tab === 'battle') return null;
+  const spec = TAB_BACKDROPS[tab];
+  if (!spec) return null;
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        zIndex: 1,
+        pointerEvents: 'none',
+        overflow: 'hidden',
+      }}
+    >
+      <img
+        src={spec.src}
+        alt=""
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          objectPosition: '50% 45%',
+          display: 'block',
+        }}
+      />
+      <div style={{ position: 'absolute', inset: 0, background: spec.veil }} />
+    </div>
+  );
+}
+
 const AVATAR_CHOICES = [
   'infantry',
   'knight',
@@ -31,8 +86,20 @@ const AVATAR_CHOICES = [
 
 function RouteFallback() {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', fontWeight: 900 }}>
-      読み込み中…
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+      <span
+        style={{
+          padding: '8px 18px',
+          borderRadius: 999,
+          border: '2px solid #4a2e1a',
+          background: 'linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(246, 230, 188, 0.96) 100%)',
+          boxShadow: 'inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(74, 46, 26, 0.25)',
+          fontWeight: 900,
+          fontSize: 13,
+        }}
+      >
+        読み込み中…
+      </span>
     </div>
   );
 }
@@ -45,6 +112,7 @@ export function App() {
     tab,
     mode,
     quality,
+    reducedMotion,
     inBattle,
     playerName,
     avatarCardType,
@@ -130,9 +198,65 @@ export function App() {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 12 }}>
-        <img src="/assets/castles/castle-blue.png" alt="" style={{ width: 96, height: 96, objectFit: 'contain' }} />
-        <strong style={{ fontSize: 18 }}>キャッスルフィールド v2 を読み込み中…</strong>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100%',
+          gap: 12,
+          background: 'radial-gradient(circle at 50% 42%, #fff8e2 0%, #bfe6ff 58%, #7ec7ff 100%)',
+        }}
+      >
+        <div
+          style={{
+            width: 132,
+            height: 132,
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'radial-gradient(circle, rgba(255, 232, 140, 0.78) 0%, rgba(255, 250, 240, 0.16) 70%, transparent 100%)',
+          }}
+        >
+          <img
+            src="/assets/v2/icons/emblem-castlefield.webp"
+            alt=""
+            style={{
+              width: 112,
+              height: 112,
+              objectFit: 'contain',
+              filter: 'drop-shadow(0 4px 0 rgba(74, 46, 26, 0.34)) drop-shadow(0 8px 16px rgba(255, 214, 102, 0.45))',
+            }}
+          />
+        </div>
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 900,
+            letterSpacing: '0.16em',
+            color: '#ffe896',
+            background: 'linear-gradient(180deg, #2b54b2 0%, #1b3982 100%)',
+            border: '1.5px solid #ffd98a',
+            borderRadius: 999,
+            padding: '3px 12px',
+            boxShadow: '0 2px 0 rgba(74, 46, 26, 0.35)',
+          }}
+        >
+          CASTLE FIELD
+        </span>
+        <strong
+          style={{
+            fontSize: 18,
+            color: '#fffaf0',
+            WebkitTextStroke: '3px #4a2e1a',
+            paintOrder: 'stroke fill',
+            textShadow: '0 2px 0 #4a2e1a',
+          }}
+        >
+          読み込み中…
+        </strong>
       </div>
     );
   }
@@ -164,7 +288,7 @@ export function App() {
       <TopBar onOpenNotice={() => setNoticeOpen(true)} onOpenProfile={() => setProfileOpen(true)} />
 
       <main style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {tab === 'battle' && <HomeDioramaScene tab={tab} mode={mode} quality={quality} />}
+        {tab === 'battle' ? <HomeBackdrop tab={tab} mode={mode} quality={quality} /> : <TabBackdrop tab={tab} />}
 
         {tab === 'battle' && invitedRoom && (
           <div
@@ -200,13 +324,26 @@ export function App() {
           </div>
         )}
 
-        {tab === 'battle' && <HomeScreen onOpenSkillTree={() => setSkillTreeOpen(true)} />}
-        <Suspense fallback={<RouteFallback />}>
-          {tab === 'deck' && <DeckScreen />}
-          {tab === 'gacha' && <GachaScreen />}
-          {tab === 'shop' && <ShopScreen />}
-          {tab === 'menu' && <MenuScreen onOpenSkillTree={() => setSkillTreeOpen(true)} />}
-        </Suspense>
+        <motion.div
+          key={tab}
+          initial={reducedMotion ? false : { opacity: 0.72, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.14 }}
+          style={{
+            position: 'relative',
+            zIndex: 10,
+            width: '100%',
+            height: '100%',
+          }}
+        >
+          {tab === 'battle' && <HomeScreen onOpenSkillTree={() => setSkillTreeOpen(true)} />}
+          <Suspense fallback={<RouteFallback />}>
+            {tab === 'deck' && <DeckScreen />}
+            {tab === 'gacha' && <GachaScreen />}
+            {tab === 'shop' && <ShopScreen />}
+            {tab === 'menu' && <MenuScreen onOpenSkillTree={() => setSkillTreeOpen(true)} />}
+          </Suspense>
+        </motion.div>
       </main>
 
       <BottomNav />
@@ -230,10 +367,10 @@ export function App() {
             padding: '8px 14px',
             borderRadius: 12,
             border: '2px solid #4a2e1a',
-            background: '#fff6dc',
+            background: 'linear-gradient(180deg, #fffdf5 0%, #f6e4ba 100%)',
             fontSize: 13,
             fontWeight: 900,
-            boxShadow: 'var(--cf-shadow-float)',
+            boxShadow: 'inset 0 1.5px 0 #ffffff, var(--cf-shadow-float)',
           }}
         >
           {walletMessage}
@@ -242,7 +379,18 @@ export function App() {
 
       {profileOpen && (
         <div
-          style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(28,17,8,0.58)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 60,
+            background: 'rgba(28,17,8,0.58)',
+            backdropFilter: 'blur(4px)',
+            WebkitBackdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
           onClick={() => setProfileOpen(false)}
         >
           <div style={{ width: '100%', maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
@@ -254,7 +402,18 @@ export function App() {
                 </RoundButton>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#fbf3dc', padding: 10, borderRadius: 12, border: '1.5px solid #d4bc7d' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  background: 'linear-gradient(180deg, #fffdf6 0%, #f7e9c8 100%)',
+                  padding: 10,
+                  borderRadius: 12,
+                  border: '1.5px solid #c9a25e',
+                  boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
+                }}
+              >
                 <span style={{ padding: selectedIconFrame ? 12 : 0 }}>
                   <FramedAvatar
                     cardType={avatarCardType}
@@ -266,8 +425,8 @@ export function App() {
                 <div style={{ flex: 1, fontSize: 12, fontWeight: 900 }}>
                   <div style={{ fontSize: 15 }}>Lv.{prog.level} {prog.title}</div>
                   <div>総XP: {prog.xp} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
-                  <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', overflow: 'hidden' }}>
-                    <div style={{ width: `${prog.currentLevelXp}%`, height: '100%', background: '#3465cc' }} />
+                  <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
+                    <div style={{ width: `${prog.currentLevelXp}%`, height: '100%', background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.55)' }} />
                   </div>
                 </div>
               </div>
@@ -360,15 +519,31 @@ export function App() {
 
       {noticeOpen && (
         <div
-          style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(28,17,8,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 60,
+            background: 'rgba(28,17,8,0.55)',
+            backdropFilter: 'blur(4px)',
+            WebkitBackdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
           onClick={() => setNoticeOpen(false)}
         >
-          <div style={{ width: '100%', maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 17 }}>王国のお知らせ</strong>
-              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: 1.6 }}>
-                CastleField v2（脱SVG・新ボタン・Blender 3D・Rust WASM・4陣営/クラシック・スタンプ＆URL招待）へ完全刷新！外でもスマホ片手で快適に対戦できます。
-              </p>
+          <div style={{ width: '100%', maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '80dvh', overflowY: 'auto' }}>
+              <strong style={{ fontSize: 17 }}>王国のお知らせ（v2 更新情報）</strong>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, fontWeight: 700, lineHeight: 1.65, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <li>手描きの専用背景イラスト・王宮紋章エンブレム・SR/URカード光沢＆属性バトル演出を追加！</li>
+                <li>2D省エネモード &amp; 3Dジオラマ描画を対戦メニューからいつでも切替できます。</li>
+                <li>マイデッキ4枠（コピー・名前変更・採用中絞り込み・レアリティ分布グラフ）に対応。</li>
+                <li>バトル終了後に自動記録される対戦履歴（直近12戦・ログ展開）＆リザルト XP/ログ確認。</li>
+                <li>ショップ並び替え・レア度色分け＆ガチャ獲得時の1タップ装備を追加。</li>
+                <li>PC操作：<code>1</code>〜<code>9</code> 手札選択 / <code>Space</code>・<code>Enter</code> ターン終了 / <code>Esc</code> メニュー。</li>
+              </ul>
               <GameButton variant="primary-gold" fullWidth onClick={() => setNoticeOpen(false)}>
                 わかった
               </GameButton>

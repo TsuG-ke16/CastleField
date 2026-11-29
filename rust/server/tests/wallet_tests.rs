@@ -165,3 +165,41 @@ async fn transfer_code_moves_account_once_and_retires_old_secret() {
     let r = post(&e, "/api/economy/wallet", b.clone()).await;
     assert_eq!(r["ok"], true, "期限切れのコードを使われても、今の鍵はそのまま");
 }
+
+fn gacha_json() -> Value {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+    serde_json::from_str(&std::fs::read_to_string(root.join("data/gacha.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn gacha_price_and_shortage_follow_gacha_json() {
+    let e = env("gachacfg");
+    let a = guest(&e).await;
+    let cfg = gacha_json();
+    let single = cfg["banners"]["standard"]["costSingle"].as_i64().unwrap();
+    let ten = cfg["banners"]["standard"]["costTen"].as_i64().unwrap();
+    let w0 = post(&e, "/api/economy/wallet", a.clone()).await;
+    let coins0 = w0["coins"].as_i64().unwrap();
+
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
+    assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single);
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single - ten);
+    assert!(g["results"].as_array().unwrap().iter().any(|r| ["rare", "epic", "legendary"].contains(&r["rarity"].as_str().unwrap())), "10連は rare 以上が1枚以上");
+
+    // （重複ポイントのレアリティ別の確認は lib.rs の gacha_state_tests::duplicate_always_pays_points_by_rarity。確率に左右されない形）
+
+    // コイン不足は断る
+    loop {
+        let w = post(&e, "/api/economy/wallet", a.clone()).await;
+        if w["coins"].as_i64().unwrap() < ten {
+            break;
+        }
+        post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    }
+    let w = post(&e, "/api/economy/wallet", a.clone()).await;
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g["ok"], false);
+    let w2 = post(&e, "/api/economy/wallet", a.clone()).await;
+    assert_eq!(w["coins"], w2["coins"], "断ったらコインは減らない");
+}

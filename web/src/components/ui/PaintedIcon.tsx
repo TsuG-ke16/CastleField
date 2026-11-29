@@ -28,7 +28,11 @@ export type PaintedIconName =
   | 'fire'
   | 'water'
   | 'wind'
-  | 'earth';
+  | 'earth'
+  | 'faction-kingdom'
+  | 'faction-forest'
+  | 'faction-demon'
+  | 'faction-dragon';
 
 interface PaintedIconProps {
   name: PaintedIconName;

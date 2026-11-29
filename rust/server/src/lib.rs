@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod friends;
+pub mod gacha;
 pub mod ranked;
 pub mod util;
 pub mod wallet;
@@ -193,6 +195,7 @@ pub struct AppState {
     pub started_at: Instant,
     pub base_config: GameConfig,
     pub shop_items: Vec<ShopItem>,
+    pub gacha: gacha::GachaConfig,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -330,8 +333,9 @@ pub fn create_state_with_clock(
     db_path: &Path,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 ) -> Result<Arc<AppState>, String> {
-    if let Some(parent) = db_path.parent() {
-        let _ = fs::create_dir_all(parent);
+    if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create db dir {}: {e}", parent.display()))?;
     }
     let db = Database::create(db_path).map_err(|e| format!("redb open failed: {e}"))?;
     {
@@ -347,10 +351,12 @@ pub fn create_state_with_clock(
     let (base_config, shop_items) = load_config_from_dir(data_dir)?;
     let ranked_cfg = ranked::load_ranked_config(data_dir)?;
     let economy = wallet::load_economy_config(data_dir)?;
+    let gacha = gacha::load_gacha_config(data_dir)?;
     Ok(Arc::new(AppState {
         started_at: Instant::now(),
         base_config,
         shop_items,
+        gacha,
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -384,6 +390,15 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/account/profile", post(ranked::api_account_profile))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
+        .route("/api/friends/code", post(friends::api_code))
+        .route("/api/friends/search", post(friends::api_search))
+        .route("/api/friends/request", post(friends::api_request))
+        .route("/api/friends/respond", post(friends::api_respond))
+        .route("/api/friends/cancel", post(friends::api_cancel))
+        .route("/api/friends/remove", post(friends::api_remove))
+        .route("/api/friends/list", post(friends::api_list))
+        .route("/api/friends/block", post(friends::api_block))
+        .route("/api/friends/unblock", post(friends::api_unblock))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
@@ -893,56 +908,46 @@ async fn api_economy_gacha(State(state): State<Arc<AppState>>, Json(req): Json<G
         Err(e) => return e,
     };
     let count = if req.count == 10 { 10 } else { 1 };
-    let cost = if count == 10 { 900 } else { 100 };
     let db = state.db.lock().unwrap();
     let mut prof = load_profile(&db, &acc.user_id);
+    // 時刻に左右されない OS 由来の種（毎回違う）。抽選そのものは gacha::roll_many（rng を渡す純粋関数）
+    let mut rng = Mulberry32::new(gacha::random_seed() ^ prof.gacha_rolls.wrapping_mul(2654435761));
+    let results = match gacha_pull(&state, &mut prof, count, &mut rng) {
+        Ok(r) => r,
+        Err(reason) => return (StatusCode::OK, Json(json!({ "ok": false, "reason": reason }))),
+    };
+    if let Err(e) = save_profile(&db, &prof) {
+        eprintln!("save_profile failed: {e}");
+        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "保存に失敗しました" })));
+    }
+    (StatusCode::OK, Json(json!({ "ok": true, "results": results, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+}
+
+/// ガチャ1回ぶんの処理（プロフィールを書きかえるだけ。保存は呼ぶ側）。
+/// 景品がなければ、コインを減らす前に断る
+pub(crate) fn gacha_pull(state: &AppState, prof: &mut EconomyProfile, count: u32, rng: &mut Mulberry32) -> Result<Vec<Value>, String> {
+    if state.shop_items.is_empty() {
+        return Err("ガチャの景品がありません".into());
+    }
+    let cost = if count == 10 { state.gacha.cost_ten } else { state.gacha.cost_single };
     if prof.coins < cost {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "コインが足りません" })));
+        return Err("コインが足りません".into());
     }
     prof.coins -= cost;
-    let mut rng = Mulberry32::new((state.started_at.elapsed().as_nanos() as u32) ^ (prof.pity_count + 1));
+    let (picks, pity) = gacha::roll_many(&state.gacha, &state.shop_items, rng, prof.pity_count, count);
+    prof.pity_count = pity;
     let mut results = Vec::new();
-    for i in 0..count {
-        prof.pity_count += 1;
+    for picked in picks {
         prof.gacha_rolls += 1;
-        let force_epic = prof.pity_count >= 40;
-        let force_rare = count == 10 && i == 9;
-        let mut candidates: Vec<&(String, String, String, i32)> = state.shop_items.iter().collect();
-        if force_epic {
-            let epics: Vec<_> = candidates.iter().copied().filter(|x| x.2 == "epic" || x.2 == "legendary").collect();
-            if !epics.is_empty() {
-                candidates = epics;
-            }
-            prof.pity_count = 0;
-        } else if force_rare {
-            let rares: Vec<_> = candidates.iter().copied().filter(|x| x.2 != "common").collect();
-            if !rares.is_empty() {
-                candidates = rares;
-            }
-        }
-        let picked = if candidates.is_empty() {
-            ("unit_crimson".into(), "紅蓮の兵".into(), "uncommon".into(), 300)
-        } else {
-            candidates[rng.next_usize(candidates.len())].clone()
-        };
-        if picked.2 == "epic" || picked.2 == "legendary" {
-            prof.pity_count = 0;
-        }
         let is_new = !prof.owned_skins.contains(&picked.0);
         if is_new {
             prof.owned_skins.push(picked.0.clone());
         } else {
-            prof.points += 25;
+            prof.points += state.gacha.duplicate_points.get(&picked.2).copied().unwrap_or(0);
         }
-        results.push(json!({
-            "id": picked.0,
-            "name": picked.1,
-            "rarity": picked.2,
-            "isNew": is_new,
-        }));
+        results.push(json!({ "id": picked.0, "name": picked.1, "rarity": picked.2, "isNew": is_new }));
     }
-    let _ = save_profile(&db, &prof);
-    (StatusCode::OK, Json(json!({ "ok": true, "results": results, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+    Ok(results)
 }
 
 #[derive(Deserialize)]
@@ -984,6 +989,102 @@ async fn api_economy_buy(State(state): State<Arc<AppState>>, Json(req): Json<Buy
         prof.coins -= *base_price;
     }
     prof.owned_skins.push(req.item_id);
-    let _ = save_profile(&db, &prof);
+    if let Err(e) = save_profile(&db, &prof) {
+        eprintln!("save_profile failed: {e}");
+        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "保存に失敗しました" })));
+    }
     (StatusCode::OK, Json(json!({ "ok": true, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+}
+
+#[cfg(test)]
+mod gacha_state_tests {
+    use super::*;
+
+    fn state(name: &str) -> (Arc<AppState>, PathBuf) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+        let db = std::env::temp_dir().join(format!("cf_gacha_unit_{name}_{}.redb", std::process::id()));
+        let _ = fs::remove_file(&db);
+        (create_state(&root.join("data"), &db).unwrap(), db)
+    }
+
+    #[test]
+    fn pity_39_gives_epic_and_resets_and_persists_across_requests() {
+        let (st, dbp) = state("pity");
+        let mut prof = EconomyProfile { user_id: "u1".into(), pity_count: 39, coins: 1000, ..Default::default() };
+        let mut rng = Mulberry32::new(9);
+        let r = gacha_pull(&st, &mut prof, 1, &mut rng).unwrap();
+        assert!(["epic", "legendary"].contains(&r[0]["rarity"].as_str().unwrap()));
+        assert_eq!(prof.pity_count, 0);
+        {
+            let db = st.db.lock().unwrap();
+            save_profile(&db, &prof).unwrap();
+            let again = load_profile(&db, "u1");
+            assert_eq!(again.pity_count, 0);
+            assert_eq!(again.coins, 900);
+        }
+        // 次のリクエストは保存された値から続く
+        let mut prof2 = {
+            let db = st.db.lock().unwrap();
+            load_profile(&db, "u1")
+        };
+        gacha_pull(&st, &mut prof2, 1, &mut rng).unwrap();
+        assert!(prof2.pity_count <= 1);
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
+
+    #[test]
+    fn duplicate_always_pays_points_by_rarity() {
+        let (st, dbp) = state("dup");
+        // 全景品を持っている → 引いたものはすべて重複
+        let owned: Vec<String> = st.shop_items.iter().map(|i| i.0.clone()).collect();
+        let mut prof = EconomyProfile { user_id: "u2".into(), coins: 5000, owned_skins: owned, points: 0, ..Default::default() };
+        let mut rng = Mulberry32::new(5);
+        let r = gacha_pull(&st, &mut prof, 10, &mut rng).unwrap();
+        let want: i32 = r.iter().map(|x| st.gacha.duplicate_points[x["rarity"].as_str().unwrap()]).sum();
+        assert!(r.iter().all(|x| x["isNew"] == false));
+        assert_eq!(prof.points, want);
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
+
+    #[test]
+    fn empty_shop_is_refused_without_charging() {
+        let (mut st, dbp) = state("empty");
+        Arc::get_mut(&mut st).unwrap().shop_items.clear();
+        let mut prof = EconomyProfile { user_id: "u3".into(), coins: 1000, ..Default::default() };
+        let mut rng = Mulberry32::new(1);
+        let e = gacha_pull(&st, &mut prof, 1, &mut rng).unwrap_err();
+        assert_eq!(e, "ガチャの景品がありません");
+        assert_eq!(prof.coins, 1000);
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
+
+    #[test]
+    fn broken_gacha_json_stops_startup() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+        let tmp = std::env::temp_dir().join(format!("cf_gacha_data_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fn copy(a: &Path, b: &Path) {
+            fs::create_dir_all(b).unwrap();
+            for e in fs::read_dir(a).unwrap() {
+                let e = e.unwrap();
+                let t = b.join(e.file_name());
+                if e.path().is_dir() { copy(&e.path(), &t) } else { fs::copy(e.path(), &t).unwrap(); }
+            }
+        }
+        copy(&root.join("data"), &tmp);
+        let db = std::env::temp_dir().join(format!("cf_gacha_unit_broken_{}.redb", std::process::id()));
+        for body in ["{ broken", "{}"] {
+            fs::write(tmp.join("gacha.json"), body).unwrap();
+            let _ = fs::remove_file(&db);
+            assert!(create_state(&tmp, &db).is_err(), "{body}");
+        }
+        fs::remove_file(tmp.join("gacha.json")).unwrap();
+        let _ = fs::remove_file(&db);
+        assert!(create_state(&tmp, &db).is_err(), "欠けている");
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_file(db);
+    }
 }

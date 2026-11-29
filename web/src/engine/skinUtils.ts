@@ -32,10 +32,10 @@ export function getSkinFilter(
 
 export function getSkinPreviewImage(slotOrId: string): string {
   if (slotOrId === 'castle' || slotOrId.startsWith('castle')) {
-    return '/assets/castles/castle-blue.png';
+    return '/assets/v2/renders/castle-blue-v2.webp';
   }
   if (slotOrId === 'cardBack' || slotOrId === 'back' || slotOrId.includes('back') || slotOrId.includes('cardBack')) {
-    return '/assets/ui/card-back.png';
+    return '/assets/v2/ui/frames/card-back-v2.webp';
   }
   if (slotOrId === 'spellSkin' || slotOrId.startsWith('spell')) {
     return '/assets/cards/card-fireball.png';

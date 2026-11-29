@@ -12,10 +12,10 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import styles from './HomeScreen.module.css';
 
 const FACTIONS: Array<{ id: FactionId; label: string; desc: string; icon: PaintedIconName }> = [
-  { id: 'kingdom', label: '王国', desc: '守りと回復で粘り、光の騎士で押し切る', icon: 'crown' },
-  { id: 'forest', label: '森の同盟', desc: '4大精霊が毎ターン連動し元素反応を起こす', icon: 'wind' },
-  { id: 'demon', label: '魔族軍', desc: '毒・闇侵食・骸骨兵の蘇生で守りを貫く', icon: 'fire' },
-  { id: 'dragon', label: '竜族帝国', desc: '炎と雷の高火力竜で短期決戦を狙う', icon: 'fire' },
+  { id: 'kingdom', label: '王国', desc: '守りと回復で粘り、光の騎士で押し切る', icon: 'faction-kingdom' },
+  { id: 'forest', label: '森の同盟', desc: '4大精霊が毎ターン連動し元素反応を起こす', icon: 'faction-forest' },
+  { id: 'demon', label: '魔族軍', desc: '毒・闇侵食・骸骨兵の蘇生で守りを貫く', icon: 'faction-demon' },
+  { id: 'dragon', label: '竜族帝国', desc: '炎と雷の高火力竜で短期決戦を狙う', icon: 'faction-dragon' },
 ];
 
 const MODES: Array<{ id: ModeId; label: string; headline: string }> = [
@@ -52,6 +52,9 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     selectedFactionId,
     setSelectedFactionId,
     customDeck,
+    customDecks,
+    activeCustomSlot,
+    selectCustomSlot,
     onlinePassphrase,
     setOnlinePassphrase,
     onlineServerUrl,
@@ -69,8 +72,13 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   const [sheet, setSheet] = useState<'none' | 'deck' | 'match' | 'faction'>('none');
   const [serverStatus, setServerStatus] = useState<string | null>(null);
+  const [deckWarning, setDeckWarning] = useState<string | null>(null);
   const lobbyOpen = rankedLobbyRequested;
   const setLobbyOpen = setRankedLobbyRequested;
+
+  useEffect(() => {
+    setDeckWarning(null);
+  }, [selectedDeckId, activeCustomSlot, mode, customDeck]);
 
   // 前にランクマッチを遊んだ端末なら、今のランクを静かに読む（つながらなければ何もしない）
   useEffect(() => {
@@ -98,6 +106,27 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       setSheet('match');
       return;
     }
+    if (mode === 'kingdom' && selectedDeckId === 'custom') {
+      const cardsMap = data?.cards || {};
+      const raritiesMap = data?.rarities || {};
+      let totalCards = 0;
+      let totalCost = 0;
+      for (const [k, cnt] of Object.entries(customDeck || {})) {
+        if (!cnt || cnt <= 0) continue;
+        totalCards += cnt;
+        const r = cardsMap[k]?.rarity || 'common';
+        totalCost += (raritiesMap[r]?.deckCost ?? 1) * cnt;
+      }
+      if (totalCards === 0) {
+        setDeckWarning('カスタムデッキが空です。デッキ画面でカードを1枚以上追加してください。');
+        return;
+      }
+      if (totalCost > 100) {
+        setDeckWarning(`カスタムデッキのコストが上限(100)を超えています（現在 ${totalCost}）。`);
+        return;
+      }
+    }
+    setDeckWarning(null);
     startBattle();
   };
 
@@ -127,7 +156,8 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   const activeMode = MODES.find((m) => m.id === mode) || MODES[0];
   const deckEntry = selectedDeckId === 'custom' ? null : data?.decks?.[selectedDeckId];
-  const deckName = selectedDeckId === 'custom' ? '★ オリジナル' : (deckEntry?.name || 'バランス（コスト制）');
+  const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
+  const deckName = selectedDeckId === 'custom' ? `★ ${activeCustomName}` : (deckEntry?.name || 'バランス（コスト制）');
   const deckPreviewCards =
     selectedDeckId === 'custom'
       ? Object.keys(customDeck).slice(0, 2)
@@ -160,9 +190,17 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       </div>
 
       <div className={styles.stageSpacer}>
-        <div className={styles.heroTitle}>
-          <span className={styles.brandSmall}>CASTLE FIELD</span>
-          <h1 className={styles.heroHeading}>{activeMode.headline}</h1>
+        <div className={styles.heroHeaderRow}>
+          <img
+            src="/assets/v2/icons/emblem-castlefield.webp"
+            alt=""
+            aria-hidden="true"
+            className={styles.heroEmblem}
+          />
+          <div className={styles.heroTitle}>
+            <span className={styles.brandSmall}>CASTLE FIELD</span>
+            <h1 className={styles.heroHeading}>{activeMode.headline}</h1>
+          </div>
         </div>
 
         <button
@@ -196,7 +234,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               className={styles.prepChip}
               onClick={() => setSheet('faction')}
             >
-              <PaintedIcon name={FACTIONS.find((f) => f.id === selectedFactionId)?.icon || 'crown'} size={26} />
+              <PaintedIcon name={FACTIONS.find((f) => f.id === selectedFactionId)?.icon || 'faction-kingdom'} size={30} />
               <div className={styles.chipTexts}>
                 <span className={styles.chipLabel}>使用陣営</span>
                 <span className={styles.chipValue}>{FACTIONS.find((f) => f.id === selectedFactionId)?.label || '王国'}</span>
@@ -243,6 +281,31 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </div>
           </button>
         </div>
+
+        {deckWarning && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '6px 10px',
+              borderRadius: 12,
+              border: '2px solid #de4f46',
+              background: 'rgba(255, 240, 238, 0.96)',
+              color: '#8c1d18',
+              fontSize: 11,
+              fontWeight: 900,
+              boxShadow: '0 3px 0 rgba(74, 46, 26, 0.25)',
+            }}
+          >
+            <span style={{ flex: 1, lineHeight: 1.35 }}>{deckWarning}</span>
+            <GameButton size="sm" variant="normal-stone" onClick={() => setTab('deck')}>
+              デッキを編集
+            </GameButton>
+          </div>
+        )}
 
         <GameButton
           variant="primary-gold"
@@ -297,7 +360,22 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                           setSheet('none');
                         }}
                       >
-                        <PaintedIcon name={fac.icon} size={18} />
+                        <span
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: '50%',
+                            background: 'radial-gradient(circle at 50% 38%, #ffffff 0%, #f6e7c7 72%, #e2c58a 100%)',
+                            border: '1.5px solid rgba(74, 46, 26, 0.42)',
+                            boxShadow: 'inset 0 2px 4px rgba(74, 46, 26, 0.16), 0 1px 0 rgba(255, 255, 255, 0.72)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <PaintedIcon name={fac.icon} size={30} />
+                        </span>
                         <div style={{ flex: 1, textAlign: 'left' }}>
                           <div>{fac.label}</div>
                           <div style={{ fontSize: 10, opacity: 0.85, fontWeight: 700 }}>{fac.desc}</div>
@@ -309,17 +387,24 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
                 {sheet === 'deck' && data?.decks && (
                   <>
+                    <div className={styles.chipLabel}>マイデッキ（4枠）</div>
                     <div className={styles.optionGrid}>
-                      <GameButton
-                        size="sm"
-                        variant={selectedDeckId === 'custom' ? 'selected-royal' : 'normal-stone'}
-                        onClick={() => {
-                          setSelectedDeckId('custom');
-                          setSheet('none');
-                        }}
-                      >
-                        ★ オリジナル
-                      </GameButton>
+                      {customDecks.map((slot, idx) => (
+                        <GameButton
+                          key={`slot-${idx}`}
+                          size="sm"
+                          variant={selectedDeckId === 'custom' && activeCustomSlot === idx ? 'selected-royal' : 'normal-stone'}
+                          onClick={() => {
+                            selectCustomSlot(idx);
+                            setSheet('none');
+                          }}
+                        >
+                          ★ {slot.name || `デッキ${idx + 1}`}
+                        </GameButton>
+                      ))}
+                    </div>
+                    <div className={styles.chipLabel}>プリセットデッキ</div>
+                    <div className={styles.optionGrid}>
                       {Object.entries(data.decks).map(([id, deck]) => (
                         <GameButton
                           key={id}
