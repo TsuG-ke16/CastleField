@@ -26,7 +26,7 @@ jobs:
         run: node --test web/tests/v2_integrity.test.mjs
 
       - name: Run local gacha rules tests (data/gacha.json)
-        run: node --test web/tests/gacha_rules.test.mjs
+        run: node --test web/tests/gacha_rules.test.mjs web/tests/chat_rules.test.mjs
 
       - name: Verify v2 guardrails (no SVG, no !important, no legacy buttons)
         run: |

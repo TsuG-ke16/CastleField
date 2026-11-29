@@ -287,6 +287,16 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     void sendOnlineAction(this.token, 'stamp', [stampId], this.serverUrl).catch(() => {});
   }
 
+  /** 文字のチャット。断られたとき（長すぎる・つづけて送った）は理由を返す */
+  async sendChat(text: string): Promise<{ ok: boolean; reason?: string }> {
+    try {
+      const r = await sendOnlineAction(this.token, 'chat', [{ text }], this.serverUrl);
+      return (r.result as { ok: boolean; reason?: string }) ?? { ok: false, reason: '送れませんでした' };
+    } catch {
+      return { ok: false, reason: '送れませんでした' };
+    }
+  }
+
   runCpuTurn(_playerId: string, _level: CpuLevel): void {
     // Handled authoritatively on the Rust server
   }

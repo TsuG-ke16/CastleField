@@ -197,6 +197,16 @@ async fn join_play_reconnect_finish_and_reward() {
     let over = read_until_event(&mut wa, "gameOver").await;
     assert_eq!(over["event"]["winner"], json!(pa));
 
+    // 文字のチャット：相手に届く。制御文字は空白・長すぎる・つづけて送るのは断る
+    let r = post(&s, "/api/action", json!({ "token": ta, "method": "chat", "args": [{ "text": "  いい試合\nでした " }] })).await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let said = read_until_event(&mut wb, "chatSent").await;
+    assert_eq!((said["event"]["playerId"].clone(), said["event"]["text"].clone()), (json!(pa), json!("いい試合 でした")));
+    let r = post(&s, "/api/action", json!({ "token": ta, "method": "chat", "args": [{ "text": "もう一度" }] })).await;
+    assert_eq!(r["result"]["reason"], "少し待ってから送ってください");
+    let r = post(&s, "/api/action", json!({ "token": tb, "method": "chat", "args": [{ "text": "あ".repeat(41) }] })).await;
+    assert_eq!(r["result"]["reason"], "1〜40文字で入れてください");
+
     // もう1回：片方だけでは始まらず、相手に票が知らされる。2人とも押すと、同じ部屋・同じ席で新しい試合
     let r = post(&s, "/api/action", json!({ "token": ta, "method": "rematch" })).await;
     assert_eq!(r["result"]["started"], false, "{r}");

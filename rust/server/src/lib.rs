@@ -136,6 +136,8 @@ pub struct Room {
     pub connections: HashMap<String, u32>,
     /// 合言葉の部屋で「もう1回」を押した席（人が全員押したら、同じ部屋・同じ席で新しい試合）
     pub rematch_votes: std::collections::BTreeSet<String>,
+    /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
+    pub last_chat_at: HashMap<String, i64>,
 }
 
 impl Room {
@@ -154,6 +156,7 @@ impl Room {
             users: HashMap::new(),
             connections: HashMap::new(),
             rematch_votes: std::collections::BTreeSet::new(),
+            last_chat_at: HashMap::new(),
         }
     }
 
@@ -774,6 +777,22 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         // 何も変えずに、今の盤面と seq を返す（つなぎ直すとき、席の鍵がまだ使えるかを確かめる）
         "getState" => json!({ "ok": true }),
+        // 文字のチャット（CLAUDE.md の「チャットとスタンプ」：制御文字は空白・前後を取って1〜40文字・0.6秒ごと）
+        "chat" => {
+            let raw = req.args.first().map(|v| v.get("text").and_then(|t| t.as_str()).or_else(|| v.as_str()).unwrap_or("")).unwrap_or("");
+            let text: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+            let n = text.chars().count();
+            let now = (state.clock)();
+            if n == 0 || n > 40 {
+                json!({ "ok": false, "reason": "1〜40文字で入れてください" })
+            } else if room.last_chat_at.get(&seat_id).is_some_and(|&t| now - t < 600) {
+                json!({ "ok": false, "reason": "少し待ってから送ってください" })
+            } else {
+                room.last_chat_at.insert(seat_id.clone(), now);
+                room.push_raw(json!({ "type": "chatSent", "playerId": seat_id, "text": text }));
+                json!({ "ok": true })
+            }
+        }
         "stamp" => {
             let sid: String = req.args.first().and_then(|v| v.as_str()).unwrap_or("hello").chars().take(32).collect();
             room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
