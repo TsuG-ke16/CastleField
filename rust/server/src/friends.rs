@@ -1,0 +1,420 @@
+//! フレンド機能のサーバー側。ゲスト本人確認（ranked::authenticate）を通った人だけが使える。
+//! - 保存は redb の3つの表：friends（userId → FriendRecord）・friend_codes（コード → userId）・friend_code_of（userId → コード）
+//! - 二人の記録を変える操作は、1つの書き込みトランザクションの中で両方を更新して commit する。
+//!   途中で断ったとき（ok:false）は commit せずに捨てるので、片方だけ変わった状態は残らない
+//! - db の鍵は await をまたいで持たない（ハンドラはすべて同期の処理だけ）
+//!
+//! 自分の userId は本人確認用なので、相手を指すときは `targetId` を使う（旧 Node 版は `userId` だった）
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Json};
+use redb::{ReadableTable, Table, TableDefinition};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::ranked::{self, Account, ACCOUNTS_TABLE};
+use crate::AppState;
+
+const FRIENDS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("friends");
+/// フレンドコード → userId
+const CODES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("friend_codes");
+/// userId → フレンドコード
+const CODE_OF_TABLE: TableDefinition<&str, &str> = TableDefinition::new("friend_code_of");
+
+pub const MAX_FRIENDS: usize = 50;
+pub const MAX_INCOMING: usize = 50;
+pub const MAX_OUTGOING: usize = 20;
+pub const MAX_BLOCKED: usize = 200;
+pub const MAX_SEARCH: usize = 20;
+
+/// ブロックされているときも同じ文で断る（ブロックされたと分からないように）
+const NOT_SENT: &str = "申請を送れませんでした";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    user_id: String,
+    at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRecord {
+    #[serde(default)]
+    friends: Vec<Entry>,
+    /// 届いた申請
+    #[serde(default)]
+    incoming: Vec<Entry>,
+    /// 送った申請
+    #[serde(default)]
+    outgoing: Vec<Entry>,
+    #[serde(default)]
+    blocked: Vec<Entry>,
+}
+
+fn has(list: &[Entry], id: &str) -> bool {
+    list.iter().any(|e| e.user_id == id)
+}
+fn drop_id(list: &mut Vec<Entry>, id: &str) -> bool {
+    let n = list.len();
+    list.retain(|e| e.user_id != id);
+    list.len() != n
+}
+
+/// 失敗の種類。Logical は画面に出す理由（HTTP 200・ok:false）、Storage は保存の失敗（500）
+enum Fail {
+    Logical(String),
+    Storage(String),
+}
+fn no<T>(reason: &str) -> Result<T, Fail> {
+    Err(Fail::Logical(reason.to_string()))
+}
+fn se(e: impl ToString) -> Fail {
+    Fail::Storage(e.to_string())
+}
+
+struct Ctx<'a> {
+    friends: Table<'a, &'static str, &'static str>,
+    codes: Table<'a, &'static str, &'static str>,
+    code_of: Table<'a, &'static str, &'static str>,
+    accounts: Table<'a, &'static str, &'static str>,
+    now: i64,
+}
+
+impl Ctx<'_> {
+    fn load(&self, id: &str) -> Result<FriendRecord, Fail> {
+        let g = self.friends.get(id).map_err(se)?;
+        Ok(g.and_then(|v| serde_json::from_str(v.value()).ok()).unwrap_or_default())
+    }
+    fn save(&mut self, id: &str, rec: &FriendRecord) -> Result<(), Fail> {
+        let s = serde_json::to_string(rec).map_err(se)?;
+        self.friends.insert(id, s.as_str()).map_err(se)?;
+        Ok(())
+    }
+    fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
+        let g = self.accounts.get(id).map_err(se)?;
+        Ok(g.and_then(|v| serde_json::from_str(v.value()).ok()))
+    }
+    fn name_of(&self, id: &str) -> Result<String, Fail> {
+        Ok(self.account(id)?.map(|a| a.name).unwrap_or_else(|| "（不明）".into()))
+    }
+    /// 自分のコード。なければ作って保存（かぶったらやり直す）
+    fn ensure_code(&mut self, id: &str) -> Result<String, Fail> {
+        if let Some(c) = self.code_of.get(id).map_err(se)? {
+            return Ok(c.value().to_string());
+        }
+        loop {
+            let code = ranked::new_code();
+            if self.codes.get(code.as_str()).map_err(se)?.is_some() {
+                continue;
+            }
+            self.codes.insert(code.as_str(), id).map_err(se)?;
+            self.code_of.insert(id, code.as_str()).map_err(se)?;
+            return Ok(code);
+        }
+    }
+    fn user_of_code(&self, code: &str) -> Result<Option<String>, Fail> {
+        Ok(self.codes.get(code).map_err(se)?.map(|v| v.value().to_string()))
+    }
+    fn blocked_either(&self, a: &str, b: &str) -> Result<bool, Fail> {
+        Ok(has(&self.load(a)?.blocked, b) || has(&self.load(b)?.blocked, a))
+    }
+    /// 申請を消して、双方のフレンドにする（上限は呼ぶ前に確かめる）
+    fn make_friends(&mut self, a: &str, b: &str) -> Result<(), Fail> {
+        let (mut ra, mut rb) = (self.load(a)?, self.load(b)?);
+        for (r, other) in [(&mut ra, b), (&mut rb, a)] {
+            drop_id(&mut r.incoming, other);
+            drop_id(&mut r.outgoing, other);
+            if !has(&r.friends, other) {
+                r.friends.push(Entry { user_id: other.to_string(), at: self.now });
+            }
+        }
+        self.save(a, &ra)?;
+        self.save(b, &rb)
+    }
+}
+
+type Resp = (StatusCode, Json<Value>);
+
+/// 認証 → 書き込みトランザクション → 成功なら commit。Logical な失敗は commit せずに捨てる
+fn run(state: &AppState, req: &Req, f: impl FnOnce(&mut Ctx, &str) -> Result<Value, Fail>) -> Resp {
+    state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let acc = match ranked::authenticate(state, &req.user_id, &req.secret) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let now = (state.clock)();
+    let db = state.db.lock().unwrap();
+    let out = (|| -> Result<Value, Fail> {
+        let txn = db.begin_write().map_err(se)?;
+        let v = {
+            let mut ctx = Ctx {
+                friends: txn.open_table(FRIENDS_TABLE).map_err(se)?,
+                codes: txn.open_table(CODES_TABLE).map_err(se)?,
+                code_of: txn.open_table(CODE_OF_TABLE).map_err(se)?,
+                accounts: txn.open_table(ACCOUNTS_TABLE).map_err(se)?,
+                now,
+            };
+            f(&mut ctx, &acc.user_id)?
+        };
+        txn.commit().map_err(se)?;
+        Ok(v)
+    })();
+    match out {
+        Ok(mut v) => {
+            v["ok"] = json!(true);
+            (StatusCode::OK, Json(v))
+        }
+        Err(Fail::Logical(r)) => (StatusCode::OK, Json(json!({ "ok": false, "reason": r }))),
+        Err(Fail::Storage(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Req {
+    user_id: String,
+    secret: String,
+    /// 相手の userId
+    #[serde(default)]
+    target_id: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    accept: Option<bool>,
+}
+
+fn target(req: &Req) -> Result<&str, Fail> {
+    match req.target_id.as_deref() {
+        Some(t) if !t.is_empty() => Ok(t),
+        _ => no("相手を指定してください"),
+    }
+}
+
+pub async fn api_code(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| Ok(json!({ "code": c.ensure_code(me)? })))
+}
+
+pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let q: String = req.q.as_deref().unwrap_or("").chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>().trim().to_string();
+        let n = q.chars().count();
+        if n == 0 || n > 16 {
+            return no("1〜16文字で入れてください");
+        }
+        let mut ids: Vec<String> = Vec::new();
+        // フレンドコードの完全一致を先に
+        if let Some(u) = c.user_of_code(&ranked::normalize_code(&q))? {
+            ids.push(u);
+        }
+        // 表示名の部分一致（大文字小文字は区別しない）。名前の順に並べる
+        let needle = q.to_lowercase();
+        let mut by_name: Vec<(String, String)> = Vec::new();
+        for r in c.accounts.iter().map_err(se)? {
+            let (k, v) = r.map_err(se)?;
+            if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
+                if a.name.to_lowercase().contains(&needle) {
+                    by_name.push((a.name, k.value().to_string()));
+                }
+            }
+        }
+        by_name.sort();
+        ids.extend(by_name.into_iter().map(|(_, id)| id));
+        let mine = c.load(me)?;
+        let mut results = Vec::new();
+        for id in ids {
+            if id == me || results.iter().any(|r: &Value| r["userId"] == json!(id)) {
+                continue;
+            }
+            if has(&mine.blocked, &id) || has(&c.load(&id)?.blocked, me) {
+                continue;
+            }
+            let request = if has(&mine.outgoing, &id) {
+                "outgoing"
+            } else if has(&mine.incoming, &id) {
+                "incoming"
+            } else {
+                "none"
+            };
+            results.push(json!({ "userId": id, "name": c.name_of(&id)?, "isFriend": has(&mine.friends, &id), "request": request }));
+            if results.len() >= MAX_SEARCH {
+                break;
+            }
+        }
+        Ok(json!({ "results": results }))
+    })
+}
+
+pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let other: String = match (req.target_id.as_deref().filter(|t| !t.is_empty()), req.code.as_deref()) {
+            (Some(t), _) => t.to_string(),
+            (None, Some(code)) => match c.user_of_code(&ranked::normalize_code(code))? {
+                Some(u) => u,
+                None => return no("フレンドコードが見つかりません"),
+            },
+            _ => return no("相手を指定してください"),
+        };
+        if other == me {
+            return no("自分には申請できません");
+        }
+        if c.account(&other)?.is_none() {
+            return no("相手が見つかりません");
+        }
+        if c.blocked_either(me, &other)? {
+            return no(NOT_SENT);
+        }
+        let (mine, theirs) = (c.load(me)?, c.load(&other)?);
+        if has(&mine.friends, &other) {
+            return no("すでにフレンドです");
+        }
+        if has(&mine.outgoing, &other) {
+            return no("すでに申請中です");
+        }
+        if mine.friends.len() >= MAX_FRIENDS {
+            return no("フレンドは50人までです");
+        }
+        if has(&mine.incoming, &other) {
+            // 相手からも申請が来ていた：そのまま成立
+            if theirs.friends.len() >= MAX_FRIENDS {
+                return no(NOT_SENT);
+            }
+            c.make_friends(me, &other)?;
+            return Ok(json!({ "state": "accepted" }));
+        }
+        if mine.outgoing.len() >= MAX_OUTGOING {
+            return no("返事待ちの申請が20件に達しています。返事が来てから送ってください");
+        }
+        if theirs.friends.len() >= MAX_FRIENDS || theirs.incoming.len() >= MAX_INCOMING {
+            return no(NOT_SENT);
+        }
+        let (mut mine, mut theirs) = (mine, theirs);
+        mine.outgoing.push(Entry { user_id: other.clone(), at: c.now });
+        theirs.incoming.push(Entry { user_id: me.to_string(), at: c.now });
+        c.save(me, &mine)?;
+        c.save(&other, &theirs)?;
+        Ok(json!({ "state": "pending" }))
+    })
+}
+
+pub async fn api_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let from = target(&req)?;
+        let Some(accept) = req.accept else { return no("承認か拒否かを指定してください") };
+        let mut mine = c.load(me)?;
+        if !has(&mine.incoming, from) {
+            return no("その申請はもうありません");
+        }
+        if accept {
+            if mine.friends.len() >= MAX_FRIENDS {
+                return no("フレンドは50人までです");
+            }
+            if c.load(from)?.friends.len() >= MAX_FRIENDS {
+                return no("相手のフレンドが上限のため、承認できません");
+            }
+            c.make_friends(me, from)?;
+            return Ok(json!({ "state": "accepted" }));
+        }
+        // 拒否：申請を消すだけ（相手には知らせない。送った側の「送信待ち」も消える）
+        let mut theirs = c.load(from)?;
+        drop_id(&mut mine.incoming, from);
+        drop_id(&mut theirs.outgoing, me);
+        c.save(me, &mine)?;
+        c.save(from, &theirs)?;
+        Ok(json!({ "state": "declined" }))
+    })
+}
+
+pub async fn api_cancel(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let to = target(&req)?;
+        let mut mine = c.load(me)?;
+        if !drop_id(&mut mine.outgoing, to) {
+            return no("取り消せる申請がありません");
+        }
+        let mut theirs = c.load(to)?;
+        drop_id(&mut theirs.incoming, me);
+        c.save(me, &mine)?;
+        c.save(to, &theirs)?;
+        Ok(json!({}))
+    })
+}
+
+pub async fn api_remove(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let other = target(&req)?;
+        let mut mine = c.load(me)?;
+        if !drop_id(&mut mine.friends, other) {
+            return no("フレンドではありません");
+        }
+        let mut theirs = c.load(other)?;
+        drop_id(&mut theirs.friends, me);
+        c.save(me, &mine)?;
+        c.save(other, &theirs)?;
+        Ok(json!({}))
+    })
+}
+
+fn describe(c: &Ctx, list: &[Entry], at_key: &str) -> Result<Vec<Value>, Fail> {
+    list.iter().map(|e| Ok(json!({ "userId": e.user_id, "name": c.name_of(&e.user_id)?, at_key: e.at }))).collect()
+}
+
+pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let r = c.load(me)?;
+        Ok(json!({
+            "friends": describe(c, &r.friends, "addedAt")?,
+            "incoming": describe(c, &r.incoming, "requestedAt")?,
+            "outgoing": describe(c, &r.outgoing, "requestedAt")?,
+            "blocked": describe(c, &r.blocked, "blockedAt")?,
+        }))
+    })
+}
+
+pub async fn api_block(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let other = target(&req)?;
+        if other == me {
+            return no("自分はブロックできません");
+        }
+        if c.account(other)?.is_none() {
+            return no("相手が見つかりません");
+        }
+        let mut mine = c.load(me)?;
+        if has(&mine.blocked, other) {
+            return Ok(json!({}));
+        }
+        if mine.blocked.len() >= MAX_BLOCKED {
+            return no("ブロックは200人までです");
+        }
+        let mut theirs = c.load(other)?;
+        // フレンドも、どちら向きの申請も消す
+        for (r, o) in [(&mut mine, other), (&mut theirs, me)] {
+            drop_id(&mut r.friends, o);
+            drop_id(&mut r.incoming, o);
+            drop_id(&mut r.outgoing, o);
+        }
+        mine.blocked.push(Entry { user_id: other.to_string(), at: c.now });
+        c.save(me, &mine)?;
+        c.save(other, &theirs)?;
+        Ok(json!({}))
+    })
+}
+
+pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let other = target(&req)?;
+        let mut mine = c.load(me)?;
+        if !drop_id(&mut mine.blocked, other) {
+            return no("ブロックしていません");
+        }
+        c.save(me, &mine)?;
+        Ok(json!({}))
+    })
+}
