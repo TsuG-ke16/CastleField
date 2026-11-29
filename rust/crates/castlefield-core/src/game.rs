@@ -2875,7 +2875,7 @@ fn pick_stage(config: &GameConfig, rng: &mut Mulberry32) -> String {
     "meadow".to_string()
 }
 
-fn build_weighted_deck(cards: &BTreeMap<String, CardDef>, deck_size: usize, rng: &mut Mulberry32) -> Vec<String> {
+fn build_weighted_deck(cards: &crate::data::OrderedMap<CardDef>, deck_size: usize, rng: &mut Mulberry32) -> Vec<String> {
     let mut pool = Vec::new();
     for (k, def) in cards {
         let cnt = def.count.unwrap_or(0);

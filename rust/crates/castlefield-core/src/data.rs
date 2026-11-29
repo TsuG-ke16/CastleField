@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
 
 use crate::json::{parse_json, JsonValue};
+pub use crate::ordered::OrderedMap;
 
 fn opt_str(v: &JsonValue, k: &str) -> Option<String> {
     v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string())
@@ -440,16 +440,17 @@ impl GameSetup {
 }
 
 #[derive(Debug, Clone)]
+/// data/*.json のマップは、書かれた順のまま持つ（JS の Object.keys と同じ順で乱数を使うため）
 pub struct GameConfig {
-    pub cards: BTreeMap<String, CardDef>,
+    pub cards: OrderedMap<CardDef>,
     pub rules: RulesDef,
-    pub monsters: Option<BTreeMap<String, MonsterDef>>,
-    pub upgrades: Option<BTreeMap<String, UpgradeDef>>,
-    pub castles: Option<BTreeMap<String, CastleDef>>,
-    pub decks: Option<BTreeMap<String, DeckDef>>,
-    pub rarities: Option<BTreeMap<String, RarityDef>>,
-    pub stages: Option<BTreeMap<String, StageDef>>,
-    pub weather: Option<BTreeMap<String, WeatherDef>>,
+    pub monsters: Option<OrderedMap<MonsterDef>>,
+    pub upgrades: Option<OrderedMap<UpgradeDef>>,
+    pub castles: Option<OrderedMap<CastleDef>>,
+    pub decks: Option<OrderedMap<DeckDef>>,
+    pub rarities: Option<OrderedMap<RarityDef>>,
+    pub stages: Option<OrderedMap<StageDef>>,
+    pub weather: Option<OrderedMap<WeatherDef>>,
     pub setup: Option<GameSetup>,
     pub seed: u32,
 }
@@ -457,9 +458,9 @@ pub struct GameConfig {
 pub fn parse_map<T>(
     v: &JsonValue,
     parse_item: impl Fn(&JsonValue) -> Result<T, String>,
-) -> Result<BTreeMap<String, T>, String> {
+) -> Result<OrderedMap<T>, String> {
     let map = v.as_object().ok_or("expected JSON object map")?;
-    let mut out = BTreeMap::new();
+    let mut out = OrderedMap::new();
     for (k, val) in map {
         out.insert(k.clone(), parse_item(val)?);
     }
@@ -469,7 +470,7 @@ pub fn parse_map<T>(
 pub fn parse_map_str<T>(
     json: &str,
     parse_item: impl Fn(&JsonValue) -> Result<T, String>,
-) -> Result<BTreeMap<String, T>, String> {
+) -> Result<OrderedMap<T>, String> {
     let val = parse_json(json)?;
     parse_map(&val, parse_item)
 }
@@ -489,7 +490,7 @@ impl GameConfig {
             root: &JsonValue,
             k: &str,
             f: fn(&JsonValue) -> Result<T, String>,
-        ) -> Result<Option<BTreeMap<String, T>>, String> {
+        ) -> Result<Option<OrderedMap<T>>, String> {
             match root.get(k) {
                 Some(sub) if !matches!(sub, JsonValue::Null) => Ok(Some(parse_map(sub, f)?)),
                 _ => Ok(None),
