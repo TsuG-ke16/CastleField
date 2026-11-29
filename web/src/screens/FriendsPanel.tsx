@@ -13,6 +13,7 @@ import {
   type FriendEntry,
   type FriendList,
   type FriendSearchResult,
+  type FriendSettings,
 } from '../engine/friendsClient';
 import styles from './MenuScreen.module.css';
 
@@ -96,6 +97,7 @@ function dateLabel(at?: number): string | undefined {
 export function FriendsPanel({ onBack }: { onBack: () => void }) {
   const { onlineServerUrl, playerName, avatarCardType, selectedIconFrame } = useAppStore();
   const [list, setList] = useState<FriendList>(EMPTY);
+  const [settings, setSettings] = useState<FriendSettings | null>(null);
   const [myCode, setMyCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -108,7 +110,10 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
 
   const refresh = useCallback(async () => {
     const r = await friendsApi.list(onlineServerUrl, playerName);
-    if (r.ok) setList({ friends: r.friends, incoming: r.incoming, outgoing: r.outgoing, blocked: r.blocked });
+    if (r.ok) {
+      setList({ friends: r.friends, incoming: r.incoming, outgoing: r.outgoing, blocked: r.blocked });
+      if (r.settings) setSettings(r.settings);
+    }
     else setNote(r.reason);
     return r.ok;
   }, [onlineServerUrl, playerName]);
@@ -425,6 +430,46 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
                   解除
                 </GameButton>
               </Row>
+            ))}
+          </ParchmentSheet>
+        </>
+      )}
+
+      {settings && (
+        <>
+          <div className={styles.sectionPill}>受け取りの設定</div>
+          <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {(
+              [
+                { key: 'acceptRequests', label: 'フレンド申請を受ける', desc: 'OFF にすると、届く申請を断ります（相手には理由を伝えません）' },
+                { key: 'searchable', label: '名前検索に出る', desc: 'OFF でも、フレンドコードを知っている人には見つかります' },
+              ] as const
+            ).map((row) => (
+              <div key={row.key} className={styles.settingRow}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 900 }}>{row.label}</div>
+                  <div style={mutedStyle}>{row.desc}</div>
+                </div>
+                <GameButton
+                  size="sm"
+                  variant={settings[row.key] ? 'selected-royal' : 'danger-ruby'}
+                  disabled={busy}
+                  aria-pressed={settings[row.key]}
+                  aria-label={row.label}
+                  onClick={async () => {
+                    setBusy(true);
+                    const next = !settings[row.key];
+                    const r = await friendsApi.updateSettings(onlineServerUrl, playerName, { [row.key]: next });
+                    if (r.ok) {
+                      setSettings(r.settings);
+                      setNote(`${row.label}：${next ? 'ON' : 'OFF'} にしました`);
+                    } else setNote(r.reason);
+                    setBusy(false);
+                  }}
+                >
+                  {settings[row.key] ? 'ON' : 'OFF'}
+                </GameButton>
+              </div>
             ))}
           </ParchmentSheet>
         </>

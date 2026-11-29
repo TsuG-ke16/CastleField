@@ -71,9 +71,19 @@ struct Entry {
     at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FriendRecord {
+    /// 申請を受けるか（false なら、届く申請を「申請を送れませんでした」で断る）
+    #[serde(default = "yes")]
+    accept_requests: bool,
+    /// 名前検索に出るか（false でもフレンドコードでは見つかる。旧 Node 版と同じ）
+    #[serde(default = "yes")]
+    searchable: bool,
     #[serde(default)]
     friends: Vec<Entry>,
     /// 届いた申請
@@ -84,6 +94,18 @@ struct FriendRecord {
     outgoing: Vec<Entry>,
     #[serde(default)]
     blocked: Vec<Entry>,
+}
+
+impl Default for FriendRecord {
+    fn default() -> Self {
+        FriendRecord { accept_requests: true, searchable: true, friends: vec![], incoming: vec![], outgoing: vec![], blocked: vec![] }
+    }
+}
+
+impl FriendRecord {
+    fn settings_json(&self) -> Value {
+        json!({ "acceptRequests": self.accept_requests, "searchable": self.searchable })
+    }
 }
 
 fn has(list: &[Entry], id: &str) -> bool {
@@ -306,6 +328,8 @@ pub struct Req {
     q: Option<String>,
     #[serde(default)]
     accept: Option<bool>,
+    #[serde(default)]
+    settings: Option<Value>,
 }
 
 impl Req {
@@ -371,7 +395,7 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
             }
             let (k, v) = r.map_err(se)?;
             if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
-                if a.name.to_lowercase().contains(&needle) {
+                if a.name.to_lowercase().contains(&needle) && c.load(k.value())?.searchable {
                     push(c, k.value(), &mut results)?;
                 }
             }
@@ -406,6 +430,10 @@ pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req
         }
         if has(&mine.outgoing, &other) {
             return no("すでに申請中です");
+        }
+        // 申請を受けない相手には、ブロックと同じ文で断る。ただし相手から申請が来ているなら、承認と同じなので通す
+        if !theirs.accept_requests && !has(&mine.incoming, &other) {
+            return no(NOT_SENT);
         }
         if mine.friends.len() >= MAX_FRIENDS {
             return no("フレンドは50人までです");
@@ -512,6 +540,7 @@ pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) 
             "incoming": describe(c, &r.incoming, "requestedAt")?,
             "outgoing": describe(c, &r.outgoing, "requestedAt")?,
             "blocked": describe(c, &r.blocked, "blockedAt")?,
+            "settings": r.settings_json(),
         }))
     })
 }
@@ -555,5 +584,25 @@ pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req
         }
         c.save(me, &mine)?;
         Ok(json!({}))
+    })
+}
+
+/// 申請を受けるか・名前検索に出るかの設定。`settings` を省略すると今の設定を返すだけ
+pub async fn api_settings(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let mut r = c.load(me)?;
+        if let Some(v) = &req.settings {
+            let Some(obj) = v.as_object() else { return no("設定が正しくありません") };
+            for (k, x) in obj {
+                let Some(b) = x.as_bool() else { return no("設定が正しくありません") };
+                match k.as_str() {
+                    "acceptRequests" => r.accept_requests = b,
+                    "searchable" => r.searchable = b,
+                    _ => return no("設定が正しくありません"),
+                }
+            }
+            c.save(me, &r)?;
+        }
+        Ok(json!({ "settings": r.settings_json() }))
     })
 }
