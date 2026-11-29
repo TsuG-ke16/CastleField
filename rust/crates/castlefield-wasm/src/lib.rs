@@ -1,3 +1,8 @@
+// 安全の約束（`unsafe extern "C"` の全関数に共通）：`*_ptr` / `*_len` は、呼び出し側（JS）が
+// wasm のリニアメモリに書いた有効な UTF-8 のバイト列を指す。`cf_dealloc` には `cf_alloc` が返した
+// ポインタと容量をそのまま渡す。関数ごとに同じ文を18回書くと読みにくいので、ここに1か所だけ書く。
+#![allow(clippy::missing_safety_doc)]
+
 use std::sync::{Mutex, OnceLock};
 
 use castlefield_core::ai::{run_cpu_turn, CpuStrategy};

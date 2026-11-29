@@ -16,9 +16,21 @@
   justify-content: space-between;
   gap: 6px;
   padding: calc(6px + var(--cf-safe-top)) 10px 6px;
-  background: linear-gradient(180deg, #4b7ee3 0%, #2d59ba 100%);
+  background: linear-gradient(180deg, #3e6fd4 0%, #24499e 58%, #1a377d 100%);
   border-bottom: 3px solid var(--cf-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 240, 0.32), inset 0 -2px 0 #ffd98a, 0 4px 10px rgba(20, 38, 88, 0.28);
   color: #fffaf0;
+}
+
+.hudRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.engineText {
+  display: inline;
 }
 
 .hudPill {
@@ -27,10 +39,13 @@
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(21, 39, 89, 0.72);
+  background: linear-gradient(180deg, #27489e 0%, #152b69 100%);
   border: 1.5px solid #ffd98a;
+  box-shadow: inset 0 1px 0 rgba(255, 245, 210, 0.35), 0 2px 0 rgba(20, 38, 88, 0.45);
   font-size: 12px;
   font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .turnBadge {
@@ -39,6 +54,31 @@
   font-size: 12px;
   font-weight: 900;
   border: 2px solid var(--cf-ink);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), 0 2px 0 rgba(74, 46, 26, 0.32);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 440px) {
+  .topHud {
+    gap: 4px;
+    padding: calc(5px + var(--cf-safe-top)) 6px 5px;
+  }
+  .hudRight {
+    gap: 4px;
+  }
+  .turnBadge {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  .hudPill {
+    padding: 2px 6px;
+    gap: 3px;
+    font-size: 11px;
+  }
+  .engineText {
+    display: none;
+  }
 }
 
 .turnMe {
@@ -47,7 +87,7 @@
 }
 
 .turnOpp {
-  background: #e9effa;
+  background: linear-gradient(180deg, #f7faff 0%, #dce7f9 100%);
   color: #24479b;
 }
 
@@ -56,6 +96,44 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
+}
+
+@keyframes cfDefendPulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 4px rgba(222, 79, 70, 0.9);
+  }
+  50% {
+    box-shadow: inset 0 0 0 8px rgba(255, 198, 92, 0.95);
+  }
+}
+
+.defendAlert {
+  animation: cfDefendPulse 0.95s ease-in-out infinite;
+}
+
+.diceBanner {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(34, 49, 98, 0.94);
+  color: #ffe37a;
+  border: 2.5px solid #ffe37a;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.38);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .defendAlert {
+    animation: none;
+    box-shadow: inset 0 0 0 4px #de4f46;
+  }
 }
 
 .hpOverlayTop {
@@ -89,8 +167,8 @@
   padding: 5px 10px;
   border-radius: 12px;
   border: 2.5px solid var(--cf-ink);
-  background: rgba(255, 246, 224, 0.94);
-  box-shadow: 0 3px 0 rgba(74, 46, 26, 0.28);
+  background: linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(246, 232, 194, 0.96) 100%);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(74, 46, 26, 0.32);
   font-size: 12px;
   font-weight: 900;
 }
@@ -106,14 +184,36 @@
 
 .hpBarFillMe {
   height: 100%;
-  background: linear-gradient(90deg, #4da3e8 0%, #63d471 100%);
+  background: linear-gradient(180deg, #7be687 0%, #4da3e8 100%);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55);
   transition: width 240ms ease;
+}
+
+@keyframes cfLowHpPulse {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.32);
+  }
 }
 
 .hpBarFillOpp {
   height: 100%;
-  background: linear-gradient(90deg, #f5923e 0%, #de4f46 100%);
+  background: linear-gradient(180deg, #ffab5e 0%, #de4f46 100%);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
   transition: width 240ms ease;
+}
+
+.hpBarLow {
+  background: linear-gradient(180deg, #ff7066 0%, #c9261e 100%);
+  animation: cfLowHpPulse 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hpBarLow {
+    animation: none;
+  }
 }
 
 .toastBanner {
@@ -150,9 +250,9 @@
   min-width: 0;
   max-width: 100%;
   padding: 6px 10px calc(8px + var(--cf-safe-bottom));
-  background: linear-gradient(180deg, #6b4222 0%, #4a2e1a 100%);
+  background: linear-gradient(180deg, #754925 0%, #4a2e1a 60%, #3a2212 100%);
   border-top: 3px solid var(--cf-ink);
-  box-shadow: inset 0 2px 0 #c9955a;
+  box-shadow: inset 0 2px 0 #e6b875, inset 0 4px 0 rgba(255, 250, 240, 0.14);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -178,8 +278,8 @@
   align-items: flex-end;
   gap: 6px;
   overflow-x: auto;
-  padding: 6px 4px 2px;
-  min-height: 132px;
+  padding: 12px 4px 4px;
+  min-height: 138px;
   scrollbar-width: none;
 }
 
@@ -196,6 +296,8 @@
   inset: 0;
   z-index: 200;
   background: rgba(28, 17, 8, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -207,6 +309,8 @@
   inset: 0;
   z-index: 220;
   background: rgba(20, 29, 58, 0.94);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -217,20 +321,30 @@
   position: absolute;
   top: 44px;
   left: 10px;
-  z-index: 10;
+  z-index: 15;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  pointer-events: none;
 }
 
 .envPill {
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(255, 248, 226, 0.92);
+  background: linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(246, 231, 192, 0.96) 100%);
   border: 1.5px solid var(--cf-ink);
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.26);
   font-size: 11px;
   font-weight: 900;
+  cursor: pointer;
+}
+
+.envPopover {
+  position: absolute;
+  top: 76px;
+  left: 10px;
+  right: 10px;
+  max-width: 310px;
+  z-index: 35;
 }
 
 .logBox {
@@ -254,9 +368,9 @@
   z-index: 25;
   padding: 5px 12px;
   border-radius: 999px;
-  background: #fffdf6;
+  background: linear-gradient(180deg, #fffef8 0%, #f6e7c5 100%);
   border: 2.5px solid var(--cf-ink);
-  box-shadow: 0 3px 0 rgba(74, 46, 26, 0.28);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 3px 0 rgba(74, 46, 26, 0.28);
   font-size: 13px;
   font-weight: 900;
   white-space: nowrap;
@@ -268,9 +382,10 @@
   gap: 6px;
   overflow-x: auto;
   padding: 6px 4px;
-  background: rgba(255, 248, 226, 0.96);
+  background: linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(245, 229, 191, 0.96) 100%);
   border: 2px solid var(--cf-ink);
   border-radius: 12px;
+  box-shadow: inset 0 1.5px 0 #ffffff;
   scrollbar-width: none;
 }
 
@@ -282,10 +397,40 @@
   padding: 5px 9px;
   border-radius: 999px;
   border: 2px solid #c9b075;
-  background: #fffdf6;
+  background: linear-gradient(180deg, #fffef8 0%, #f7e8c6 100%);
+  box-shadow: inset 0 1px 0 #ffffff;
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
+}
+
+.turnBanner {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 38;
+  padding: 7px 20px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.turnBannerMe {
+  background: linear-gradient(180deg, #ffe98a 0%, #f5b726 100%);
+  color: #4a2e1a;
+  border: 2.5px solid #4a2e1a;
+  box-shadow: inset 0 2px 0 #ffffff, 0 6px 18px rgba(74, 46, 26, 0.38);
+}
+
+.turnBannerOpp {
+  background: linear-gradient(180deg, #3b68cc 0%, #203f8c 100%);
+  color: #fffaf0;
+  border: 2.5px solid #ffd98a;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 6px 18px rgba(20, 38, 88, 0.45);
 }
 
 .cutInBanner {
@@ -299,9 +444,9 @@
   gap: 10px;
   padding: 8px 16px;
   border-radius: 16px;
-  background: linear-gradient(90deg, rgba(46, 26, 78, 0.94) 0%, rgba(164, 58, 34, 0.94) 100%);
+  background: linear-gradient(90deg, rgba(46, 26, 78, 0.95) 0%, rgba(164, 58, 34, 0.95) 100%);
   border: 3px solid #ffe37a;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.35), 0 8px 24px rgba(0, 0, 0, 0.45);
   color: #fffaf0;
   pointer-events: none;
   white-space: nowrap;
@@ -310,9 +455,10 @@
 .odBadge {
   padding: 1px 6px;
   border-radius: 999px;
-  background: #ff7722;
+  background: linear-gradient(180deg, #ff9933 0%, #d94c14 100%);
   color: #fffaf0;
   border: 1.5px solid #4a2e1a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 1.5px 3px rgba(74, 46, 26, 0.35);
   font-size: 10px;
   font-weight: 900;
 }

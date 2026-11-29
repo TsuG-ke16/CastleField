@@ -5,24 +5,7 @@ import * as THREE from 'three';
 import type { GameState, MonsterState, RoadState, SoldierState } from '../engine/types';
 import { cardTypeToImagePath } from '../engine/dataLoader';
 import { DRACO_PATH } from './dracoPath';
-
-interface BattleFieldSceneProps {
-  state: GameState;
-  quality: '3d' | '2d';
-  shakePower: number;
-  stageId?: string;
-  viewerSide?: 'p1' | 'p2';
-  myCastleFilter?: string;
-  mySoldierFilter?: string;
-  highlightRoadIds: string[];
-  highlightSoldierIds: string[];
-  highlightMonsterIds: string[];
-  highlightEnemyCastle: boolean;
-  onSelectRoad: (roadId: string) => void;
-  onSelectSoldier: (soldierId: string) => void;
-  onSelectMonster: (monsterId: string) => void;
-  onSelectEnemyCastle: () => void;
-}
+import type { BattleFieldSceneProps } from './BattleFieldView';
 
 const LANE_X = [-2.8, 0, 2.8];
 const SQUARE_Z_FROM_ME = [5.0, 2.5, 0.0, -2.5, -5.0];
@@ -116,7 +99,15 @@ const STAGE_GLB_MAP: Record<string, string> = {
 function StageBiomeModel({ stageId, shakePower }: { stageId: string; shakePower: number }) {
   const glbUrl = STAGE_GLB_MAP[stageId] || STAGE_GLB_MAP.meadow;
   const { scene } = useGLTF(glbUrl, DRACO_PATH);
-  const cloned = useMemo(() => scene.clone(), [scene]);
+  const cloned = useMemo(() => {
+    const copy = scene.clone();
+    copy.traverse((obj) => {
+      if (obj.name.startsWith('GatePillar_') || obj.name.startsWith('GateRoof_')) {
+        obj.visible = false;
+      }
+    });
+    return copy;
+  }, [scene]);
   const rootRef = useRef<THREE.Group>(null);
 
   useFrame(({ clock }) => {
@@ -133,6 +124,123 @@ function StageBiomeModel({ stageId, shakePower }: { stageId: string; shakePower:
   return (
     <group ref={rootRef}>
       <primitive object={cloned} />
+    </group>
+  );
+}
+
+function CastlePlinth({
+  position,
+  factionSide,
+  highlighted,
+  onClick,
+}: {
+  position: [number, number, number];
+  factionSide: 'p1' | 'p2';
+  highlighted: boolean;
+  onClick?: () => void;
+}) {
+  const ringMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  useFrame(({ clock }) => {
+    if (!ringMatRef.current || !highlighted) return;
+    ringMatRef.current.opacity = 0.55 + 0.35 * (0.5 + 0.5 * Math.sin(clock.getElapsedTime() * 4.5));
+  });
+
+  return (
+    <group position={position}>
+      {/* Outer weathered stone base */}
+      <mesh
+        onClick={(e) => {
+          if (highlighted && onClick) {
+            e.stopPropagation();
+            onClick();
+          }
+        }}
+      >
+        <cylinderGeometry args={[1.55, 1.72, 0.22, 24]} />
+        <meshStandardMaterial color="#b8a27e" roughness={0.88} />
+      </mesh>
+      {/* Middle faction trim collar */}
+      <mesh position={[0, 0.03, 0]}>
+        <cylinderGeometry args={[1.38, 1.44, 0.26, 24]} />
+        <meshStandardMaterial
+          color={highlighted ? '#ffd86b' : factionSide === 'p1' ? '#2c63b8' : '#c85220'}
+          emissive={highlighted ? '#ff9900' : '#000000'}
+          emissiveIntensity={highlighted ? 0.65 : 0}
+          roughness={0.55}
+        />
+      </mesh>
+      {/* Top ivory cobblestone deck */}
+      <mesh position={[0, 0.05, 0]}>
+        <cylinderGeometry args={[1.2, 1.24, 0.29, 24]} />
+        <meshStandardMaterial color="#ebe0c5" roughness={0.82} />
+      </mesh>
+      {highlighted && (
+        <mesh position={[0, 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.62, 1.92, 32]} />
+          <meshBasicMaterial ref={ringMatRef} color="#ffe37a" transparent opacity={0.8} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+function TargetLanePad({
+  x,
+  isTarget,
+  onSelect,
+}: {
+  x: number;
+  isTarget: boolean;
+  onSelect: () => void;
+}) {
+  const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const spawnRingRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    if (matRef.current) {
+      matRef.current.opacity = isTarget ? 0.44 + 0.18 * Math.sin(t * 4.5) : 0;
+    }
+    if (spawnRingRef.current && isTarget) {
+      spawnRingRef.current.opacity = 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t * 5.0));
+    }
+  });
+
+  return (
+    <group position={[x, 0.35, 0]}>
+      <mesh
+        onClick={(e) => {
+          if (isTarget) {
+            e.stopPropagation();
+            onSelect();
+          }
+        }}
+      >
+        <boxGeometry args={[1.76, 0.04, 13.4]} />
+        <meshStandardMaterial
+          ref={matRef}
+          color={isTarget ? '#ffae19' : '#ffffff'}
+          transparent
+          opacity={isTarget ? 0.52 : 0}
+          depthWrite={false}
+          emissive={isTarget ? '#ff8800' : '#000000'}
+          emissiveIntensity={0.85}
+        />
+      </mesh>
+      {isTarget && (
+        <mesh position={[0, 0.04, 5.0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.62, 0.88, 28]} />
+          <meshBasicMaterial
+            ref={spawnRingRef}
+            color="#fff28a"
+            transparent
+            opacity={0.9}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
     </group>
   );
 }
@@ -167,56 +275,26 @@ function BoardMeshes({
   return (
     <group>
       {/* Opponent Castle Pedestal */}
-      <group position={[0, 0.35, -8.4]}>
-        <mesh
-          onClick={(e) => {
-            if (highlightEnemyCastle) {
-              e.stopPropagation();
-              onSelectEnemyCastle();
-            }
-          }}
-        >
-          <cylinderGeometry args={[1.6, 1.8, 0.3, 18]} />
-          <meshStandardMaterial
-            color={highlightEnemyCastle ? '#ffbf52' : oppSide === 'p2' ? '#f28b38' : '#4da3e8'}
-            emissive={highlightEnemyCastle ? '#ff9900' : '#000000'}
-            emissiveIntensity={0.6}
-          />
-        </mesh>
-      </group>
+      <CastlePlinth
+        position={[0, 0.32, -8.4]}
+        factionSide={oppSide}
+        highlighted={highlightEnemyCastle}
+        onClick={onSelectEnemyCastle}
+      />
 
       {/* Viewer Castle Pedestal */}
-      <group position={[0, 0.35, 8.4]}>
-        <mesh>
-          <cylinderGeometry args={[1.6, 1.8, 0.3, 18]} />
-          <meshStandardMaterial color={mySide === 'p1' ? '#4da3e8' : '#f28b38'} />
-        </mesh>
-      </group>
+      <CastlePlinth position={[0, 0.32, 8.4]} factionSide={mySide} highlighted={false} />
 
       {/* Clickable Target Lane Pads */}
       {roads.map((road, idx) => {
         const isTarget = highlightRoadIds.includes(road.roadId);
-        const x = LANE_X[idx] ?? 0;
         return (
-          <mesh
+          <TargetLanePad
             key={road.roadId}
-            position={[x, 0.28, 3.2]}
-            onClick={(e) => {
-              if (isTarget) {
-                e.stopPropagation();
-                onSelectRoad(road.roadId);
-              }
-            }}
-          >
-            <boxGeometry args={[1.65, 0.08, 12.2]} />
-            <meshStandardMaterial
-              color={isTarget ? '#ffe37a' : '#ffffff'}
-              transparent
-              opacity={isTarget ? 0.45 : 0.0}
-              emissive={isTarget ? '#ffb833' : '#000000'}
-              emissiveIntensity={0.6}
-            />
-          </mesh>
+            x={LANE_X[idx] ?? 0}
+            isTarget={isTarget}
+            onSelect={() => onSelectRoad(road.roadId)}
+          />
         );
       })}
 
@@ -229,23 +307,28 @@ function BoardMeshes({
           const z = squareZ(roadSquareOf(s, pid), laneLen);
           const isTarget = highlightSoldierIds.includes(s.soldierId);
           return (
-            <mesh
-              key={s.soldierId}
-              position={[x, 0.45, z]}
-              onClick={(e) => {
-                if (isTarget) {
-                  e.stopPropagation();
-                  onSelectSoldier(s.soldierId);
-                }
-              }}
-            >
-              <cylinderGeometry args={[0.55, 0.55, 0.1, 16]} />
-              <meshStandardMaterial
-                color={isTarget ? '#ffe37a' : pid === 'p1' ? '#4da3e8' : '#f5923e'}
-                emissive={isTarget ? '#ffaa00' : '#000000'}
-                emissiveIntensity={0.6}
-              />
-            </mesh>
+            <group key={s.soldierId} position={[x, 0.44, z]}>
+              <mesh>
+                <cylinderGeometry args={[0.6, 0.64, 0.08, 20]} />
+                <meshStandardMaterial color="#4a2e1a" roughness={0.8} />
+              </mesh>
+              <mesh
+                position={[0, 0.02, 0]}
+                onClick={(e) => {
+                  if (isTarget) {
+                    e.stopPropagation();
+                    onSelectSoldier(s.soldierId);
+                  }
+                }}
+              >
+                <cylinderGeometry args={[0.5, 0.52, 0.12, 20]} />
+                <meshStandardMaterial
+                  color={isTarget ? '#ffe37a' : pid === 'p1' ? '#3b79d6' : '#e67c2e'}
+                  emissive={isTarget ? '#ffaa00' : '#000000'}
+                  emissiveIntensity={0.6}
+                />
+              </mesh>
+            </group>
           );
         });
       })}
@@ -348,28 +431,34 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
                       position: 'relative',
                     }}
                   >
-                    {[...oppHere, ...myHere].map((s) => (
-                      <img
-                        key={s.soldierId}
-                        src={cardTypeToImagePath(s.type)}
-                        alt={s.type}
-                        onClick={(e) => {
-                          if (props.highlightSoldierIds.includes(s.soldierId)) {
-                            e.stopPropagation();
-                            props.onSelectSoldier(s.soldierId);
-                          }
-                        }}
-                        style={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: 8,
-                          objectFit: 'contain',
-                          filter: props.state.players.p1?.soldiers.some((ps) => ps.soldierId === s.soldierId)
-                            ? props.mySoldierFilter
-                            : undefined,
-                        }}
-                      />
-                    ))}
+                    {[...oppHere, ...myHere].map((s) => {
+                      const isMine = props.state.players[mySide]?.soldiers.some((ps) => ps.soldierId === s.soldierId);
+                      const isP1 = props.state.players.p1?.soldiers.some((ps) => ps.soldierId === s.soldierId);
+                      const isSolTarget = props.highlightSoldierIds.includes(s.soldierId);
+                      return (
+                        <img
+                          key={s.soldierId}
+                          src={cardTypeToImagePath(s.type)}
+                          alt={s.type}
+                          onClick={(e) => {
+                            if (isSolTarget) {
+                              e.stopPropagation();
+                              props.onSelectSoldier(s.soldierId);
+                            }
+                          }}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 8,
+                            objectFit: 'contain',
+                            border: `2px solid ${isSolTarget ? '#ffe37a' : isP1 ? '#2a6cab' : '#c05a1c'}`,
+                            background: '#fffaf0',
+                            boxShadow: '0 2px 4px rgba(74, 46, 26, 0.32)',
+                            filter: isMine ? props.mySoldierFilter : undefined,
+                          }}
+                        />
+                      );
+                    })}
                     {monHere.map((m) => (
                       <span key={m.monsterId} style={{ fontSize: 10, fontWeight: 900, color: '#a82a24' }}>
                         👾{m.hp}
@@ -387,10 +476,10 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
 
   const roads = props.state.roads;
   const laneLen = roads[0]?.length || 3;
-  const oppCastlePos = projectWorld(cam, 0, 1.5, -8.4);
-  const myCastlePos = projectWorld(cam, 0, 1.5, 8.4);
-  const myCastleImg = mySide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
-  const oppCastleImg = oppSide === 'p1' ? '/assets/castles/castle-blue.png' : '/assets/castles/castle-orange.png';
+  const oppCastlePos = projectWorld(cam, 0, 1.75, -8.3);
+  const myCastlePos = projectWorld(cam, 0, 1.95, 8.2);
+  const myCastleImg = mySide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
+  const oppCastleImg = oppSide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
 
   return (
     <div
@@ -440,6 +529,7 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
             background: 'none',
             border: props.highlightEnemyCastle ? '3px solid #ffe37a' : 'none',
             borderRadius: 16,
+            boxShadow: props.highlightEnemyCastle ? '0 0 16px rgba(255, 227, 122, 0.85)' : undefined,
             padding: 0,
             pointerEvents: props.highlightEnemyCastle ? 'auto' : 'none',
             cursor: props.highlightEnemyCastle ? 'pointer' : 'default',
@@ -449,10 +539,10 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
             src={oppCastleImg}
             alt="相手の城"
             style={{
-              width: 68,
-              height: 68,
+              width: 78,
+              height: 78,
               objectFit: 'contain',
-              filter: oppSide === 'p1' ? props.myCastleFilter : undefined,
+              filter: 'drop-shadow(0 8px 12px rgba(34, 20, 8, 0.46))',
             }}
           />
         </button>
@@ -466,10 +556,10 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
             left: `${myCastlePos.left}%`,
             top: `${myCastlePos.top}%`,
             transform: 'translate(-50%, -50%)',
-            width: 72,
-            height: 72,
+            width: 82,
+            height: 82,
             objectFit: 'contain',
-            filter: mySide === 'p1' ? props.myCastleFilter : undefined,
+            filter: [props.myCastleFilter, 'drop-shadow(0 8px 12px rgba(34, 20, 8, 0.46))'].filter(Boolean).join(' '),
           }}
         />
 
@@ -513,19 +603,26 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
                     borderRadius: 10,
                     border: `2.5px solid ${isTarget ? '#ffe37a' : pid === 'p1' ? '#2a6cab' : '#c05a1c'}`,
                     background: '#fffaf0',
-                    filter: pid === 'p1' ? props.mySoldierFilter : undefined,
+                    boxShadow: isTarget
+                      ? '0 0 14px rgba(255, 227, 122, 0.9), 0 4px 8px rgba(74, 46, 26, 0.4)'
+                      : '0 3px 6px rgba(74, 46, 26, 0.36)',
+                    filter: pid === mySide ? props.mySoldierFilter : undefined,
                   }}
                 />
                 <span
                   style={{
                     marginTop: -6,
-                    background: pid === 'p1' ? '#234799' : '#c05a1c',
+                    background:
+                      pid === 'p1'
+                        ? 'linear-gradient(180deg, #3b6fd4 0%, #234799 100%)'
+                        : 'linear-gradient(180deg, #e06d26 0%, #a84210 100%)',
                     color: '#fffaf0',
                     fontSize: 10,
                     fontWeight: 900,
                     padding: '1px 6px',
                     borderRadius: 999,
                     border: '1.5px solid #4a2e1a',
+                    boxShadow: '0 1.5px 3px rgba(0, 0, 0, 0.32)',
                     whiteSpace: 'nowrap',
                   }}
                 >
@@ -573,18 +670,22 @@ export function BattleFieldScene(props: BattleFieldSceneProps) {
                   borderRadius: 12,
                   border: `3px solid ${isTarget ? '#ffe37a' : '#a82a24'}`,
                   background: '#fff2ee',
+                  boxShadow: isTarget
+                    ? '0 0 14px rgba(255, 227, 122, 0.9), 0 4px 8px rgba(74, 46, 26, 0.4)'
+                    : '0 3px 6px rgba(74, 46, 26, 0.38)',
                 }}
               />
               <span
                 style={{
                   marginTop: -6,
-                  background: '#a82a24',
+                  background: 'linear-gradient(180deg, #cf3a32 0%, #8f1d17 100%)',
                   color: '#fffaf0',
                   fontSize: 10,
                   fontWeight: 900,
                   padding: '1px 6px',
                   borderRadius: 999,
                   border: '1.5px solid #4a2e1a',
+                  boxShadow: '0 1.5px 3px rgba(0, 0, 0, 0.32)',
                 }}
               >
                 魔物 ❤{m.hp} (あと{m.attackIn})

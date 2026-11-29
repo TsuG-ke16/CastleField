@@ -849,7 +849,7 @@ pub async fn api_account_profile(State(state): State<Arc<AppState>>, Json(req): 
 
 const TRANSFER_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// 読みまちがえやすい文字（0・O・1・I）を除いた32文字
-const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+pub(crate) const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -858,7 +858,7 @@ struct TransferCode {
     expires_at: i64,
 }
 
-fn new_code() -> String {
+pub(crate) fn new_code() -> String {
     let hex = random_hex(10);
     (0..10)
         .map(|i| {
@@ -868,7 +868,7 @@ fn new_code() -> String {
         .collect()
 }
 
-fn normalize_code(s: &str) -> String {
+pub(crate) fn normalize_code(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
