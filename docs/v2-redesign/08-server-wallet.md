@@ -56,5 +56,6 @@
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）
 - ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。**`includePriced`・`world` はまだ見ない（今の shop.json では結果は同じ）**。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
-- **端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版**（サーバーに保存していないときのもの。`gacha.json` に合わせていない）
+- ~~端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版~~ → 直した：`web/src/engine/gachaRules.ts` が `data/gacha.json` を読み、サーバーの `gacha.rs`（`roll_many` / `pick_item`）と同じ手順で引く（値段・レアリティの重み・天井・10連の保証・重複のポイントはレアリティごと）。前は、レアリティを見ずに景品から等確率で選び、重複は一律25ポイントだった。`gacha.json` の項目がおかしいときは、その項目だけサーバーと同じ既定値。景品が空なら引かない（コインも減らさない）。テスト：`web/tests/gacha_rules.test.mjs`（CI の web.yml にも足した）
+- ~~ガチャ画面の提供割合が `gacha.json` と違っていた~~（「レジェンド3%・エピック12%・レア35%・コモン50%」と出ていたが、実際の設定は 0.5・3.5・11・25・60） → `gacha.json` から出すようにした。値段・天井の回数・10連の保証の札も `gacha.json` から
 - ショップの値段を画面と完全に同じにすること
