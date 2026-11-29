@@ -1,4 +1,4 @@
-import { gachaPool, parseGachaRules, rollMany } from '../engine/gachaRules';
+import { gachaPool, parseGachaRules, rollMany, shopPrice } from '../engine/gachaRules';
 import { create } from 'zustand';
 import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } from '../engine/types';
 import { loadAllGameData } from '../engine/dataLoader';
@@ -639,9 +639,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       const { coins, points, ownedSkins, data } = get();
       if (ownedSkins.includes(itemId)) return false;
-      // 売り物でない品（ランク報酬・ガチャ限定。shop.json の price が null）は買えない
-      const shopItems = (data?.shop as { items?: Record<string, { price?: number | null }> } | undefined)?.items;
-      if (shopItems && !Array.isArray(shopItems) && shopItems[itemId]?.price === null) return false;
+      // 値段は画面から渡された数ではなく、サーバーと同じ決まりで決め直す（gachaRules.ts の shopPrice）。
+      // コインで買えない品（price が null）も、ポイントなら交換できる。ランク報酬はどちらでも手に入らない
+      const shopItems = (data?.shop as { items?: Record<string, { price?: number | null; rarity?: string; rankReward?: unknown }> } | undefined)?.items;
+      const item = shopItems && !Array.isArray(shopItems) ? shopItems[itemId] : undefined;
+      if (!item) return false;
+      const real = shopPrice(item, parseGachaRules(data?.gacha), usePoints);
+      if (real === null) return false;
+      price = real;
       if (usePoints) {
         if (points < price) return false;
         soundManager.play('coin');

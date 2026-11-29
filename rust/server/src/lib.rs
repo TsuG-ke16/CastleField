@@ -982,14 +982,18 @@ async fn api_economy_buy(State(state): State<Arc<AppState>>, Json(req): Json<Buy
     if prof.owned_skins.contains(&req.item_id) {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "すでに所持しています" })));
     }
-    let Some((_, _, _, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id) else {
+    let Some((_, _, rarity, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id) else {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "商品が見つかりません" })));
     };
-    if *base_price < 0 {
+    // コインで買えるのは値段のある品だけ。ポイントの交換は、ガチャの景品（ランク報酬以外の全品）を
+    // gacha.json の exchangeCost（レアリティごと）で（docs/accounts.md の「交換」）
+    if !req.use_points && *base_price < 0 {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品はショップでは買えません" })));
     }
     if req.use_points {
-        let pt_price = (*base_price / 2).max(50);
+        let Some(&pt_price) = state.gacha.exchange_cost.get(rarity.as_str()) else {
+            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品は交換できません" })));
+        };
         if prof.points < pt_price {
             return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ポイントが足りません" })));
         }
@@ -1098,5 +1102,42 @@ mod gacha_state_tests {
         assert!(create_state(&tmp, &db).is_err(), "欠けている");
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_file(db);
+    }
+
+    async fn body_json(r: impl IntoResponse) -> Value {
+        use http_body_util::BodyExt;
+        let bytes = r.into_response().into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// ポイントの交換は gacha.json の exchangeCost（レアリティごと）。値段のない品（ガチャ限定）も交換できる。コインでは買えない
+    #[tokio::test]
+    async fn points_exchange_uses_exchange_cost_by_rarity() {
+        let (st, dbp) = state("exchange");
+        let g = body_json(ranked::api_account_guest(State(st.clone()), Json(serde_json::from_value(json!({ "name": "X" })).unwrap())).await).await;
+        let (uid, secret) = (g["userId"].as_str().unwrap().to_string(), g["secret"].as_str().unwrap().to_string());
+        // ガチャ限定（値段なし）のレジェンドと、値段のあるコモン
+        let gacha_only = st.shop_items.iter().find(|i| i.3 < 0 && i.2 == "legendary").cloned().expect("値段のないレジェンド");
+        let priced = st.shop_items.iter().find(|i| i.3 >= 0 && i.2 == "common").cloned().expect("値段のあるコモン");
+        {
+            let db = st.db.lock().unwrap();
+            let mut prof = load_profile(&db, &uid);
+            prof.points = 820;
+            save_profile(&db, &prof).unwrap();
+        }
+        let buy = |item: &str, use_points: bool| {
+            serde_json::from_value::<BuyReq>(json!({ "userId": uid, "secret": secret, "itemId": item, "usePoints": use_points })).unwrap()
+        };
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, false))).await).await;
+        assert_eq!(r["reason"], "この品はショップでは買えません");
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, true))).await).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["wallet"]["points"], 820 - st.gacha.exchange_cost["legendary"]);
+        let left = 820 - st.gacha.exchange_cost["legendary"];
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&priced.0, true))).await).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["wallet"]["points"], left - st.gacha.exchange_cost["common"]);
+        drop(st);
+        let _ = fs::remove_file(dbp);
     }
 }
