@@ -692,8 +692,8 @@ impl Game {
             card_type: hand_card.card_type.clone(),
         });
 
-        // Move card to discard or exhausted
-        if def.exhaust.unwrap_or(false) {
+        // Move card to discard or exhausted（倒した魔物のカードも使い切り置き場へ。JS の throwAway と同じ）
+        if def.exhaust.unwrap_or(false) || def.monster.is_some() {
             if self.config.rules.deck_mode == "shared" {
                 self.shared_exhausted.push(hand_card.card_type.clone());
             } else {
@@ -742,6 +742,13 @@ impl Game {
             "armorCastle" => {
                 if def_state.kind != "castle" {
                     return ActionResult::err("城への攻撃にだけ使えます");
+                }
+                if self.armor_full(&def_state.defender_id, def) {
+                    return ActionResult::err(if self.config.rules.armor_max > 0 {
+                        format!("城壁がもう上限（{}）まで積んであります", self.config.rules.armor_max)
+                    } else {
+                        "同じか、より強い城壁がもう置いてあります".to_string()
+                    });
                 }
             }
             "shieldSoldier" => {
@@ -817,10 +824,18 @@ impl Game {
         let def = self.config.cards[&hc.card_type].clone();
         let eff = def.effect.as_deref().unwrap_or("");
 
+        // 1人1つの山札なら、その人の置き場へ（前は共通の置き場に入れていて、防御カードが山札に戻らなかった）
+        let shared = self.config.rules.deck_mode == "shared";
         if def.exhaust.unwrap_or(false) || eff == "nullifySoldier" {
-            self.shared_exhausted.push(hc.card_type.clone());
-        } else {
+            if shared {
+                self.shared_exhausted.push(hc.card_type.clone());
+            } else {
+                self.players.get_mut(&pid).unwrap().exhausted.push(hc.card_type.clone());
+            }
+        } else if shared {
             self.shared_discard.push(hc.card_type.clone());
+        } else {
+            self.players.get_mut(&pid).unwrap().discard.push(hc.card_type.clone());
         }
 
         if eff == "reflectSpell" {
@@ -1089,22 +1104,26 @@ impl Game {
             return ActionResult::err("手札にないカードが含まれています");
         }
 
+        // 捨て札には、選んだ順に入れる（JS の discard と同じ。手札の順ではない。山札を作り直すときの順に効く）
         let mut removed = Vec::new();
         {
             let pm = self.players.get_mut(&pid).unwrap();
-            pm.hand.retain(|h| {
-                if card_ids.contains(&h.card_id) {
-                    removed.push(h.card_type.clone());
-                    false
-                } else {
-                    true
+            for cid in card_ids {
+                if let Some(i) = pm.hand.iter().position(|h| &h.card_id == cid) {
+                    removed.push(pm.hand.remove(i).card_type);
                 }
-            });
+            }
         }
+        // 倒した魔物のカードは、捨てても使い切り置き場へ（山札に混ざらないように。JS の throwAway と同じ）
+        let (gone, removed): (Vec<String>, Vec<String>) =
+            removed.into_iter().partition(|t| self.config.cards.get(t).is_some_and(|d| d.monster.is_some()));
         if self.config.rules.deck_mode == "shared" {
             self.shared_discard.extend(removed);
+            self.shared_exhausted.extend(gone);
         } else {
-            self.players.get_mut(&pid).unwrap().discard.extend(removed);
+            let pm = self.players.get_mut(&pid).unwrap();
+            pm.discard.extend(removed);
+            pm.exhausted.extend(gone);
         }
 
         self.events.push(GameEvent::CardDiscarded {
@@ -2542,7 +2561,9 @@ impl Game {
             self.monster_cooldown -= 1;
             return;
         }
-        if self.rng.next_f64() > self.config.rules.monster_spawn_chance {
+        // 確率が0なら乱数を使わない（JS と同じ。使うと、そのあとの山札の混ぜ方などがずれる）
+        let chance = self.config.rules.monster_spawn_chance;
+        if chance <= 0.0 || self.rng.next_f64() >= chance {
             return;
         }
         let Some(monsters) = &self.config.monsters else {
@@ -2671,6 +2692,16 @@ impl Game {
         self.has_usable_defense_for_kind(pid, &d.kind, d.can_reflect, d.can_decoy)
     }
 
+    /// 城壁をもう置けないか（JS の armorFull と同じ。armorMax があれば上限まで積んだか、なければ同じか強い城壁があるか）
+    fn armor_full(&self, pid: &str, def: &CardDef) -> bool {
+        let armor = self.players[pid].armor;
+        if self.config.rules.armor_max > 0 {
+            armor >= self.config.rules.armor_max
+        } else {
+            armor >= def.amount.unwrap_or(0)
+        }
+    }
+
     fn has_usable_defense_for_kind(&self, pid: &str, kind: &str, can_reflect: bool, can_decoy: bool) -> bool {
         self.players[pid].hand.iter().any(|hc| {
             let Some(def) = self.config.cards.get(&hc.card_type) else {
@@ -2682,7 +2713,8 @@ impl Game {
             match def.effect.as_deref() {
                 Some("reflectSpell") => can_reflect,
                 Some("nullifySoldier") => can_decoy,
-                Some("armorCastle") => kind == "castle",
+                // 城壁がもう上限なら出せないので、聞かない（JS と同じ）
+                Some("armorCastle") => kind == "castle" && !self.armor_full(pid, def),
                 Some("shieldSoldier") => kind == "soldiers",
                 _ => false,
             }

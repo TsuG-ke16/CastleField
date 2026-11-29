@@ -47,8 +47,15 @@ function call(fn, ...args) {
   return JSON.parse(dec.decode(new Uint8Array(e.memory.buffer, e.cf_last_ptr(), e.cf_last_len())));
 }
 
+// 'infantry+shield' のように + でつなぐと、混ぜた山札（30枚を種類の数で分ける）。
+// Rust のデッキは種類のキーが辞書順（BTreeMap）なので、JS も辞書順に並べて山札の並びをそろえる
+function deckCards(spec) {
+  const types = spec.split('+').sort();
+  return Object.fromEntries(types.map((t) => [t, Math.floor(30 / types.length)]));
+}
+
 function config(a, b) {
-  const decks = { ...read('decks.json'), dA: { name: 'a', cards: { [a]: 30 }, costDeck: false }, dB: { name: 'b', cards: { [b]: 30 }, costDeck: false } };
+  const decks = { ...read('decks.json'), dA: { name: 'a', cards: deckCards(a), costDeck: false }, dB: { name: 'b', cards: deckCards(b), costDeck: false } };
   return {
     cards: read('cards.json'),
     rules: { ...read('rules.json'), deckMode: 'own', mulligan: false, monsterSpawnChance: 0, weatherChangeChance: 0, nightChance: 0 },
@@ -142,6 +149,9 @@ const PAIRS = [
   ['infantry', 'waterSpirit'], ['infantry', 'greatWaterSpirit'], ['infantry', 'windSpirit'], ['infantry', 'greatWindSpirit'],
   ['infantry', 'earthSpirit'], ['infantry', 'greatEarthSpirit'], ['infantry', 'waterKing'], ['infantry', 'windKing'],
   ['infantry', 'earthKing'], ['infantry', 'purifyFlare'], ['knight', 'earthSpirit'], ['archer', 'windSpirit'],
+  // 混ぜた山札（捨て札を混ぜ直す順・防御を聞くか・城壁の上限まで）
+  ['infantry+flameSword', 'infantry+waterSpear'], ['knight+shield', 'infantry+thunder'], ['infantry+fireball', 'knight+wall'],
+  ['archer+infantry', 'mage+knight'], ['archer+bigShield+fireball', 'mage+ironSword+minorHeal'], ['heavy+venom+antidote', 'scout+galeForce+meteor'],
 ];
 
 for (const [a, b] of PAIRS) {
