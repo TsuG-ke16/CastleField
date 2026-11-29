@@ -242,6 +242,7 @@ export function BattleScreen() {
             onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
           });
           adapter = online;
+          online.setRejectHandler((reason) => !cancelled && showToast(reason));
           resolvedMode = 'online';
           seat = online.seatId;
           // 読み直したときに、同じタブならこの試合へつなぎ直せるように覚える
@@ -269,6 +270,7 @@ export function BattleScreen() {
               : await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), opts);
             saveOnlineRoom({ token: online.roomToken, playerId: online.seatId, passphrase: onlinePassphrase.trim(), serverUrl: onlineServerUrl });
             adapter = online;
+            online.setRejectHandler((reason) => !cancelled && showToast(reason));
             resolvedMode = 'online';
             seat = online.seatId;
             unsubState = online.onStateUpdate((nextSt) => {
