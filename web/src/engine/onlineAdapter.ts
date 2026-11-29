@@ -17,7 +17,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     seatId: string,
     initialState: GameState,
     private serverUrl?: string,
-    private onStatus?: (status: OnlineConnStatus) => void
+    private onStatus?: (status: OnlineConnStatus) => void,
+    private onOpponentConnection?: (connected: boolean) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -30,6 +31,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       serverUrl?: string;
       name?: string;
       onStatus?: (status: OnlineConnStatus) => void;
+      /** 相手の接続が切れた（false）・戻った（true）。サーバーの seatConnection / seatConnections から */
+      onOpponentConnection?: (connected: boolean) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -46,7 +49,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       joined.playerId,
       joined.state,
       options.serverUrl,
-      options.onStatus
+      options.onStatus,
+      options.onOpponentConnection
     );
     if (!joined.started && joined.state.phase === 'ready') {
       options.onStatus?.('waiting');
@@ -60,10 +64,14 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     token: string,
     playerId: string,
     initialState: GameState,
-    options: { serverUrl?: string; onStatus?: (status: OnlineConnStatus) => void } = {}
+    options: {
+      serverUrl?: string;
+      onStatus?: (status: OnlineConnStatus) => void;
+      onOpponentConnection?: (connected: boolean) => void;
+    } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
-    return new OnlineEngineAdapter(data, token, playerId, initialState, options.serverUrl, options.onStatus);
+    return new OnlineEngineAdapter(data, token, playerId, initialState, options.serverUrl, options.onStatus, options.onOpponentConnection);
   }
 
   get roomToken(): string {
@@ -91,6 +99,18 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
           this.emitState(pkt.state);
         }
         if (pkt.event) {
+          // 接続の知らせはゲームのイベントではないので、ここで受け取って画面に伝える
+          const ev = pkt.event as { type?: string; playerId?: string; connected?: boolean; seats?: Record<string, boolean> };
+          const opp = this.seatId === 'p1' ? 'p2' : 'p1';
+          if (ev.type === 'seatConnection') {
+            if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
+            return;
+          }
+          if (ev.type === 'seatConnections') {
+            // 相手がまだ入っていない（席がない）ときは、切れたとはみなさない
+            if (ev.seats && opp in ev.seats) this.onOpponentConnection?.(Boolean(ev.seats[opp]));
+            return;
+          }
           for (const listener of this.listeners) listener(pkt.event);
         }
       },

@@ -121,3 +121,13 @@ rust/
 - 試合の勝敗・ガチャ抽選・コイン消費・ショップ購入・装備変更は **すべてサーバー側権威（Server-Authoritative）** で検証し、クライアント申告値を信用しない。
 - リクエストボディ上限（16KB）、レート制限、パス・トラバーサル防止を維持。
 - `cargo clippy --all-targets -- -D warnings` および `cargo test --workspace` が警告ゼロで通ること。
+
+## 相手の接続が切れたとき（WebSocket。2026-11-29）
+
+CLAUDE.md の STEP 4「試合中に相手が抜けたとき」を v2 に入れた。
+- サーバーは席ごとに、つないでいる WebSocket の数を数える（`Room.connections`）。0 → 1・1 → 0 になったら、部屋の全員にイベント `{ type: "seatConnection", playerId, connected }` を流す（ほかのイベントと同じく seq がつき、取りこぼしても再接続で届く）
+- つないだ直後には、その接続だけに `{ type: "seatConnections", seats: { p1: true, p2: false } }`（今の接続の様子。CPU はいつも true）を送る
+- 自動では決着しない（待つ時間の上限はない）。画面は相手が切れているあいだ「接続が切れています。戻るのを待っています…」と「やめる」（部屋を出てホームへ。勝ち負けはつかない）。ランクマッチは今までの「相手が動きません」の帯の文を「相手の接続が切れています」にする（放置の勝ちの申し出はそのまま）
+- SSE（`/api/stream`）には送らない（v2 の画面は WebSocket だけを使う）
+- テスト：`rust/server/tests/integration_tests.rs`
+

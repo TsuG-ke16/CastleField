@@ -132,6 +132,8 @@ pub struct Room {
     pub last_action_at: i64,
     /// 合言葉の部屋で、本人確認つきで入った人（席 → userId）。フレンドの「対戦中」に使う
     pub users: HashMap<String, String>,
+    /// 席ごとの、つないでいる WebSocket の数（0 になったら「接続が切れた」と知らせる）
+    pub connections: HashMap<String, u32>,
 }
 
 impl Room {
@@ -148,6 +150,7 @@ impl Room {
             ranked: None,
             last_action_at: 0,
             users: HashMap::new(),
+            connections: HashMap::new(),
         }
     }
 
@@ -159,6 +162,34 @@ impl Room {
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
         let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None });
+    }
+
+    /// 席の WebSocket がつながった。0 → 1 になったら、全員に `seatConnection`（connected: true）を流す
+    pub fn seat_connected(&mut self, seat: &str) {
+        let n = self.connections.entry(seat.to_string()).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            self.push_raw(json!({ "type": "seatConnection", "playerId": seat, "connected": true }));
+        }
+    }
+
+    /// 席の WebSocket が切れた。1 → 0 になったら、全員に `seatConnection`（connected: false）を流す
+    pub fn seat_disconnected(&mut self, seat: &str) {
+        let Some(n) = self.connections.get_mut(seat) else { return };
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            self.push_raw(json!({ "type": "seatConnection", "playerId": seat, "connected": false }));
+        }
+    }
+
+    /// 今つながっている席（CPU はいつもつながっている）
+    pub fn connection_snapshot(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        for seat in self.seats.keys() {
+            let on = self.cpu_seats.contains(seat) || self.connections.get(seat).copied().unwrap_or(0) > 0;
+            m.insert(seat.clone(), json!(on));
+        }
+        Value::Object(m)
     }
 
     /// ゲームのイベントではない知らせ（スタンプ・ランクの結果）を流す
@@ -816,6 +847,19 @@ fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
     }
 }
 
+/// WebSocket が終わったら（どの抜け方でも）、席の接続の数を戻す
+struct SeatGuard {
+    room: Arc<Mutex<Room>>,
+    seat: String,
+}
+impl Drop for SeatGuard {
+    fn drop(&mut self) {
+        if let Ok(mut room) = self.room.lock() {
+            room.seat_disconnected(&self.seat);
+        }
+    }
+}
+
 async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: String, last_seq: u64) {
     let (missed, snapshot_msg, mut rx) = {
         let room = room_arc.lock().unwrap();
@@ -833,6 +877,18 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
         };
         (missed, snap, room.tx.subscribe())
     };
+    // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
+    let conn_msg = {
+        let mut room = room_arc.lock().unwrap();
+        room.seat_connected(&seat_id);
+        SequencedMsg {
+            seq: room.seq,
+            kind: "event".into(),
+            event: Some(json!({ "type": "seatConnections", "seats": room.connection_snapshot() })),
+            state: None,
+        }
+    };
+    let _guard = SeatGuard { room: room_arc.clone(), seat: seat_id.clone() };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）
     for m in missed {
@@ -841,8 +897,8 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
             return;
         }
     }
-    {
-        let txt = serde_json::to_string(&snapshot_msg).unwrap_or_default();
+    for m in [&snapshot_msg, &conn_msg] {
+        let txt = serde_json::to_string(m).unwrap_or_default();
         if socket.send(Message::Text(txt.into())).await.is_err() {
             return;
         }
