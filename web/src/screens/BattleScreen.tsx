@@ -7,6 +7,8 @@ import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
 import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
+import { readDebugParams } from '../engine/debugMode';
+import { BattleDebugPanel } from './BattleDebugPanel';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
@@ -123,6 +125,9 @@ export function BattleScreen() {
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
 
   const [matchSeed, setMatchSeed] = useState(() => Date.now());
+  // ?debug=1（城HP・手札・山札を変えられる）と ?seed=（山札の順番を固定）。CLAUDE.md の「調整のしかた」
+  const debugParams = useMemo(() => readDebugParams(typeof window === 'undefined' ? '' : window.location.search), []);
+  const engineSeed = debugParams.seed ?? matchSeed;
   const adapterRef = useRef<GameEngineAdapter | null>(null);
   const fxRef = useRef<BattleFxHandle | null>(null);
   const modeCardsRef = useRef<Record<string, CardDef> | null>(null);
@@ -219,7 +224,7 @@ export function BattleScreen() {
           factionId: selectedFactionId,
           skills: unlockedSkills,
           stage: selectedStageId,
-          seed: matchSeed,
+          seed: engineSeed,
           mulligan: mulliganEnabled,
         });
         resolvedMode = mode;
@@ -275,23 +280,24 @@ export function BattleScreen() {
             }
             return;
           }
-        } else if (engineMode === 'rust-wasm') {
+        } else if (engineMode === 'rust-wasm' && !debugParams.debug) {
+          // デバッグモードは JS のエンジンで動かす（Rust のコアには城HP・手札を変える操作がない）
           try {
             adapter = await WasmEngineAdapter.create(
               data,
               selectedDeckId,
               selectedStageId,
-              matchSeed,
+              engineSeed,
               customDeck,
               mulliganEnabled
             );
             resolvedMode = 'rust-wasm';
           } catch (err) {
             console.warn('[CastleField] Rust WASM load failed, falling back to JS engine:', err);
-            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, matchSeed, customDeck, mulliganEnabled);
+            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled);
           }
         } else {
-          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, matchSeed, customDeck, mulliganEnabled);
+          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled);
         }
       }
 
@@ -1862,6 +1868,16 @@ export function BattleScreen() {
                 <div className={styles.logBox}>
                   {battleLog.length === 0 ? 'まだ行動がありません' : battleLog.map((line, i) => <div key={i}>• {line}</div>)}
                 </div>
+              )}
+              {debugParams.debug && adapterRef.current?.debug && (
+                <BattleDebugPanel
+                  debug={adapterRef.current.debug}
+                  state={gameState}
+                  me={activeSide}
+                  cards={modeCards ?? data?.cards ?? {}}
+                  seed={debugParams.seed}
+                  onChanged={refreshState}
+                />
               )}
               <div
                 style={{
