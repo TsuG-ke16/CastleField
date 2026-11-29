@@ -152,6 +152,9 @@ const PAIRS = [
   // 混ぜた山札（捨て札を混ぜ直す順・防御を聞くか・城壁の上限まで）
   ['infantry+flameSword', 'infantry+waterSpear'], ['knight+shield', 'infantry+thunder'], ['infantry+fireball', 'knight+wall'],
   ['archer+infantry', 'mage+knight'], ['archer+bigShield+fireball', 'mage+ironSword+minorHeal'], ['heavy+venom+antidote', 'scout+galeForce+meteor'],
+  // 兵士が城に着いたときの防御（城壁・身代わり）と進軍の続き・周回の上限
+  ['infantry+flameSword+shield', 'knight+waterSpear+wall'], ['knight+decoy', 'infantry+wall'], ['infantry+sandbag+decoy', 'knight+fireball'],
+  ['spearman+heal+sandbag', 'cavalry+bolt+frostBreath'],
 ];
 
 for (const [a, b] of PAIRS) {

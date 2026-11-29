@@ -92,6 +92,8 @@ pub struct Game {
     next_monster_seq: u32,
     monster_cooldown: u32,
     mulligan_done: Vec<String>,
+    /// 兵士が城に着いて防御を聞いているあいだ、まだ動いていない兵士（進軍する人・兵士の順）。返事のあとで続きを進める（JS の advanceSoldiers(player, queue)）
+    march_resume: Option<(String, Vec<String>)>,
     events: Vec<GameEvent>,
 }
 
@@ -271,6 +273,7 @@ impl Game {
             next_monster_seq: 0,
             monster_cooldown: 0,
             mulligan_done: Vec::new(),
+            march_resume: None,
             events: Vec::new(),
         })
     }
@@ -281,6 +284,14 @@ impl Game {
 
     pub fn current_player_id(&self) -> &str {
         &self.player_order[self.current_idx]
+    }
+
+    /// 今動く人：防御を選んでいるあいだは守る人、それ以外は手番の人（CPU を動かすときに使う）
+    pub fn acting_player_id(&self) -> &str {
+        match &self.pending_defense {
+            Some(d) if self.phase == "defend" => &d.defender_id,
+            _ => self.current_player_id(),
+        }
     }
 
     pub fn phase(&self) -> &str {
@@ -859,10 +870,15 @@ impl Game {
             let sid = def_state.attacker_soldier_id.unwrap_or_default();
             self.events.push(GameEvent::SoldierDecoyed {
                 defender_id: pid,
-                attacker_id: def_state.attacker_id,
-                soldier_id: sid,
+                attacker_id: def_state.attacker_id.clone(),
+                soldier_id: sid.clone(),
             });
+            // 身代わり：城にダメージは入らず、兵士だけが消える（JS の onNullify）
+            if def_state.source_kind == "soldier" {
+                self.remove_reached_soldier(&def_state.attacker_id, &sid);
+            }
             self.check_game_over();
+            self.resume_march();
             return ActionResult::ok();
         }
 
@@ -909,7 +925,10 @@ impl Game {
         self.events.push(GameEvent::DefenseEnded {
             defender_id: def_state.defender_id.clone(),
         });
-        if def_state.kind == "castle" {
+        if def_state.kind == "castle" && def_state.source_kind == "soldier" {
+            let sid = def_state.attacker_soldier_id.clone().unwrap_or_default();
+            self.soldier_hits_castle(&def_state.attacker_id, &sid, &def_state.defender_id, def_state.amount);
+        } else if def_state.kind == "castle" {
             self.damage_castle(&def_state.defender_id, def_state.amount, &def_state.source_kind);
         } else {
             for (i, sid) in def_state.soldier_ids.iter().enumerate() {
@@ -918,6 +937,7 @@ impl Game {
             }
         }
         self.check_game_over();
+        self.resume_march();
         ActionResult::ok()
     }
 
@@ -1244,6 +1264,12 @@ impl Game {
             let pid = &self.player_order[nxt];
             if !self.players[pid].eliminated {
                 let wrapped = nxt <= self.current_idx;
+                // 周回の上限：その周回を全員が終えたら決着（JS の beginTurn と同じく、手番もターン数も進めない。0 は上限なし）
+                let max_rounds = self.config.rules.max_rounds;
+                if wrapped && max_rounds > 0 && self.round >= max_rounds {
+                    self.resolve_round_limit();
+                    return;
+                }
                 self.current_idx = nxt;
                 self.begin_turn(wrapped);
                 return;
@@ -1255,10 +1281,6 @@ impl Game {
         self.turn += 1;
         if new_round {
             self.round += 1;
-            if self.round > self.config.rules.max_rounds {
-                self.resolve_round_limit();
-                return;
-            }
         }
         self.phase = "main".into();
         let pid = self.current_player_id().to_string();
@@ -2030,10 +2052,14 @@ impl Game {
         if self.weather.as_ref().map(|w| w.id == "storm").unwrap_or(false) {
             return;
         }
-        let lane_len = self.config.rules.lane_length.max(1);
         let sids: Vec<String> = self.players[pid].soldiers.iter().map(|s| s.soldier_id.clone()).collect();
+        self.march_list(pid, sids);
+    }
 
-        for sid in sids {
+    /// sids の兵士を順に進める。城に着いた兵士で防御を聞くときは、残りを march_resume に置いて止まる
+    fn march_list(&mut self, pid: &str, sids: Vec<String>) {
+        let lane_len = self.config.rules.lane_length.max(1);
+        for (idx, sid) in sids.iter().cloned().enumerate() {
             if self.phase == "gameOver" {
                 break;
             }
@@ -2181,15 +2207,64 @@ impl Game {
                 continue;
             };
             let dmg = self.attack_of(pid, &cur) * self.config.rules.soldier_castle_damage_multiplier;
-            self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
-            self.damage_castle(&cur.target_id, dmg, "soldier");
-            self.events.push(GameEvent::SoldierDestroyed {
-                player_id: pid.into(),
-                soldier_id: sid.clone(),
-                reason: "reachedCastle".into(),
-            });
+            let target = cur.target_id.clone();
+            // 城を攻められる人は、ここで防御カード（城壁・身代わり）を出せる。返事が来てから続きを進める（JS の requestDefense）
+            if self.config.rules.defense_reaction
+                && !self.players[&target].eliminated
+                && self.has_usable_defense_for_kind(&target, "castle", false, true)
+            {
+                self.phase = "defend".into();
+                self.pending_defense = Some(PendingDefense {
+                    defender_id: target.clone(),
+                    attacker_id: pid.into(),
+                    kind: "castle".into(),
+                    amount: dmg,
+                    source_kind: "soldier".into(),
+                    spell_type: None,
+                    attacker_soldier_id: Some(sid.clone()),
+                    soldier_ids: Vec::new(),
+                    soldier_amounts: Vec::new(),
+                    can_reflect: false,
+                    can_decoy: true,
+                });
+                self.events.push(GameEvent::DefenseRequested {
+                    defender_id: target,
+                    attacker_id: pid.into(),
+                    kind: "castle".into(),
+                    amount: dmg,
+                    soldier_ids: None,
+                });
+                self.march_resume = Some((pid.to_string(), sids[idx + 1..].to_vec()));
+                return;
+            }
+            self.soldier_hits_castle(pid, &sid, &target, dmg);
             // 城が落ちた瞬間に止める（残りの兵士は動かさない）
             self.check_game_over();
+        }
+    }
+
+    /// 城に着いた兵士が城を攻めて消える（JS の advanceSoldiers の hit：城へのダメージ → soldierDestroyed）
+    fn soldier_hits_castle(&mut self, pid: &str, sid: &str, target: &str, dmg: i32) {
+        self.damage_castle(target, dmg, "soldier");
+        self.remove_reached_soldier(pid, sid);
+    }
+
+    fn remove_reached_soldier(&mut self, pid: &str, sid: &str) {
+        self.players.get_mut(pid).unwrap().soldiers.retain(|x| x.soldier_id != sid);
+        self.events.push(GameEvent::SoldierDestroyed {
+            player_id: pid.into(),
+            soldier_id: sid.into(),
+            reason: "reachedCastle".into(),
+        });
+    }
+
+    /// 防御の返事のあと、止めていた進軍の続きを進める
+    fn resume_march(&mut self) {
+        if let Some((pid, rest)) = self.march_resume.take() {
+            if self.phase != "gameOver" {
+                self.march_list(&pid, rest);
+                self.check_game_over();
+            }
         }
     }
 
@@ -2741,12 +2816,28 @@ impl Game {
         }
     }
 
+    /// 周回の上限：城HPの割合 → 城HP → 席順が後ろ、の順にいちばんの人の勝ち（JS の finishByRoundLimit）
     fn resolve_round_limit(&mut self) {
-        let best = self
-            .player_order
-            .iter()
-            .max_by_key(|id| self.players[*id].castle_hp)
-            .cloned();
+        let mut best: Option<(usize, &String)> = None;
+        for (seat, id) in self.player_order.iter().enumerate() {
+            let p = &self.players[id];
+            if p.eliminated {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some((_, b)) => {
+                    let q = &self.players[b];
+                    // 割合は掛け算で比べる（hp/max を小数にしない）。同じなら城HP、それも同じなら後ろの席（後から見た方が勝つ）
+                    let (lhs, rhs) = (p.castle_hp as i64 * q.castle_max_hp.max(1) as i64, q.castle_hp as i64 * p.castle_max_hp.max(1) as i64);
+                    lhs > rhs || (lhs == rhs && p.castle_hp >= q.castle_hp)
+                }
+            };
+            if better {
+                best = Some((seat, id));
+            }
+        }
+        let best = best.map(|(_, id)| id.clone());
         self.phase = "gameOver".into();
         self.winner = best.clone();
         self.events.push(GameEvent::GameOver {
