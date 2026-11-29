@@ -163,6 +163,15 @@ export class JsLegacyAdapter implements GameEngineAdapter {
     this.game.start();
   }
 
+  /** デバッグ用（js/game/Game.js の debugSet*。イベントは出さないので、呼んだあとは getState を読み直す） */
+  get debug() {
+    return {
+      setCastleHp: (playerId: string, hp: number) => this.game.debugSetCastleHp(playerId, hp) as ActionResult,
+      setHand: (playerId: string, types: string[]) => this.game.debugSetHand(playerId, types) as ActionResult,
+      setDeck: (types: string[], playerId?: string) => this.game.debugSetDeck(types, playerId) as ActionResult,
+    };
+  }
+
   getState(viewerId: string | null): GameState {
     return this.game.getState(viewerId) as GameState;
   }

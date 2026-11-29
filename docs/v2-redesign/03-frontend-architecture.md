@@ -166,3 +166,12 @@ export interface GameEngineAdapter {
 - `npm run build` が TypeScript エラー・警告なしで完了すること。
 - ビルド成果物および `web/src/` 内に `<svg`・`.svg`・`!important` が **0件** であること（CIチェック組込）。
 - Playwright で `390×844`・`360×640`・`1280×800` の全画面スクリーンショットを自動撮影し、崩れゼロを確認すること。
+
+## デバッグモード（`?debug=1`・`?seed=`。2026-11-29）
+
+CLAUDE.md の「調整のしかた」にあるデバッグモードを v2 に入れた。
+- `?debug=1`：CPU 戦・同じ端末・4陣営・クラシックで、対戦メニューの中に「🛠 デバッグ」が出る。城HP（席ごと）・自分の手札・自分の山札（先頭から引く順）を作り直せる（`js/game/Game.js` の `debugSetCastleHp` / `debugSetHand` / `debugSetDeck`。カードは `infantry, fireball 2` や `infantry×3` の形。知らない種類は理由を出して何もしない）
+- デバッグ中は JS のエンジンで動かす（Rust のコアには城HP・手札を変える操作がないため。メニューに書いてある）。オンライン対戦では出さない
+- `?seed=数`：乱数の種を決める（山札の順番・ステージ・CPU の動きが毎回同じ。「もう1回」でも同じ）。`?debug=1` がなくても効く
+- 読み取りと並びの読み方は `web/src/engine/debugMode.ts`（テスト：`web/tests/debug_mode.test.mjs`）、画面は `web/src/screens/BattleDebugPanel.tsx`
+
