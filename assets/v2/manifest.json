@@ -41,6 +41,10 @@
     {
       "file": "ui/frames/banner-defeat-ribbon.webp",
       "bytes": 20874
+    },
+    {
+      "file": "ui/frames/card-back-v2.webp",
+      "bytes": 10942
     }
   ],
   "icons": [
@@ -163,6 +167,26 @@
     {
       "file": "icons/earth.webp",
       "bytes": 4998
+    },
+    {
+      "file": "icons/emblem-castlefield.webp",
+      "bytes": 14568
+    },
+    {
+      "file": "icons/faction-kingdom.webp",
+      "bytes": 6584
+    },
+    {
+      "file": "icons/faction-forest.webp",
+      "bytes": 8808
+    },
+    {
+      "file": "icons/faction-demon.webp",
+      "bytes": 6972
+    },
+    {
+      "file": "icons/faction-dragon.webp",
+      "bytes": 7624
     }
   ],
   "models": [
@@ -174,5 +198,65 @@
     "models/field-ruins-v2.glb",
     "models/field-darkForest-v2.glb",
     "models/field-desert-v2.glb"
+  ],
+  "renders": [
+    "renders/home-portrait.webp",
+    "renders/home-landscape.webp",
+    "renders/battle-meadow.webp",
+    "renders/battle-lava.webp",
+    "renders/battle-ice.webp",
+    "renders/battle-ruins.webp",
+    "renders/battle-darkForest.webp",
+    "renders/battle-desert.webp",
+    "renders/chest-open-00.webp",
+    "renders/chest-open-01.webp",
+    "renders/chest-open-02.webp",
+    "renders/chest-open-03.webp",
+    "renders/chest-open-04.webp",
+    "renders/chest-open-05.webp",
+    "renders/chest-open-06.webp",
+    "renders/chest-open-07.webp",
+    "renders/chest-open-08.webp",
+    "renders/chest-open-09.webp",
+    "renders/chest-open-10.webp",
+    "renders/chest-open-11.webp",
+    "renders/bg-gacha-vault.webp",
+    "renders/bg-shop-stall.webp",
+    "renders/bg-deck-table.webp",
+    "renders/bg-menu-hall.webp",
+    "renders/result-victory-v2.webp",
+    "renders/result-defeat-v2.webp",
+    "renders/castle-blue-v2.webp",
+    "renders/castle-orange-v2.webp"
+  ],
+  "cards": [
+    "cards/card-fac-king-chain-sword.webp",
+    "cards/card-fac-forest-flame-sword.webp",
+    "cards/card-fac-forest-aqua-spear.webp",
+    "cards/card-fac-forest-gale-bow.webp",
+    "cards/card-fac-forest-earth-hammer.webp",
+    "cards/card-fac-forest-flare-seed.webp",
+    "cards/card-fac-forest-spring-wave.webp",
+    "cards/card-fac-forest-leaf-storm.webp",
+    "cards/card-fac-forest-root-bind.webp",
+    "cards/card-fac-forest-warden.webp",
+    "cards/card-fac-forest-treant.webp",
+    "cards/card-fac-forest-herb.webp",
+    "cards/card-fac-forest-old-root.webp",
+    "cards/card-fac-demon-zombie.webp",
+    "cards/card-fac-demon-ice-wraith.webp",
+    "cards/card-fac-demon-chaos-spawn.webp",
+    "cards/card-fac-demon-drain-blade.webp",
+    "cards/card-fac-demon-vulnerable.webp",
+    "cards/card-fac-demon-blood-pact.webp",
+    "cards/card-fac-demon-mana-seal.webp",
+    "cards/card-fac-dragon-mage.webp",
+    "cards/card-fac-dragon-scale-guard.webp",
+    "cards/card-fac-dragon-ancient-barrier.webp",
+    "cards/card-fac-dragon-wing-decoy.webp",
+    "cards/card-fac-king-siege.webp",
+    "cards/card-classic-king-holy-fireball.webp",
+    "cards/card-classic-demon-dark-fireball.webp",
+    "cards/card-classic-king-rampart-volley.webp"
   ]
 }
