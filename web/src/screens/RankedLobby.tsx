@@ -102,31 +102,31 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
 
   // 開いたとき：今のランクと、待ち行列の状態を読む
   const load = async () => {
-      try {
-        const sum = await rankedApi.summary(onlineServerUrl, playerName);
-        if (!aliveRef.current) return;
-        if (sum.ok) setRankedSummary(sum);
-        // ゲスト登録した直後でも、今のアバター・フレームが相手に見えるように送っておく
-        rankedApi
-          .updateProfile(onlineServerUrl, playerName, { avatar: avatarCardType })
-          .then(() => rankedApi.updateProfile(onlineServerUrl, playerName, { iconFrame: selectedIconFrame }))
-          .catch(() => {});
-        rankedApi
-          .seasonRewards(onlineServerUrl, playerName)
-          .then((r) => {
-            if (!aliveRef.current || !r.ok) return;
-            setRewards(r.rewards || []);
-            // サーバーで受け取り済みなのに、この端末の所持品にない品を入れる（端末を変えたときなど）
-            const got = (r.rewards || []).filter((x) => x.claimed).flatMap((x) => x.items);
-            if (got.length) grantOwnedItems(got);
-          })
-          .catch(() => {});
-        const st = await rankedApi.status(onlineServerUrl, playerName);
-        handleStatus(st);
-        if (st.state === 'queued') poll();
-      } catch (err) {
-        fail(err);
-      }
+    try {
+      const sum = await rankedApi.summary(onlineServerUrl, playerName);
+      if (!aliveRef.current) return;
+      if (sum.ok) setRankedSummary(sum);
+      // ゲスト登録した直後でも、今のアバター・フレームが相手に見えるように送っておく
+      rankedApi
+        .updateProfile(onlineServerUrl, playerName, { avatar: avatarCardType })
+        .then(() => rankedApi.updateProfile(onlineServerUrl, playerName, { iconFrame: selectedIconFrame }))
+        .catch(() => {});
+      rankedApi
+        .seasonRewards(onlineServerUrl, playerName)
+        .then((r) => {
+          if (!aliveRef.current || !r.ok) return;
+          setRewards(r.rewards || []);
+          // サーバーで受け取り済みなのに、この端末の所持品にない品を入れる（端末を変えたときなど）
+          const got = (r.rewards || []).filter((x) => x.claimed).flatMap((x) => x.items);
+          if (got.length) grantOwnedItems(got);
+        })
+        .catch(() => {});
+      const st = await rankedApi.status(onlineServerUrl, playerName);
+      handleStatus(st);
+      if (st.state === 'queued') poll();
+    } catch (err) {
+      fail(err);
+    }
   };
 
   useEffect(() => {
@@ -174,6 +174,8 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
     setRestarting(true);
     try {
       await replaceIdentity(onlineServerUrl, playerName);
+      // お財布をサーバーで持っているなら、新しいゲストの値に読み直す
+      if (useAppStore.getState().walletMode === 'server') void useAppStore.getState().refreshWallet();
       if (!aliveRef.current) return;
       setAuthRejected(false);
       setRestartArmed(false);
@@ -184,7 +186,7 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
     } catch (err) {
       fail(err);
     } finally {
-      setRestarting(false);
+      if (aliveRef.current) setRestarting(false);
     }
   };
 

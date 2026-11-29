@@ -7,7 +7,7 @@ import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
-import { parseGachaConfig, ratePercents } from '../engine/gachaLogic';
+import { gachaPrizes, parseGachaConfig, ratePercents } from '../engine/gachaLogic';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
@@ -55,9 +55,11 @@ export function GachaScreen() {
 
   const shopMap = useMemo(() => getShopItemMap(data), [data]);
 
+  // 景品は抽選と同じ判定（gachaPrizes：rankReward のある品を除く）
+  const prizes = useMemo(() => gachaPrizes(data?.shop), [data]);
   const gachaPool = useMemo(
-    () => Object.entries(shopMap).filter(([, it]) => !it.rankReward),
-    [shopMap]
+    () => prizes.flatMap((p) => (shopMap[p.id] ? [[p.id, shopMap[p.id]] as const] : [])),
+    [prizes, shopMap]
   );
 
   const ownedInPool = useMemo(
@@ -356,7 +358,7 @@ export function GachaScreen() {
                   {config ? (
                     <>
                       <div>
-                        {ratePercents(config)
+                        {ratePercents(config, prizes)
                           .map((r) => `${RARITY_LABEL[r.rarity] || r.rarity}：${r.percent}%`)
                           .join(' / ')}
                       </div>

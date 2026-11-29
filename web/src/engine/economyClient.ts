@@ -1,6 +1,6 @@
 // v2 のお財布をサーバーで持つときの通信（Rust サーバーの /api/economy/*）。
 // 本人確認はランクマッチと同じゲスト（rankedClient の ensureIdentity）。コインの増減はすべてサーバーが決める。
-import { ensureIdentity } from './rankedClient';
+import { RankedAuthError, ensureIdentity } from './rankedClient';
 
 export interface ServerWallet {
   coins: number;
@@ -28,6 +28,8 @@ async function call<T>(serverUrl: string | undefined, name: string, path: string
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ userId: id.userId, secret: id.secret, ...body }),
   });
+  // 勝手にゲストを作り直さない（理由を返し、画面が「ゲストで始め直す」を出す）
+  if (res.status === 403) throw new RankedAuthError('rejected');
   try {
     return (await res.json()) as T;
   } catch {

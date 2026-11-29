@@ -133,6 +133,33 @@ function saveIdentity(id: RankedIdentity | null): void {
 }
 
 const BACKUP_KEY = 'castlefield_v2_ranked_identity_backup';
+/** 退避した鍵の履歴（新しいものが後ろ。上限 BACKUP_MAX 件、古いものから捨てる） */
+const BACKUP_HISTORY_KEY = 'castlefield_v2_ranked_identity_backups';
+const BACKUP_MAX = 5;
+
+function pushBackup(raw: string): void {
+  let list: string[] = [];
+  try {
+    const cur = JSON.parse(localStorage.getItem(BACKUP_HISTORY_KEY) || '[]');
+    if (Array.isArray(cur)) list = cur.filter((x): x is string => typeof x === 'string');
+  } catch {
+    list = [];
+  }
+  // 前の版が BACKUP_KEY にだけ残した鍵も、履歴に引き継ぐ
+  try {
+    const old = localStorage.getItem(BACKUP_KEY);
+    if (old && !list.includes(old)) list.push(old);
+  } catch {
+    // 読めなければ履歴だけで続ける
+  }
+  if (!list.includes(raw)) list.push(raw);
+  try {
+    localStorage.setItem(BACKUP_HISTORY_KEY, JSON.stringify(list.slice(-BACKUP_MAX)));
+    localStorage.setItem(BACKUP_KEY, raw);
+  } catch {
+    // 退避できなくても作り直しは続ける
+  }
+}
 
 /** 保存してある鍵の状態：なし／このサーバー用／別のサーバー用（読めない記録はなし扱い） */
 export function inspectIdentity(serverUrl?: string): 'none' | 'ok' | 'otherServer' {
@@ -178,7 +205,7 @@ function createOnce(serverUrl: string | undefined, name: string): Promise<Ranked
 export function replaceIdentity(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
   try {
     const raw = localStorage.getItem(ID_KEY);
-    if (raw && !creating) localStorage.setItem(BACKUP_KEY, raw);
+    if (raw && !creating) pushBackup(raw);
   } catch {
     // 退避できなくても作り直しは続ける
   }
@@ -200,35 +227,47 @@ async function postJson<T>(serverUrl: string | undefined, path: string, body: un
   return { status: res.status, json };
 }
 
-/** 保存済みのゲストを返す。なければサーバーに発行してもらう */
+/**
+ * 保存済みのゲストを返す。まったくなければ（初回）サーバーに発行してもらう。
+ * 別のサーバー用の鍵があるときは、上書きせず RankedAuthError（作り直しは画面で押されたときだけ）
+ */
 export async function ensureIdentity(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
+  const state = inspectIdentity(serverUrl);
+  if (state === 'otherServer') throw new RankedAuthError('otherServer');
   const saved = loadIdentity(serverUrl);
   if (saved) return saved;
   return createOnce(serverUrl, name);
 }
 
-/** 本人確認の問題（サーバーが鍵を受け付けない）。画面は理由と「ゲストで始め直す」を出す。勝手にゲストを作り直さない */
+/** 本人確認の問題。画面は理由と「ゲストで始め直す」を出す。勝手にゲストを作り直さない */
+export const RANKED_AUTH_MESSAGES = {
+  rejected: 'この端末の登録は使えません。別の端末へ引き継いだか、サーバーのデータが消えた可能性があります',
+  otherServer: 'この端末の登録は、別のサーバー用のものです',
+} as const;
+
 export class RankedAuthError extends Error {
-  kind = 'rejected' as const;
-  constructor() {
-    super('この端末の登録は使えません。別の端末へ引き継いだか、サーバーのデータが消えた可能性があります');
+  kind: 'rejected' | 'otherServer';
+  constructor(kind: 'rejected' | 'otherServer' = 'rejected') {
+    super(RANKED_AUTH_MESSAGES[kind]);
     this.name = 'RankedAuthError';
+    this.kind = kind;
   }
 }
 
 /**
- * 本人確認つきで呼ぶ。登録がなければ最初の1回だけ発行してもらう。
- * 403（サーバーが本人を知らない）では、ゲストを作り直さずに RankedAuthError を投げる
+ * 本人確認つきで呼ぶ。登録がまったくなければ最初の1回だけ発行してもらう。
+ * 403（サーバーが本人を知らない）・別サーバー用の鍵では、ゲストを作り直さずに RankedAuthError を投げる
  * （鍵はランクマッチ・お財布・フレンドで共通。作り直すと記録が戻らなくなるため、作り直しは画面で押されたときだけ）
  */
 async function authed<T extends { ok: boolean; reason?: string }>(
   serverUrl: string | undefined,
   name: string,
-  path: string
+  path: string,
+  extra: Record<string, unknown> = {}
 ): Promise<T> {
   const id = await ensureIdentity(serverUrl, name);
-  const r = await postJson<T>(serverUrl, path, { userId: id.userId, secret: id.secret, name });
-  if (r.status === 403) throw new RankedAuthError();
+  const r = await postJson<T>(serverUrl, path, { userId: id.userId, secret: id.secret, name, ...extra });
+  if (r.status === 403) throw new RankedAuthError('rejected');
   return r.json;
 }
 
@@ -239,30 +278,16 @@ export const rankedApi = {
   leave: (serverUrl: string | undefined, name: string) => authed<{ ok: boolean; reason?: string }>(serverUrl, name, '/api/ranked/leave'),
   seasonRewards: (serverUrl: string | undefined, name: string) =>
     authed<{ ok: boolean; reason?: string; season: number; rewards: SeasonReward[] }>(serverUrl, name, '/api/ranked/seasonRewards'),
-  async claimSeason(serverUrl: string | undefined, name: string, season: number): Promise<{ ok: boolean; reason?: string; items?: string[] }> {
-    const id = await ensureIdentity(serverUrl, name);
-    const { json } = await postJson<{ ok: boolean; reason?: string; items?: string[] }>(serverUrl, '/api/ranked/claimSeason', {
-      userId: id.userId,
-      secret: id.secret,
-      season,
-    });
-    return json;
-  },
+  claimSeason: (serverUrl: string | undefined, name: string, season: number) =>
+    authed<{ ok: boolean; reason?: string; items?: string[] }>(serverUrl, name, '/api/ranked/claimSeason', { season }),
   /** 名前・アバター・アイコンフレームをサーバーに伝える（ほかの人に見せる）。iconFrame は null で外す、省略で変えない */
   async updateProfile(
     serverUrl: string | undefined,
     name: string,
     patch: { avatar?: string; iconFrame?: string | null }
   ): Promise<(PublicProfile & { ok: boolean; reason?: string }) | null> {
-    const id = loadIdentity(serverUrl);
-    if (!id) return null; // まだランクマッチを遊んでいない端末は送らない
-    const { json } = await postJson<PublicProfile & { ok: boolean; reason?: string }>(serverUrl, '/api/account/profile', {
-      userId: id.userId,
-      secret: id.secret,
-      name,
-      ...patch,
-    });
-    return json;
+    if (!loadIdentity(serverUrl)) return null; // まだランクマッチを遊んでいない端末は送らない（別サーバー用の鍵も触らない）
+    return authed<PublicProfile & { ok: boolean; reason?: string }>(serverUrl, name, '/api/account/profile', patch);
   },
   async leaderboard(serverUrl?: string, limit = 20): Promise<{ ok: boolean; season: number; entries: LeaderboardEntry[] }> {
     const res = await fetch(`${base(serverUrl)}/api/ranked/leaderboard?limit=${limit}`);

@@ -4,7 +4,7 @@ import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
-import { transferApi } from '../engine/rankedClient';
+import { RankedAuthError, transferApi } from '../engine/rankedClient';
 import { gachaPrizes, parseGachaConfig, planGacha } from '../engine/gachaLogic';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
@@ -767,8 +767,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       try {
         const w = await economyApi.wallet(onlineServerUrl, playerName);
         if (w.ok) get().applyWallet(w);
-      } catch {
-        // つながらないときは、写しのまま
+      } catch (e) {
+        // つながらないときは、写しのまま。本人確認の問題だけは理由を出す
+        if (e instanceof RankedAuthError) set({ walletMessage: e.message });
       }
     },
 

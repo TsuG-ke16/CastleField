@@ -1,5 +1,5 @@
 // 端末のガチャの抽選（data/gacha.json の banners.standard のとおり）。画面にもお財布にも依存しない純粋な関数。
-// サーバー側の正本は rust/server/src/gacha.rs（server/accounts/economy.js の pull() も同じ仕様）。変えるときは3つをそろえる。
+// rust/server/src/gacha.rs に合わせる（Node版 economy.js とは rankReward・epicAt=0・world 絞り込みで違いがあり、別PRで直す）。
 // 乱数 rng は 0以上1未満を返す関数（テストでは種つきを渡す）。
 
 export const RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic', 'legendary'] as const;
@@ -27,6 +27,9 @@ export interface GachaPrize {
 
 export type ConfigResult = { ok: true; config: GachaConfig } | { ok: false; reason: string };
 
+const I32_MAX = 2147483647; // rust の i32
+const U32_MAX = 4294967295; // rust の u32
+
 const bad = (what: string): ConfigResult => ({ ok: false, reason: `gacha.json: ${what}` });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -38,12 +41,12 @@ export function parseGachaConfig(raw: unknown): ConfigResult {
   if (!isObj(b)) return bad('banners.standard がありません');
   const cost = (key: string): number | null => {
     const n = b[key];
-    return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : null;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= I32_MAX ? n : null;
   };
   const costSingle = cost('costSingle');
   const costTen = cost('costTen');
   if (costSingle === null) return bad('costSingle は1以上の整数にしてください');
-  if (costTen === null) return bad('costTen は1以上の整数にしてください');
+  if (costTen === null) return bad('costTen は1以上（2147483647以下）の整数にしてください');
 
   const rates: Record<string, number> = {};
   if (!isObj(b.rates)) return bad('rates がありません');
@@ -58,14 +61,14 @@ export function parseGachaConfig(raw: unknown): ConfigResult {
   if (!isObj(raw.duplicatePoints)) return bad('duplicatePoints がありません');
   for (const [k, v] of Object.entries(raw.duplicatePoints)) {
     if (!(RARITY_ORDER as readonly string[]).includes(k)) return bad(`duplicatePoints のキー「${k}」は使えません`);
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) return bad(`duplicatePoints.${k} は0以上の整数にしてください`);
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > I32_MAX) return bad(`duplicatePoints.${k} は0以上（2147483647以下）の整数にしてください`);
     duplicatePoints[k] = v;
   }
 
   const pity = b.pity;
   if (!isObj(pity)) return bad('pity がありません');
   const epicAt = pity.epicAt;
-  if (typeof epicAt !== 'number' || !Number.isInteger(epicAt) || epicAt < 0) return bad('pity.epicAt は0以上の整数にしてください');
+  if (typeof epicAt !== 'number' || !Number.isInteger(epicAt) || epicAt < 0 || epicAt > U32_MAX) return bad('pity.epicAt は0以上（4294967295以下）の整数にしてください');
   const tenGuarantee = pity.tenGuaranteeRarity;
   if (typeof tenGuarantee !== 'string' || !(RARITY_ORDER as readonly string[]).includes(tenGuarantee)) {
     return bad('pity.tenGuaranteeRarity が使えません');
@@ -185,11 +188,13 @@ export function planGacha(args: {
   return { ok: true, cost, results, pity, bonusPoints, owned: Array.from(owned) };
 }
 
-/** 排出率の表示用：rates を合計で割った%（景品のないレアリティも含む、gacha.json の並び通り） */
-export function ratePercents(config: GachaConfig): Array<{ rarity: string; percent: number }> {
-  const total = Object.values(config.rates).reduce((a, x) => a + x, 0);
-  return [...RARITY_ORDER]
+/** 排出率の表示用：景品のあるレアリティだけで割った%（抽選と同じ。小数2桁、高いレアリティから） */
+export function ratePercents(config: GachaConfig, prizes: GachaPrize[]): Array<{ rarity: string; percent: number }> {
+  const present = [...RARITY_ORDER].filter((r) => prizes.some((p) => p.rarity === r));
+  const total = present.reduce((a, r) => a + (config.rates[r] ?? 0), 0);
+  if (total <= 0) return present.reverse().map((rarity) => ({ rarity, percent: Math.round(10000 / present.length) / 100 }));
+  return present
     .reverse()
     .filter((r) => (config.rates[r] ?? 0) > 0)
-    .map((r) => ({ rarity: r, percent: Math.round(((config.rates[r] ?? 0) / total) * 1000) / 10 }));
+    .map((r) => ({ rarity: r, percent: Math.round(((config.rates[r] ?? 0) / total) * 10000) / 100 }));
 }

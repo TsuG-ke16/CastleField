@@ -174,6 +174,8 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
     const isCurrent = gate.current.begin();
     try {
       await registerGuest(serverUrl, playerName);
+      // お財布をサーバーで持っているなら、新しいゲストの値に読み直す
+      if (useAppStore.getState().walletMode === 'server') void useAppStore.getState().refreshWallet();
       if (!isCurrent()) return;
       load();
     } catch (e) {

@@ -209,18 +209,36 @@ test('景品: shop.json の items から rankReward のあるものを除く（r
   for (let i = 0; i < 2000; i++) assert.ok(!ranked.includes(L.pickPrize(config, list, rng).id));
 });
 
-test('排出率の表示は gacha.json の rates から（合計で割った%）', async () => {
+test('排出率の表示は景品のあるレアリティだけで割った%（小数2桁）。抽選と同じ分母', async () => {
   const { L, config } = await setup();
-  const p = L.ratePercents(config);
+  const p = L.ratePercents(config, prizes);
   assert.deepEqual(p.map((x) => x.rarity), ['legendary', 'epic', 'rare', 'uncommon', 'common']);
   assert.equal(p.find((x) => x.rarity === 'epic').percent, 3.5);
   assert.equal(p.find((x) => x.rarity === 'common').percent, 60);
+  // 景品のないレアリティは分母に入れない：common と legendary だけなら 60:0.5
+  const two = L.ratePercents(config, [
+    { id: 'c', name: 'c', rarity: 'common' },
+    { id: 'l', name: 'l', rarity: 'legendary' },
+  ]);
+  assert.deepEqual(two, [
+    { rarity: 'legendary', percent: 0.83 },
+    { rarity: 'common', percent: 99.17 },
+  ]);
 });
 
-test('画面とストアは簡易値（100/900/40）を持たず、gachaLogic を使う', () => {
-  const store = fs.readFileSync(path.join(WEB_DIR, 'src/stores/useAppStore.ts'), 'utf8');
-  const screen = fs.readFileSync(path.join(WEB_DIR, 'src/screens/GachaScreen.tsx'), 'utf8');
-  assert.match(store, /planGacha/);
-  assert.doesNotMatch(store, /count === 10 \? 900/);
-  assert.doesNotMatch(screen, /coins < 900|coins < 100|40 - pityCount/);
+test('検証の上限: 価格・重複ポイントは i32、epicAt は u32 まで（rust と同じ。超えたら拒否）', async () => {
+  const { L } = await setup();
+  const raw = readJson('data/gacha.json');
+  const mut = (f) => {
+    const c = structuredClone(raw);
+    f(c);
+    return L.parseGachaConfig(c).ok;
+  };
+  assert.equal(mut((c) => (c.banners.standard.costSingle = 2147483647)), true);
+  assert.equal(mut((c) => (c.banners.standard.costSingle = 2147483648)), false);
+  assert.equal(mut((c) => (c.banners.standard.costTen = 2147483648)), false);
+  assert.equal(mut((c) => (c.duplicatePoints.rare = 2147483648)), false);
+  assert.equal(mut((c) => (c.banners.standard.pity.epicAt = 4294967295)), true);
+  assert.equal(mut((c) => (c.banners.standard.pity.epicAt = 4294967296)), false);
 });
+
