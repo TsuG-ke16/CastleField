@@ -1,4 +1,5 @@
 import { gachaPool, parseGachaRules, rollMany, shopPrice } from '../engine/gachaRules';
+import { clearOnlineRoom } from '../engine/onlineResume';
 import { create } from 'zustand';
 import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } from '../engine/types';
 import { loadAllGameData } from '../engine/dataLoader';
@@ -237,6 +238,9 @@ interface AppStoreState {
   /** お財布の操作の結果の知らせ（失敗の理由・上限など）。画面が出して消す */
   walletMessage: string | null;
   rankedTicket: RankedTicket | null;
+  /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
+  casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState } | null;
+  resumeCasualBattle: (r: { token: string; playerId: 'p1' | 'p2'; passphrase: string; state: GameState }) => void;
   rankedSummary: RankedSummary | null;
   /** ホームに戻ったら、ランクマッチの待合室を開く */
   rankedLobbyRequested: boolean;
@@ -381,6 +385,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
     rankedTicket: null,
+    casualResume: null,
     rankedSummary: null,
     rankedLobbyRequested: false,
     data: null,
@@ -577,11 +582,22 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       soundManager.play('deploy');
       set({ rankedTicket: ticket, playMode: 'ranked', inBattle: true });
     },
+    resumeCasualBattle: (r) => {
+      set({
+        playMode: 'casual',
+        onlinePassphrase: r.passphrase,
+        casualResume: { token: r.token, playerId: r.playerId, state: r.state },
+        inBattle: true,
+        tab: 'battle',
+      });
+    },
     setRankedSummary: (rankedSummary) => set({ rankedSummary }),
     setRankedLobbyRequested: (rankedLobbyRequested) => set({ rankedLobbyRequested }),
     exitBattle: () => {
       soundManager.play('tap');
-      set({ inBattle: false, tab: 'battle', rankedTicket: null });
+      // 自分から出たので、読み直してもその部屋にはつなぎ直さない
+      clearOnlineRoom();
+      set({ inBattle: false, tab: 'battle', rankedTicket: null, casualResume: null });
     },
 
     spendCoinsAndRollGacha: (count) => {

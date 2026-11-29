@@ -5,6 +5,7 @@ import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
+import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
@@ -242,12 +243,19 @@ export function BattleScreen() {
           return;
         } else if (playMode === 'casual' && onlinePassphrase.trim()) {
           try {
-            const online = await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), {
+            // ページを読み直したあとなら、覚えていた元の席につなぎ直す（1回だけ使う）
+            const resume = useAppStore.getState().casualResume;
+            if (resume) useAppStore.setState({ casualResume: null });
+            const opts = {
               serverUrl: onlineServerUrl,
               name: playerNameRef.current,
-              onStatus: (st) => !cancelled && setOnlineStatus(st),
-              onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
-            });
+              onStatus: (st: OnlineConnStatus) => !cancelled && setOnlineStatus(st),
+              onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
+            };
+            const online = resume
+              ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
+              : await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), opts);
+            saveOnlineRoom({ token: online.roomToken, playerId: online.seatId, passphrase: onlinePassphrase.trim(), serverUrl: onlineServerUrl });
             adapter = online;
             resolvedMode = 'online';
             seat = online.seatId;
@@ -454,6 +462,11 @@ export function BattleScreen() {
     reportMatchReward,
     recordMatchResult,
   ]);
+
+  // 合言葉の部屋の試合が終わったら、読み直してもつなぎ直さない
+  useEffect(() => {
+    if (playMode === 'casual' && gameState?.phase === 'gameOver') clearOnlineRoom();
+  }, [playMode, gameState?.phase]);
 
   // ランクマッチ：相手が長く動かないとき、待っている側は勝ちを申し出られる（サーバーが時間を確かめる）
   useEffect(() => {
