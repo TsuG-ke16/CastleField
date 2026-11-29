@@ -21,7 +21,12 @@ impl CpuStrategy {
 
 pub fn run_cpu_turn(game: &mut Game, pid: &str, strategy: CpuStrategy, rng: &mut Mulberry32) {
     if game.phase() == "defend" {
-        let _ = game.pass_defense();
+        // 防御を選ぶのが自分（この CPU）のときだけ受ける。相手（人）が防御を選んでいるときは待つ
+        // （前は人の防御まで CPU が代わりに「防御しない」にしていた）
+        let defender = game.get_state(None).defense.map(|d| d.defender_id);
+        if defender.as_deref() == Some(pid) {
+            let _ = game.pass_defense();
+        }
         return;
     }
     if game.phase() != "main" || game.current_player_id() != pid {

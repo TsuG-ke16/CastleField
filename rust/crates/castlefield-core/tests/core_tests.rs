@@ -81,7 +81,7 @@ fn deterministic_replay_matches_identically() {
             if g.phase() == "gameOver" {
                 break;
             }
-            let pid = g.current_player_id().to_string();
+            let pid = g.acting_player_id().to_string();
             run_cpu_turn(&mut g, &pid, CpuStrategy::Smart, &mut rng);
         }
         g.get_state(None).to_json_string()
@@ -151,6 +151,86 @@ fn defense_reflection_blocks_and_reflects_damage() {
     let st = g.get_state(None);
     assert_eq!(st.players["p1"].castle_hp, st.players["p1"].castle_max_hp);
     assert!(st.players["p2"].castle_hp + st.players["p2"].armor < st.players["p2"].castle_max_hp + 5);
+}
+
+/// p1 は城壁だけ、p2 はファイアボールだけの山札（防御を聞く場面を作る）
+fn wall_vs_fireball_config(seed: u32) -> GameConfig {
+    let mut cfg = load_real_config(seed);
+    cfg.rules.defense_reaction = true;
+    cfg.rules.monster_spawn_chance = 0.0;
+    let mut p1_cards = BTreeMap::new();
+    p1_cards.insert("wall".into(), 10);
+    let mut p2_cards = BTreeMap::new();
+    p2_cards.insert("fireball".into(), 10);
+    let decks = cfg.decks.as_mut().unwrap();
+    decks.insert("testP1".into(), DeckDef { name: "p1".into(), cards: p1_cards, cost_deck: false });
+    decks.insert("testP2".into(), DeckDef { name: "p2".into(), cards: p2_cards, cost_deck: false });
+    cfg.rules.deck_mode = "own".into();
+    cfg.setup.as_mut().unwrap().decks = Some(vec!["testP1".into(), "testP2".into()]);
+    cfg
+}
+
+/// CPU の番に人が防御を選んでいるとき、CPU を動かしても人の防御を勝手に終わらせない（画面の CPU は手番の人を動かすため）
+#[test]
+fn cpu_does_not_pass_the_humans_defense() {
+    let mut g = Game::new(wall_vs_fireball_config(5)).unwrap();
+    g.start();
+    assert!(g.end_turn().ok);
+    let fb = g.get_state(Some("p2")).players["p2"].hand.clone().unwrap()[0].card_id.clone();
+    assert!(g.play_card(&fb, Some(&PlayTarget { player_id: Some("p1".into()), ..Default::default() })).ok);
+    assert_eq!(g.phase(), "defend");
+    assert_eq!(g.acting_player_id(), "p1");
+    let mut rng = Mulberry32::new(1);
+    run_cpu_turn(&mut g, "p2", CpuStrategy::Smart, &mut rng);
+    assert_eq!(g.phase(), "defend", "CPU（p2）が p1 の防御を終わらせた");
+    run_cpu_turn(&mut g, "p1", CpuStrategy::Smart, &mut rng);
+    assert_eq!(g.phase(), "main");
+}
+
+/// maxRounds が 0 なら周回の上限はない（前は 1周目で決着していた）。上限があるときは、その周回を全員が終えてから決着し、手番もターン数も進めない
+#[test]
+fn round_limit_zero_means_no_limit_and_limit_ends_after_full_round() {
+    let mut cfg = load_real_config(3);
+    cfg.rules.max_rounds = 0;
+    cfg.rules.monster_spawn_chance = 0.0;
+    let mut g = Game::new(cfg).unwrap();
+    g.start();
+    for _ in 0..10 {
+        while g.phase() == "discard" {
+            let st = g.get_state(Some(g.current_player_id()));
+            let me = &st.players[g.current_player_id()];
+            let hand = me.hand.clone().unwrap();
+            let n = hand.len() - me.max_hand;
+            let ids: Vec<String> = hand.iter().take(n).map(|c| c.card_id.clone()).collect();
+            assert!(g.discard(&ids).ok);
+        }
+        assert!(g.end_turn().ok || g.phase() == "discard");
+    }
+    assert_ne!(g.phase(), "gameOver");
+
+    let mut cfg = load_real_config(3);
+    cfg.rules.max_rounds = 2;
+    cfg.rules.monster_spawn_chance = 0.0;
+    let mut g = Game::new(cfg).unwrap();
+    g.start();
+    let mut guard = 0;
+    while g.phase() != "gameOver" && guard < 20 {
+        guard += 1;
+        if g.phase() == "discard" {
+            let st = g.get_state(Some(g.current_player_id()));
+            let me = &st.players[g.current_player_id()];
+            let hand = me.hand.clone().unwrap();
+            let ids: Vec<String> = hand.iter().take(hand.len() - me.max_hand).map(|c| c.card_id.clone()).collect();
+            assert!(g.discard(&ids).ok);
+        } else {
+            let _ = g.end_turn();
+        }
+    }
+    let st = g.get_state(None);
+    assert_eq!(g.phase(), "gameOver");
+    // 2周 × 2人 = 4ターンで決着（5ターン目は始まらない）
+    assert_eq!(st.turn, 4);
+    assert_eq!(st.current_player, "p2");
 }
 
 #[test]
