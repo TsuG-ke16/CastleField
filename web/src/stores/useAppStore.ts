@@ -1,3 +1,4 @@
+import { gachaPool, parseGachaRules, rollMany } from '../engine/gachaRules';
 import { create } from 'zustand';
 import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } from '../engine/types';
 import { loadAllGameData } from '../engine/dataLoader';
@@ -584,54 +585,26 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     spendCoinsAndRollGacha: (count) => {
-      const cost = count === 10 ? 900 : 100;
       const { coins, pityCount, data, ownedSkins, gachaHistory, stats } = get();
-      if (coins < cost || !data) return null;
+      if (!data) return null;
+      // data/gacha.json の決まりで引く（サーバーの gacha.rs と同じ手順。web/src/engine/gachaRules.ts）
+      const rules = parseGachaRules(data.gacha);
+      const cost = count === 10 ? rules.costTen : rules.costSingle;
+      if (coins < cost) return null;
+      const pool = gachaPool(data.shop);
+      if (pool.length === 0) return null;
 
-      const rawItems = Array.isArray(data.shop)
-        ? data.shop
-        : Array.isArray(data.shop?.items)
-          ? data.shop.items
-          : Object.entries(data.shop?.items || {}).map(([id, v]) => ({ id, ...v }));
-      // ランク報酬（シーズン報酬だけでもらえる品）はガチャから出さない
-      const gachaItems = rawItems.filter((x) => !(x as { rankReward?: string | null }).rankReward);
-      const pool = gachaItems.length > 0 ? gachaItems : [
-        { id: 'unit_crimson', name: '紅蓮の兵', category: 'soldier', rarity: 'rare' },
-        { id: 'castle_crimson', name: '紅蓮の城', category: 'castle', rarity: 'epic' },
-        { id: 'castle_gold', name: '黄金の城', category: 'castle', rarity: 'legendary' },
-      ];
-
-      const results: GachaRecord[] = [];
-      let currentPity = pityCount;
+      const rolled = rollMany(rules, pool, Math.random, pityCount, count);
+      const currentPity = rolled.pity;
       const nextOwned = new Set(ownedSkins);
       let bonusPoints = 0;
-
-      for (let i = 0; i < count; i++) {
-        currentPity += 1;
-        const forceEpic = currentPity >= 40;
-        const forceRare = count === 10 && i === 9;
-        let candidates = pool;
-        if (forceEpic) {
-          const epics = pool.filter((x) => x.rarity === 'epic' || x.rarity === 'legendary');
-          if (epics.length) candidates = epics;
-          currentPity = 0;
-        } else if (forceRare) {
-          const rares = pool.filter((x) => x.rarity !== 'common');
-          if (rares.length) candidates = rares;
-        }
-        const picked = candidates[Math.floor(Math.random() * candidates.length)];
-        if (picked.rarity === 'epic' || picked.rarity === 'legendary') currentPity = 0;
+      const results: GachaRecord[] = rolled.items.map((picked) => {
+        const rarity = picked.rarity || 'common';
         const isNew = !nextOwned.has(picked.id);
         if (isNew) nextOwned.add(picked.id);
-        else bonusPoints += 25;
-
-        results.push({
-          id: picked.id,
-          name: picked.name,
-          rarity: picked.rarity || 'common',
-          isNew,
-        });
-      }
+        else bonusPoints += rules.duplicatePoints[rarity] ?? 0;
+        return { id: picked.id, name: picked.name || picked.id, rarity, isNew };
+      });
 
       soundManager.play('coin');
       savePatch({
