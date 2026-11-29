@@ -220,6 +220,7 @@
 .searchInput {
   flex: 1;
   min-width: 130px;
+  min-height: 44px;
   padding: 7px 10px;
   border-radius: 10px;
   border: 2px solid var(--cf-ink);
@@ -232,6 +233,8 @@
 .chip {
   flex-shrink: 0;
   white-space: nowrap;
+  min-height: 44px;
+  min-width: 44px;
   padding: 5px 10px;
   border-radius: 999px;
   border: 2px solid var(--cf-ink);
