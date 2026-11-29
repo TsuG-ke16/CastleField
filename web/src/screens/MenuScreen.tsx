@@ -870,7 +870,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               value={Math.round(volume * 100)}
               aria-label="マスター音量"
               onChange={(e) => setVolume(Number(e.target.value) / 100)}
-              style={{ width: 130, accentColor: '#3465cc' }}
+              style={{ width: 130, height: 44, accentColor: '#3465cc' }}
             />
           </div>
 
