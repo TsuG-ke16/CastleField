@@ -46,9 +46,14 @@ pub enum GameEvent {
     StatusApplied { player_id: String, soldier_id: String, status: String, turns: i32 },
     StatusCleared { player_id: String, soldier_id: String, status: String },
     MonsterAppeared { monster_id: String, monster_type: String, road_id: String, square: usize, hp: i32, attack: i32 },
+    /// 兵士が魔物と戦う（square は兵士が止まったマスの道のマス番号）
+    MonsterClashed { player_id: String, soldier_id: String, monster_id: String, road_id: String, square: usize },
     MonsterAttackedCastle { monster_id: String, player_id: String, amount: i32, hp: i32 },
     MonsterDamaged { monster_id: String, amount: i32, hp: i32 },
-    MonsterDefeated { monster_id: String, player_id: String, reward: i32 },
+    /// rewardRarity：実際に出たごほうびのレアリティ（ラッキーなら1つ上）・baseRarity：本来の・pieceType：手に入った魔物のカード
+    MonsterDefeated { monster_id: String, player_id: String, reward: i32, reward_rarity: Option<String>, base_rarity: Option<String>, lucky: bool, piece_type: Option<String> },
+    /// 放置された魔物が育った（count は育った回数）
+    MonsterEvolved { monster_id: String, reward_rarity: Option<String>, hp: i32, max_hp: i32, attack: i32, castle_attack: i32, count: u32 },
     CoinsChanged { player_id: String, delta: i32, coins: i32, reason: String },
     MpChanged { player_id: String, delta: i32, mp: i32, reason: String },
     UpgradeBought { player_id: String, upgrade_id: String, cost: i32 },
@@ -234,6 +239,16 @@ impl GameEvent {
                 ("hp", JsonValue::Number(*hp as f64)),
                 ("attack", JsonValue::Number(*attack as f64)),
             ]),
+            GameEvent::MonsterClashed { player_id, soldier_id, monster_id, road_id, square } => obj(vec![
+                ("type", JsonValue::String("monsterClashed".into())),
+                (
+                    "attacker",
+                    obj(vec![("playerId", JsonValue::String(player_id.clone())), ("soldierId", JsonValue::String(soldier_id.clone()))]),
+                ),
+                ("monsterId", JsonValue::String(monster_id.clone())),
+                ("roadId", JsonValue::String(road_id.clone())),
+                ("square", JsonValue::Number(*square as f64)),
+            ]),
             GameEvent::MonsterAttackedCastle { monster_id, player_id, amount, hp } => obj(vec![
                 ("type", JsonValue::String("monsterAttackedCastle".into())),
                 ("monsterId", JsonValue::String(monster_id.clone())),
@@ -247,11 +262,28 @@ impl GameEvent {
                 ("amount", JsonValue::Number(*amount as f64)),
                 ("hp", JsonValue::Number(*hp as f64)),
             ]),
-            GameEvent::MonsterDefeated { monster_id, player_id, reward } => obj(vec![
-                ("type", JsonValue::String("monsterDefeated".into())),
+            GameEvent::MonsterDefeated { monster_id, player_id, reward, reward_rarity, base_rarity, lucky, piece_type } => {
+                let s = |x: &Option<String>| x.clone().map(JsonValue::String).unwrap_or(JsonValue::Null);
+                obj(vec![
+                    ("type", JsonValue::String("monsterDefeated".into())),
+                    ("monsterId", JsonValue::String(monster_id.clone())),
+                    ("playerId", JsonValue::String(player_id.clone())),
+                    ("reward", JsonValue::Number(*reward as f64)),
+                    ("rewardRarity", s(reward_rarity)),
+                    ("baseRarity", s(base_rarity)),
+                    ("lucky", JsonValue::Bool(*lucky)),
+                    ("pieceType", s(piece_type)),
+                ])
+            }
+            GameEvent::MonsterEvolved { monster_id, reward_rarity, hp, max_hp, attack, castle_attack, count } => obj(vec![
+                ("type", JsonValue::String("monsterEvolved".into())),
                 ("monsterId", JsonValue::String(monster_id.clone())),
-                ("playerId", JsonValue::String(player_id.clone())),
-                ("reward", JsonValue::Number(*reward as f64)),
+                ("rewardRarity", reward_rarity.clone().map(JsonValue::String).unwrap_or(JsonValue::Null)),
+                ("hp", JsonValue::Number(*hp as f64)),
+                ("maxHp", JsonValue::Number(*max_hp as f64)),
+                ("attack", JsonValue::Number(*attack as f64)),
+                ("castleAttack", JsonValue::Number(*castle_attack as f64)),
+                ("count", JsonValue::Number(*count as f64)),
             ]),
             GameEvent::CoinsChanged { player_id, delta, coins, reason } => obj(vec![
                 ("type", JsonValue::String("coinsChanged".into())),

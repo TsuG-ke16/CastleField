@@ -118,7 +118,37 @@ pub struct Monster {
     pub attack_in: u32,
     pub attack_every: u32,
     pub reward: i32,
+    /// 次に城を攻めるときのダメージ（JS の nextCastleAttack。攻めるたび・育つたびに計算し直す）
     pub castle_attack: i32,
+    /// 以下は JS の Monster と同じ：城を攻めた回数・攻めるたびに増える量・ごほうびのレアリティ・育った回数・出てからの周回・育った倍率・元の城への攻撃
+    pub attack_count: u32,
+    pub growth: i32,
+    pub reward_rarity: Option<String>,
+    pub evolve_count: u32,
+    pub age: u32,
+    pub power: f64,
+    pub base_castle_attack: i32,
+}
+
+impl Monster {
+    /// 次に城を攻めるときのダメージ：元の値 × 育った倍率（四捨五入）＋ 攻めた回数 × growth
+    pub fn next_castle_attack(&self) -> i32 {
+        (self.base_castle_attack as f64 * self.power).round() as i32 + self.growth * self.attack_count as i32
+    }
+
+    /// 育つ（JS の Monster.evolve）：HP・攻撃が倍率ぶん（最低+1）、城への攻撃の倍率も上がる
+    pub fn evolve(&mut self, multiplier: f64, reward_rarity: Option<String>) {
+        let max_hp = (self.max_hp + 1).max((self.max_hp as f64 * multiplier).round() as i32);
+        self.hp += max_hp - self.max_hp;
+        self.max_hp = max_hp;
+        self.attack = (self.attack + 1).max((self.attack as f64 * multiplier).round() as i32);
+        self.power *= multiplier;
+        if reward_rarity.is_some() {
+            self.reward_rarity = reward_rarity;
+        }
+        self.evolve_count += 1;
+        self.castle_attack = self.next_castle_attack();
+    }
 }
 
 impl Monster {
@@ -135,6 +165,8 @@ impl Monster {
             ("attackIn", JsonValue::Number(self.attack_in as f64)),
             ("attackEvery", JsonValue::Number(self.attack_every as f64)),
             ("reward", JsonValue::Number(self.reward as f64)),
+            ("rewardRarity", opt_jv_str(&self.reward_rarity)),
+            ("evolveCount", JsonValue::Number(self.evolve_count as f64)),
             ("castleAttack", JsonValue::Number(self.castle_attack as f64)),
         ])
     }

@@ -136,6 +136,12 @@ pub struct RulesDef {
     pub night_first_round: i32,
     pub mp_per_turn: Option<i32>,
     pub mp_all_cards: bool,
+    /// 魔物（JS の DEFAULT_RULES と同じ既定値）：後半ほど強い魔物が出やすい・放置で育つ周回と倍率・ごほうびが1つ上になる確率・夜の城への攻撃の上乗せ
+    pub monster_late_bias: f64,
+    pub monster_evolve_every: u32,
+    pub monster_evolve_multiplier: f64,
+    pub reward_lucky_chance: f64,
+    pub night_monster_attack: i32,
 }
 
 impl Default for RulesDef {
@@ -182,6 +188,11 @@ impl Default for RulesDef {
             night_first_round: 2,
             mp_per_turn: None,
             mp_all_cards: false,
+            monster_late_bias: 0.0,
+            monster_evolve_every: 0,
+            monster_evolve_multiplier: 1.0,
+            reward_lucky_chance: 0.0,
+            night_monster_attack: 0,
         }
     }
 }
@@ -231,6 +242,11 @@ impl RulesDef {
             night_first_round: opt_i32(v, "nightFirstRound").unwrap_or(d.night_first_round),
             mp_per_turn: opt_i32(v, "mpPerTurn"),
             mp_all_cards: opt_bool(v, "mpAllCards").unwrap_or(d.mp_all_cards),
+            monster_late_bias: opt_f64(v, "monsterLateBias").unwrap_or(d.monster_late_bias),
+            monster_evolve_every: opt_u32(v, "monsterEvolveEvery").unwrap_or(d.monster_evolve_every),
+            monster_evolve_multiplier: opt_f64(v, "monsterEvolveMultiplier").unwrap_or(d.monster_evolve_multiplier),
+            reward_lucky_chance: opt_f64(v, "rewardLuckyChance").unwrap_or(d.reward_lucky_chance),
+            night_monster_attack: opt_i32(v, "nightMonsterAttack").unwrap_or(d.night_monster_attack),
         }
     }
 }
@@ -245,6 +261,8 @@ pub struct MonsterDef {
     pub attack_every: u32,
     pub weight: Option<f64>,
     pub reward_rarity: Option<String>,
+    /// 倒したときのコイン（書かなければ0。今のデータはカードのごほうび rewardRarity だけ）
+    pub reward: Option<i32>,
 }
 
 impl MonsterDef {
@@ -258,6 +276,7 @@ impl MonsterDef {
             attack_every: opt_u32(v, "attackEvery").unwrap_or(1),
             weight: opt_f64(v, "weight"),
             reward_rarity: opt_str(v, "rewardRarity"),
+            reward: opt_i32(v, "reward"),
         })
     }
 }
@@ -350,6 +369,8 @@ pub struct RarityDef {
     pub color: Option<String>,
     pub mp_cost: Option<i32>,
     pub deck_cost: Option<i32>,
+    /// 合成・ラッキーの「1つ上」の並びに入らない別枠（スペシャル）
+    pub special: bool,
 }
 
 impl RarityDef {
@@ -360,6 +381,7 @@ impl RarityDef {
             color: opt_str(v, "color"),
             mp_cost: opt_i32(v, "mpCost"),
             deck_cost: opt_i32(v, "deckCost"),
+            special: opt_bool(v, "special").unwrap_or(false),
         })
     }
 }
