@@ -281,6 +281,18 @@ export class JsLegacyAdapter implements GameEngineAdapter {
     }
   }
 
+  debugSetCastleHp(playerId: string, hp: number): ActionResult {
+    return this.game.debugSetCastleHp(playerId, hp) as ActionResult;
+  }
+
+  debugSetHand(playerId: string, types: string[]): ActionResult {
+    return this.game.debugSetHand(playerId, types) as ActionResult;
+  }
+
+  debugSetDeck(types: string[], playerId?: string): ActionResult {
+    return this.game.debugSetDeck(types, playerId) as ActionResult;
+  }
+
   onEvent(handler: (event: GameEvent) => void): () => void {
     this.listeners.add(handler);
     return () => this.listeners.delete(handler);

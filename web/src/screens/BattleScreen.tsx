@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { computePlayerProgression, useAppStore } from '../stores/useAppStore';
 import type { GameEngineAdapter } from '../engine/adapter';
@@ -19,6 +19,10 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import { ResultOverlay } from './ResultOverlay';
 import { FramedAvatar } from '../components/ui/FramedAvatar';
 import styles from './BattleScreen.module.css';
+
+// デバッグパネル（?debug=1 のときだけ読み込む。通常は部品ごと読み込まれない）
+const DebugPanel = lazy(() => import('../components/battle/DebugPanel'));
+const DEBUG_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1';
 
 interface MatchSummary {
   winner: string | null;
@@ -1802,6 +1806,21 @@ export function BattleScreen() {
           }
           onHome={exitBattle}
         />
+      )}
+      {DEBUG_MODE && (playMode === 'cpu' || playMode === 'local') && activeEngine !== 'online' && (
+        <Suspense fallback={null}>
+          <DebugPanel
+            adapter={adapterRef.current}
+            state={gameState}
+            cards={cards}
+            side={activeSide}
+            onChanged={() => {
+              setSelectedCard(null);
+              setTargets([]);
+              refreshState();
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );

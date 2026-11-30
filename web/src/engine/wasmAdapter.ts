@@ -30,6 +30,9 @@ interface WasmExports extends WebAssembly.Exports {
   cf_end_turn(handle: number): number;
   cf_surrender(handle: number, pidPtr: number, pidLen: number): number;
   cf_run_cpu_turn(handle: number, pidPtr: number, pidLen: number, lvPtr: number, lvLen: number): number;
+  cf_debug_set_castle_hp(handle: number, pidPtr: number, pidLen: number, hp: number): number;
+  cf_debug_set_hand(handle: number, pidPtr: number, pidLen: number, typesPtr: number, typesLen: number): number;
+  cf_debug_set_deck(handle: number, typesPtr: number, typesLen: number, pidPtr: number, pidLen: number): number;
   cf_run_benchmark(cfgPtr: number, cfgLen: number, games: number, seed: number): number;
 }
 
@@ -362,6 +365,30 @@ export class WasmEngineAdapter implements GameEngineAdapter {
       level
     );
     this.flushEvents();
+  }
+
+  // デバッグ用。イベントは出ないので flushEvents は呼ばない
+  debugSetCastleHp(playerId: string, hp: number): ActionResult {
+    return this.callJson<ActionResult>(
+      (h, pp, pl) => this.e.cf_debug_set_castle_hp(h, pp, pl, hp),
+      playerId
+    );
+  }
+
+  debugSetHand(playerId: string, types: string[]): ActionResult {
+    return this.callJson<ActionResult>(
+      (h, pp, pl, tp, tl) => this.e.cf_debug_set_hand(h, pp, pl, tp, tl),
+      playerId,
+      JSON.stringify(types)
+    );
+  }
+
+  debugSetDeck(types: string[], playerId?: string): ActionResult {
+    return this.callJson<ActionResult>(
+      (h, tp, tl, pp, pl) => this.e.cf_debug_set_deck(h, tp, tl, pp, pl),
+      JSON.stringify(types),
+      playerId ?? ''
+    );
   }
 
   onEvent(handler: (event: GameEvent) => void): () => void {
