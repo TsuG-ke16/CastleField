@@ -428,6 +428,28 @@ fn create_ranked_room(
     // 先攻・後攻はサーバーが決める（コイントス）
     let swap = cfg.seed & 2 == 2;
     let (first, second) = if swap { (b, a) } else { (a, b) };
+    // デッキ：それぞれのクラウドの使用中のデッキが、コスト制の決まりに合えばそれ。合わなければ見本のデッキ（docs/accounts.md）
+    for (i, who) in [first, second].into_iter().enumerate() {
+        let Some(deck) = crate::decks::ranked_deck(state, &who.user_id) else {
+            continue;
+        };
+        let id = format!("cloud_p{}", i + 1);
+        if let Some(decks) = cfg.decks.as_mut() {
+            decks.insert(
+                id.clone(),
+                castlefield_core::data::DeckDef {
+                    name: deck.name.clone(),
+                    cards: deck.list.into_iter().collect(),
+                    cost_deck: true,
+                },
+            );
+        }
+        if let Some(list) = cfg.setup.as_mut().and_then(|s| s.decks.as_mut()) {
+            if let Some(slot) = list.get_mut(i) {
+                *slot = id;
+            }
+        }
+    }
     let game = castlefield_core::game::Game::new(cfg)?;
     let mut room = Room::new(game, n as u32);
     room.seats.insert("p1".into(), first.name.clone());

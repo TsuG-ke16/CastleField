@@ -577,3 +577,63 @@ async fn private_ranking_name_is_anonymous_on_the_leaderboard() {
     assert!(first["rp"].is_number());
     assert_eq!(board["entries"][1]["name"], "Bob");
 }
+
+#[tokio::test]
+async fn ranked_uses_the_cloud_deck_when_it_follows_the_cost_rules() {
+    let e = env("clouddeck");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    // コモンだけ9種×10枚＝コスト90（コスト制の決まりに合う）
+    let commons = [
+        "infantry",
+        "scout",
+        "apprenticeArcher",
+        "apprenticeMage",
+        "fireball",
+        "shield",
+        "sandbag",
+        "minorHeal",
+        "bolt",
+    ];
+    let list: serde_json::Map<String, Value> =
+        commons.iter().map(|t| (t.to_string(), json!(10))).collect();
+    let mut body = a.clone();
+    body["slots"] = json!([{ "name": "コモン", "list": list }]);
+    assert_eq!(post(&e, "/api/decks/put", &body).await["ok"], true);
+    // Bob のクラウドのデッキは決まりに合わない（コスト10）→ 見本のデッキ
+    let mut bad = b.clone();
+    bad["slots"] = json!([{ "name": "少ない", "list": { "infantry": 10 } }]);
+    assert_eq!(post(&e, "/api/decks/put", &bad).await["ok"], true);
+
+    let ((ta, pa), (tb, pb)) = match_two(&e, &a, &b).await;
+    let mine = |token: String, seat: String| {
+        let e = &e;
+        async move {
+            let st = post(
+                e,
+                "/api/action",
+                &json!({ "token": token, "method": "getState" }),
+            )
+            .await;
+            let hand: Vec<String> = st["state"]["players"][&seat]["hand"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["type"].as_str().unwrap().to_string())
+                .collect();
+            (hand, st["state"]["deckCount"].as_u64().unwrap())
+        }
+    };
+    let (hand, deck) = mine(ta, pa).await;
+    assert!(
+        hand.iter().all(|t| commons.contains(&t.as_str())),
+        "クラウドのデッキのカードだけ：{hand:?}"
+    );
+    assert_eq!(deck + hand.len() as u64, 90, "山札＋手札＝90枚");
+    // Bob は見本のデッキ（決まりに合わないクラウドのデッキは使わない）
+    let (hand_b, deck_b) = mine(tb, pb).await;
+    assert_ne!(deck_b + hand_b.len() as u64, 10);
+    assert!(
+        hand_b.iter().any(|t| !commons.contains(&t.as_str())) || deck_b + hand_b.len() as u64 != 90
+    );
+}
