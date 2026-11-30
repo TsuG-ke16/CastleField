@@ -215,5 +215,10 @@ check "画面は更新前のまま（built-d）" grep -q built-d web/dist/index.
 RUN update >/dev/null 2>&1; check "次の update で新しい画面が作り直される" grep -q built-e web/dist/index.html
 RUN stop >/dev/null 2>&1
 
+echo "== 18. 改行コード（.sh は LF、.bat は CRLF）"
+REPO_SRC="$(cd "$SRC/../.." && pwd)"
+check ".sh に CR が混ざっていない" bash -c "! grep -lU $'\r' $REPO_SRC/scripts/wsl/*.sh | grep ."
+check ".bat はすべて CRLF" bash -c "for f in $REPO_SRC/*.bat $REPO_SRC/scripts/windows/*.bat; do [ \$(grep -c \$'\r\$' \$f) = \$(wc -l < \$f) ] || exit 1; done"
+
 echo; echo "結果: $PASS 件OK / $FAIL 件NG"
 [ "$FAIL" -eq 0 ]
