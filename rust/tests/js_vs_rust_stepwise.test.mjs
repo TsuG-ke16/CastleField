@@ -312,8 +312,22 @@ for (const [a, b, o] of STAGE_ICE) {
   });
 }
 
+// 砂漠：弓兵・魔法使いの射程−1（最低1）
+const STAGE_DESERT = [
+  ['archer+windBow', 'infantry+knight', { stage: 'desert', seed: 1 }], ['mage+knight', 'heavy+infantry', { stage: 'desert', seed: 2, first: 'p2' }],
+  ['archer+infantry', 'mage+knight', { stage: 'desert', seed: 3, world: true }], ['apprenticeArcher+archer', 'sniper+scout', { stage: 'desert', seed: 4, defend: true }],
+  ['costBalance', 'costAssault', { stage: 'desert', seed: 1, real: true, world: true }], ['costFortress', 'costBalance', { stage: 'desert', seed: 6, real: true, world: true, first: 'p2', defend: true }],
+];
+for (const [a, b, o] of STAGE_DESERT) {
+  test(`JS と Rust が1手ずつ一致する（砂漠）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
 // cards.json の全カードから、1〜3種類の山札を決まった乱数で作って比べる（魔物・夜・天候・防御・先攻も混ぜる）。
-// ステージは草原だけ（溶岩・氷・遺跡・砂漠のしかけは Rust にまだない）
+// ステージも、6つ（草原・溶岩・氷・古代遺跡・闇の森・砂漠）を順に使う
+const STAGE_IDS = Object.keys(read('stages.json'));
 test('JS と Rust が1手ずつ一致する：全カードから作った山札の組み合わせ 80 組', () => {
   const types = Object.keys(read('cards.json'));
   let x = 20261130;
@@ -331,7 +345,7 @@ test('JS と Rust が1手ずつ一致する：全カードから作った山札�
   for (let i = 0; i < 80; i++) {
     const a = pick();
     const b = pick();
-    const o = { seed: i + 1, world: r() < 0.6, defend: r() < 0.5, first: r() < 0.5 ? 'p2' : 'p1' };
+    const o = { seed: i + 1, world: r() < 0.6, defend: r() < 0.5, first: r() < 0.5 ? 'p2' : 'p1', stage: STAGE_IDS[i % STAGE_IDS.length] };
     const diff = runPair(a, b, o);
     if (diff) bad.push({ a, b, o, diff: JSON.stringify(diff).slice(0, 400) });
   }
