@@ -20,7 +20,7 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 if kill -0 "$pid" 2>/dev/null; then
-  cf_warn "15 秒たっても終わらないので強制終了します（redb は書き込みごとに確定するので、壊れにくい作りです）。"
+  cf_warn "15 秒たっても終わらないので強制終了します（つなぎっぱなしの対戦接続が残っていたときなど。redb は書き込みごとに確定するので、壊れにくい作りです）。"
   kill -KILL "$pid" 2>/dev/null || true
   sleep 0.5
 fi
