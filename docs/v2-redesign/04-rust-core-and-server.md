@@ -242,3 +242,12 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - `data/stamps.json` にある ID だけを通す（ほかは「そのスタンプはありません」）。一覧はサーバーの起動時に読み、壊れている・ID のないもの・ID が重なるときは起動を止める
 - 文字のチャットと同じ間隔（`CHAT_INTERVAL_MS`＝0.6秒。文字とスタンプで共通）
 - テスト：`tests/integration_tests.rs`（知らない ID・届く・続けて送る）、`lib.rs` の `broken_gacha_json_stops_startup`（壊れた stamps.json も）
+
+## 本文の大きさと、読めなかった本文への返事（CLAUDE.md STEP 4「壊れた JSON は 400、大きすぎる本文（16KB 超）は 413。どれも `{ ok: false, reason }`」）
+
+前は上限が axum の既定（2MB）で、壊れた JSON・形の違う本文には axum の文字だけの返事（400・415・422）を返していた。
+
+- API の本文は16KB（`BODY_LIMIT`）まで。デッキの保存・取り込み（`/api/decks/put`・`/api/decks/import`）だけ64KB（`DECK_BODY_LIMIT`。4枠ぶんのカードの一覧を送るため）
+- 超えたら 413 `{ ok: false, reason: "送る内容が大きすぎます" }`。壊れた JSON・要る項目がない・Content-Type がないものは 400 `{ ok: false, reason: "送る内容の形が違います" }`（前は 422・415 もあった）
+- API が自分で返した JSON の返事（「合言葉を入力してください」など）はそのまま（`json_rejections` は JSON でない返事だけを置きかえる）。画面・データの配信には効かない
+- テスト：`tests/online_tests.rs` の `oversized_or_broken_bodies_get_json_errors`
