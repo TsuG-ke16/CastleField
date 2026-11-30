@@ -64,6 +64,7 @@
 | #275 | `feature/gacha-pool-filters` | サーバーのガチャの景品を includePriced・world で絞る |
 | #277 | `feature/rust-debug-methods` | Rust のコアにデバッグ用メソッド（城HP・手札・山札）と wasm の口。JS と一致するテスト |
 | #278 | `feature/server-progression` | サーバーのプレイヤーレベル（経験値・称号・レベル報酬。サーバーが勝敗を確定した試合だけ） |
+| #279 | `feature/account-delete-export` | アカウントの書き出し（鍵・他人のID・MMR なし、1時間3回）と削除（ほかの人の記録からも外す） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
