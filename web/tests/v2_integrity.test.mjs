@@ -160,6 +160,7 @@ test('soundManager provides 5-layer BGM scenes, DynamicsCompressor, delay, visib
   }
 });
 
+// HomeBackdrop は 3D をやめて 2D のイラストになったので、この一覧から外した（SceneErrorBoundary は 3D のシーン用）
 test('resilience ErrorBoundaries and vite:preloadError recovery are wired across entry and 3D views', () => {
   const boundaryPath = path.join(WEB_DIR, 'src/components/ui/ErrorBoundary.tsx');
   assert.ok(fs.existsSync(boundaryPath));
@@ -173,7 +174,6 @@ test('resilience ErrorBoundaries and vite:preloadError recovery are wired across
 
   for (const rel of [
     'src/scene3d/BattleFieldView.tsx',
-    'src/scene3d/HomeBackdrop.tsx',
     'src/scene3d/GachaChestView.tsx',
   ]) {
     const viewSrc = fs.readFileSync(path.join(WEB_DIR, rel), 'utf8');
