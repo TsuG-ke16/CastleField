@@ -953,6 +953,9 @@ pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     out
 }
 
+/// 合言葉の長さの上限（CLAUDE.md STEP 4）
+pub const MAX_PASSPHRASE_LEN: usize = 32;
+
 /// 部屋は全部でこの数まで（CLAUDE.md STEP 4）
 pub const MAX_ROOMS: usize = 1000;
 /// だれもつないでいない時間がこれを超えた部屋は消す（30分）
@@ -1008,6 +1011,15 @@ async fn api_join(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "reason": "合言葉を入力してください" })),
+        );
+    }
+    // 合言葉は1〜32文字（CLAUDE.md STEP 4）。制御文字は入れられない
+    if pass.chars().count() > MAX_PASSPHRASE_LEN || pass.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({ "ok": false, "reason": "合言葉は1〜32文字にしてください（改行などは使えません）" }),
+            ),
         );
     }
 
@@ -1093,9 +1105,9 @@ async fn api_join(
             );
         };
         room.seen(now);
-        let pname = req
-            .name
-            .clone()
+        // 表示名は1〜16文字（CLAUDE.md STEP 4）。長い名前は断らずに16文字で切る（画面の入力欄は18文字まで打てるため）。空なら「プレイヤーN」
+        let pname = Some(ranked::trim_name(req.name.as_deref()))
+            .filter(|n| !n.is_empty())
             .unwrap_or_else(|| format!("プレイヤー{}", &seat_id[1..]));
         room.seats.insert(seat_id.clone(), pname);
 

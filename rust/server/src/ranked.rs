@@ -557,21 +557,26 @@ pub struct GuestReq {
     name: Option<String>,
 }
 
+/// 表示名を整える：制御文字は空白、前後を取り、16文字まで。空なら "ゲスト"
 fn clean_name(s: Option<&str>) -> String {
-    let t: String = s
-        .unwrap_or("")
+    let t = trim_name(s);
+    if t.is_empty() {
+        "ゲスト".into()
+    } else {
+        t
+    }
+}
+
+/// 表示名の形をそろえる（制御文字は空白・前後を取る・16文字まで。空のままのこともある）
+pub(crate) fn trim_name(s: Option<&str>) -> String {
+    s.unwrap_or("")
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
         .trim()
         .chars()
         .take(16)
-        .collect();
-    if t.is_empty() {
-        "ゲスト".into()
-    } else {
-        t
-    }
+        .collect()
 }
 
 /// ゲストの本人確認を作る。secret は本人だけが持つ（端末に保存する）
