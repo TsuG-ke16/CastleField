@@ -72,6 +72,15 @@ pub async fn api_account_export(
             )
         }
     };
+    let decks = match crate::decks::export_for(&state, &acc.user_id) {
+        Ok(v) => v,
+        Err(e) => {
+            return reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "ok": false, "reason": e }),
+            )
+        }
+    };
     let lv = state.progress_cfg.level_info(wallet.xp);
     // ランク：シーズンごとの RP・試合数など（MMR は入れない）。最近の相手（他人の userId）も入れない
     let ranked_out = rank.map(|r| {
@@ -96,6 +105,7 @@ pub async fn api_account_export(
         "progress": { "xp": wallet.xp, "level": lv.level, "levelRewards": wallet.level_rewards },
         "ranked": ranked_out,
         "social": social,
+        "decks": decks,
     });
     reply(StatusCode::OK, out)
 }
@@ -146,6 +156,7 @@ pub async fn api_account_delete(
                     t.remove(k.as_str()).map_err(|e| e.to_string())?;
                 }
                 friends::delete_user(&txn, &uid)?;
+                crate::decks::delete_user(&txn, &uid)?;
             }
             txn.commit().map_err(|e| e.to_string())
         })()

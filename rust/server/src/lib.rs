@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod decks;
 pub mod friends;
 pub mod gacha;
 pub mod profile;
@@ -435,6 +436,8 @@ pub struct AppState {
     pub profile_cfg: profile::ProfileConfig,
     /// data/progression.json（プレイヤーレベル）
     pub progress_cfg: progress::ProgressConfig,
+    /// クラウドのデッキを保存できるモード（data/modes.json の available）
+    pub deck_modes: Vec<String>,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -626,6 +629,7 @@ pub fn create_state_with_clock(
     let economy = wallet::load_economy_config(data_dir)?;
     let profile_cfg = profile::load_profile_config(data_dir)?;
     let progress_cfg = progress::load_progress_config(data_dir)?;
+    let deck_modes = decks::load_deck_modes(data_dir);
     let gacha = gacha::load_gacha_config(data_dir)?;
     let shop_json: Value = std::fs::read_to_string(data_dir.join("shop.json"))
         .ok()
@@ -653,6 +657,7 @@ pub fn create_state_with_clock(
         name_index: Mutex::new(name_index),
         profile_cfg,
         progress_cfg,
+        deck_modes,
     }))
 }
 
@@ -678,6 +683,9 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/profile/settings", post(profile::api_profile_settings))
         .route("/api/progress", post(progress::api_progress))
         .route("/api/account/export", post(account::api_account_export))
+        .route("/api/decks/get", post(decks::api_decks_get))
+        .route("/api/decks/put", post(decks::api_decks_put))
+        .route("/api/decks/import", post(decks::api_decks_import))
         .route("/api/account/delete", post(account::api_account_delete))
         .route("/api/progress/claim", post(progress::api_progress_claim))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))

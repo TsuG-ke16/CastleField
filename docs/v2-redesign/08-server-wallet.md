@@ -81,6 +81,21 @@
 - 画面（「アカウント」→「データを書き出す」「アカウントを消す」）は UI 担当
 - テスト：`friends_tests.rs` の `export_has_no_secrets_and_is_rate_limited`・`delete_removes_the_account_everywhere`
 
+## クラウドのデッキ（`rust/server/src/decks.rs`。docs/accounts.md「デッキ」。旧 Node 版の getDecks / putDecks / importDecks を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/decks/get` | `mode`（省略すると `kingdom`） | `active`・`slots`（4枠。`{ name, list }` か null）・`revision` |
+| `/api/decks/put` | `mode`・`active`・`slots`・`baseRevision` | 保存したあとの同じ形。`baseRevision` が今と違えば `{ ok: false, conflict: true, revision }`（ほかの端末の変更を消さない） |
+| `/api/decks/import` | `mode`・`active`・`slots` | 同じ形に `imported`・`skipped`。持っているデッキは消さず、ないものを空き枠へ（同じ名前・同じ中身は飛ばす。何度送っても同じ） |
+
+- 使えるモードは `data/modes.json` の `available`（今は `kingdom` だけ）。ほかは「そのモードは使えません」
+- カードは `data/cards.json` にあるものだけ・1種類1〜99枚・合計1〜300枚・名前は1〜24文字（制御文字は空白・前後の空白は取る）。決まりに合わない形は断る（Node 版と同じ文）
+- 仕様の URL は `GET /api/decks`・`PUT /api/decks`（クッキーのログイン向け）。Rust 版はほかの API と同じく POST で本文に userId・secret を送るので、`/api/decks/get`・`/api/decks/put` にした
+- アカウントの書き出しに入り（`decks: { モード: … }`）、削除で消える
+- **まだ**：ランクマッチでクラウドの使用中のデッキを使う（仕様）。画面（端末のデッキと合わせる・600ms まとめて送る・409 のとき端末の内容をとっておく）は UI 担当
+- テスト：`friends_tests.rs` の `cloud_decks_save_conflict_and_import`
+
 ## まだやっていないこと
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）

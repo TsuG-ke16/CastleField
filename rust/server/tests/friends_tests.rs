@@ -1452,3 +1452,102 @@ async fn delete_removes_the_account_everywhere() {
     let r = post(&e, "/api/account/redeem", json!({ "code": code["code"] })).await;
     assert_eq!(r["ok"], false, "{r}");
 }
+
+fn deck(name: &str, list: Value) -> Value {
+    json!({ "name": name, "list": list })
+}
+
+#[tokio::test]
+async fn cloud_decks_save_conflict_and_import() {
+    let e = env("decks");
+    let me = guest(&e, "DeckUser").await;
+    let get = |who: &Value| post(&e, "/api/decks/get", who.clone());
+
+    // 最初は空の4枠
+    let d0 = get(&me).await;
+    assert_eq!(d0["ok"], true, "{d0}");
+    assert_eq!(d0["slots"], json!([null, null, null, null]));
+    assert_eq!(d0["revision"], 0);
+
+    // 保存（名前の前後の空白は取る・active は中身のある枠に）
+    let a = deck("  攻め  ", json!({ "infantry": 10, "knight": 5 }));
+    let r = post(
+        &e,
+        "/api/decks/put",
+        with(
+            &me,
+            json!({ "active": 3, "slots": [null, a], "baseRevision": 0 }),
+        ),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["revision"], 1);
+    assert_eq!(r["active"], 1, "空の枠は active にならない");
+    assert_eq!(r["slots"][1]["name"], "攻め");
+
+    // ほかの端末が先に変えていたら断る（上書きしない）
+    let stale = post(
+        &e,
+        "/api/decks/put",
+        with(
+            &me,
+            json!({ "slots": [deck("x", json!({ "infantry": 1 }))], "baseRevision": 0 }),
+        ),
+    )
+    .await;
+    assert_eq!(stale["ok"], false);
+    assert_eq!(stale["conflict"], true);
+    assert_eq!(stale["revision"], 1);
+    assert_eq!(get(&me).await["slots"][1]["name"], "攻め");
+
+    // 正しくないデッキは断る
+    for bad in [
+        json!({ "slots": [deck("a", json!({ "noSuchCard": 1 }))] }),
+        json!({ "slots": [deck("a", json!({ "infantry": 0 }))] }),
+        json!({ "slots": [deck("a", json!({ "infantry": 100 }))] }),
+        json!({ "slots": [deck("   ", json!({ "infantry": 1 }))] }),
+        json!({ "slots": [null, null, null, null, null] }),
+        json!({ "slots": "deck" }),
+    ] {
+        let r = post(&e, "/api/decks/put", with(&me, bad.clone())).await;
+        assert_eq!(r["ok"], false, "{bad}");
+    }
+    // 使えないモード
+    assert_eq!(
+        post(
+            &e,
+            "/api/decks/get",
+            with(&me, json!({ "mode": "classic" }))
+        )
+        .await["reason"],
+        "そのモードは使えません"
+    );
+
+    // 取り込み：持っているデッキは消さず、同じものは飛ばし、ないものを空き枠へ。何度送っても同じ
+    let b = deck("守り", json!({ "wall": 4, "heal": 2 }));
+    let imp = json!({ "active": 1, "slots": [deck("攻め", json!({ "infantry": 10, "knight": 5 })), b.clone()] });
+    let i1 = post(&e, "/api/decks/import", with(&me, imp.clone())).await;
+    assert_eq!(i1["imported"], true, "{i1}");
+    assert_eq!(i1["slots"][0]["name"], "守り");
+    assert_eq!(i1["slots"][1]["name"], "攻め");
+    assert_eq!(i1["active"], 1, "もとからあったので active は変えない");
+    let rev = i1["revision"].clone();
+    let i2 = post(&e, "/api/decks/import", with(&me, imp)).await;
+    assert_eq!(i2["imported"], false);
+    assert_eq!(i2["revision"], rev, "何度送っても同じ");
+
+    // 書き出しに入り、アカウントを消すとデッキも消える
+    let x = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(x["decks"]["kingdom"]["slots"][1]["name"], "攻め");
+    assert_eq!(
+        post(
+            &e,
+            "/api/account/delete",
+            with(&me, json!({ "confirm": "delete" }))
+        )
+        .await["ok"],
+        true
+    );
+    let me2 = guest(&e, "Other").await;
+    assert_eq!(get(&me2).await["slots"], json!([null, null, null, null]));
+}
