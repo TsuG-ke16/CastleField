@@ -1169,3 +1169,63 @@ async fn friend_in_a_started_room_is_in_match() {
     e.advance(10 * 60_000 + 1);
     assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
 }
+
+#[tokio::test]
+async fn name_search_follows_renames_and_survives_restart() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let db = std::env::temp_dir().join(format!("cf_friends_nameindex_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let clock = Arc::new(AtomicI64::new(1_793_491_200_000));
+    let make = |clock: Arc<AtomicI64>| Env {
+        app: build_router(
+            create_state_with_clock(
+                &root.join("data"),
+                &db,
+                Arc::new(move || clock.load(Ordering::SeqCst)),
+            )
+            .unwrap(),
+            None,
+        ),
+        db: std::env::temp_dir().join("cf_friends_nameindex_unused.redb"),
+        clock: Arc::new(AtomicI64::new(0)),
+    };
+    let found = |r: &Value| ids(&r["results"]);
+
+    let e = make(clock.clone());
+    let me = guest(&e, "me").await;
+    let other = guest(&e, "OldKnight").await;
+    let oid = other["userId"].as_str().unwrap().to_string();
+    assert_eq!(
+        found(&f(&e, &me, "search", json!({ "q": "oldknight" })).await),
+        vec![oid.clone()]
+    );
+
+    // 名前を変えると、新しい名前で見つかり、古い名前では見つからない
+    let r = post(
+        &e,
+        "/api/account/profile",
+        with(&other, json!({ "name": "NewPaladin" })),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(found(&f(&e, &me, "search", json!({ "q": "oldknight" })).await).is_empty());
+    assert_eq!(
+        found(&f(&e, &me, "search", json!({ "q": "paladin" })).await),
+        vec![oid.clone()]
+    );
+
+    // サーバーを起動し直しても（索引は記録から作り直す）見つかる
+    drop(e);
+    let e2 = make(clock.clone());
+    assert_eq!(
+        found(&f(&e2, &me, "search", json!({ "q": "NEWPAL" })).await),
+        vec![oid]
+    );
+    drop(e2);
+    let _ = std::fs::remove_file(&db);
+}

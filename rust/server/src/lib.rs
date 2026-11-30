@@ -413,6 +413,8 @@ pub struct AppState {
     pub matchmaker: Mutex<ranked::Matchmaker>,
     /// 今の時刻（ミリ秒）。テストで差しかえる
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// フレンドの名前検索の索引（userId → 小文字にした表示名。userId の順）。検索のたびに全アカウントを読まないため
+    pub name_index: Mutex<std::collections::BTreeMap<String, String>>,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -597,6 +599,8 @@ pub fn create_state_with_clock(
         }
         write_txn.commit().map_err(|e| e.to_string())?;
     }
+    // フレンドの名前検索の索引（userId → 小文字にした表示名）。起動時に全アカウントから作り、名前を書くたびに直す
+    let name_index = ranked::build_name_index(&db)?;
     let (base_config, shop_items) = load_config_from_dir(data_dir)?;
     let ranked_cfg = ranked::load_ranked_config(data_dir)?;
     let economy = wallet::load_economy_config(data_dir)?;
@@ -618,6 +622,7 @@ pub fn create_state_with_clock(
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
         friend_limits: Mutex::new(friends::RateLimits::default()),
         friend_live: Mutex::new(friends::Live::default()),
+        name_index: Mutex::new(name_index),
     }))
 }
 
