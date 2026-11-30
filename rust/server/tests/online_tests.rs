@@ -718,3 +718,45 @@ async fn idle_rooms_are_recreated_or_removed_and_old_tokens_stop_working() {
     );
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn passphrase_and_name_lengths_follow_the_spec() {
+    let db = std::env::temp_dir().join(format!("cf_online_len_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let long = "あ".repeat(33);
+    let (code, r) = post(&app, "/api/join", join_body(&long, "A", None, false)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        r["reason"],
+        "合言葉は1〜32文字にしてください（改行などは使えません）"
+    );
+    let (code, _) = post(&app, "/api/join", join_body("a\nb", "A", None, false)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let ok32 = "い".repeat(32);
+    let (_, r) = post(&app, "/api/join", join_body(&ok32, "A", None, false)).await;
+    assert_eq!(r["ok"], true, "32文字は入れる");
+
+    // 表示名：17文字以上は16文字で切る。制御文字は空白、空白だけなら「プレイヤーN」
+    let name = "1234567890abcdefXYZ";
+    post(&app, "/api/join", join_body("len-name", name, None, false)).await;
+    post(
+        &app,
+        "/api/join",
+        join_body("len-name", " \t ", None, false),
+    )
+    .await;
+    let room = state
+        .rooms
+        .read()
+        .unwrap()
+        .get("len-name")
+        .cloned()
+        .unwrap();
+    let room = room.lock().unwrap();
+    assert_eq!(room.seats["p1"], "1234567890abcdef");
+    assert_eq!(room.seats["p2"], "プレイヤー2");
+    drop(room);
+    let _ = std::fs::remove_file(&db);
+}
