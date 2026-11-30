@@ -26,16 +26,50 @@ fn data_dir() -> PathBuf {
 
 fn load_real_config(seed: u32) -> GameConfig {
     let dir = data_dir();
-    let cards = parse_map_str(&fs::read_to_string(dir.join("cards.json")).unwrap(), CardDef::from_json).unwrap();
-    let mut rules = RulesDef::from_json(&parse_json(&fs::read_to_string(dir.join("rules.json")).unwrap()).unwrap());
+    let cards = parse_map_str(
+        &fs::read_to_string(dir.join("cards.json")).unwrap(),
+        CardDef::from_json,
+    )
+    .unwrap();
+    let mut rules = RulesDef::from_json(
+        &parse_json(&fs::read_to_string(dir.join("rules.json")).unwrap()).unwrap(),
+    );
     rules.mulligan = false;
-    let monsters = parse_map_str(&fs::read_to_string(dir.join("monsters.json")).unwrap(), MonsterDef::from_json).unwrap();
-    let upgrades = parse_map_str(&fs::read_to_string(dir.join("upgrades.json")).unwrap(), UpgradeDef::from_json).unwrap();
-    let castles = parse_map_str(&fs::read_to_string(dir.join("castles.json")).unwrap(), CastleDef::from_json).unwrap();
-    let decks = parse_map_str(&fs::read_to_string(dir.join("decks.json")).unwrap(), DeckDef::from_json).unwrap();
-    let rarities = parse_map_str(&fs::read_to_string(dir.join("rarities.json")).unwrap(), RarityDef::from_json).unwrap();
-    let stages = parse_map_str(&fs::read_to_string(dir.join("stages.json")).unwrap(), StageDef::from_json).unwrap();
-    let weather = parse_map_str(&fs::read_to_string(dir.join("weather.json")).unwrap(), WeatherDef::from_json).unwrap();
+    let monsters = parse_map_str(
+        &fs::read_to_string(dir.join("monsters.json")).unwrap(),
+        MonsterDef::from_json,
+    )
+    .unwrap();
+    let upgrades = parse_map_str(
+        &fs::read_to_string(dir.join("upgrades.json")).unwrap(),
+        UpgradeDef::from_json,
+    )
+    .unwrap();
+    let castles = parse_map_str(
+        &fs::read_to_string(dir.join("castles.json")).unwrap(),
+        CastleDef::from_json,
+    )
+    .unwrap();
+    let decks = parse_map_str(
+        &fs::read_to_string(dir.join("decks.json")).unwrap(),
+        DeckDef::from_json,
+    )
+    .unwrap();
+    let rarities = parse_map_str(
+        &fs::read_to_string(dir.join("rarities.json")).unwrap(),
+        RarityDef::from_json,
+    )
+    .unwrap();
+    let stages = parse_map_str(
+        &fs::read_to_string(dir.join("stages.json")).unwrap(),
+        StageDef::from_json,
+    )
+    .unwrap();
+    let weather = parse_map_str(
+        &fs::read_to_string(dir.join("weather.json")).unwrap(),
+        WeatherDef::from_json,
+    )
+    .unwrap();
 
     GameConfig {
         cards,
@@ -127,11 +161,19 @@ fn defense_reflection_blocks_and_reflects_damage() {
     p2_cards.insert("fireball".into(), 10);
     cfg.decks.as_mut().unwrap().insert(
         "testP1".into(),
-        DeckDef { name: "p1".into(), cards: p1_cards.into_iter().collect(), cost_deck: false },
+        DeckDef {
+            name: "p1".into(),
+            cards: p1_cards.into_iter().collect(),
+            cost_deck: false,
+        },
     );
     cfg.decks.as_mut().unwrap().insert(
         "testP2".into(),
-        DeckDef { name: "p2".into(), cards: p2_cards.into_iter().collect(), cost_deck: false },
+        DeckDef {
+            name: "p2".into(),
+            cards: p2_cards.into_iter().collect(),
+            cost_deck: false,
+        },
     );
     cfg.rules.deck_mode = "own".into();
     cfg.setup.as_mut().unwrap().decks = Some(vec!["testP1".into(), "testP2".into()]);
@@ -141,7 +183,13 @@ fn defense_reflection_blocks_and_reflects_damage() {
     assert!(g.end_turn().ok);
     let p2_hand = g.get_state(Some("p2")).players["p2"].hand.clone().unwrap();
     let fb = p2_hand[0].card_id.clone();
-    let res = g.play_card(&fb, Some(&PlayTarget { player_id: Some("p1".into()), ..Default::default() }));
+    let res = g.play_card(
+        &fb,
+        Some(&PlayTarget {
+            player_id: Some("p1".into()),
+            ..Default::default()
+        }),
+    );
     assert!(res.ok);
     assert_eq!(g.phase(), "defend");
 
@@ -150,7 +198,9 @@ fn defense_reflection_blocks_and_reflects_damage() {
     assert!(g.defend(&ref_id, None).ok);
     let st = g.get_state(None);
     assert_eq!(st.players["p1"].castle_hp, st.players["p1"].castle_max_hp);
-    assert!(st.players["p2"].castle_hp + st.players["p2"].armor < st.players["p2"].castle_max_hp + 5);
+    assert!(
+        st.players["p2"].castle_hp + st.players["p2"].armor < st.players["p2"].castle_max_hp + 5
+    );
 }
 
 /// p1 は城壁だけ、p2 はファイアボールだけの山札（防御を聞く場面を作る）
@@ -163,8 +213,22 @@ fn wall_vs_fireball_config(seed: u32) -> GameConfig {
     let mut p2_cards = BTreeMap::new();
     p2_cards.insert("fireball".into(), 10);
     let decks = cfg.decks.as_mut().unwrap();
-    decks.insert("testP1".into(), DeckDef { name: "p1".into(), cards: p1_cards.into_iter().collect(), cost_deck: false });
-    decks.insert("testP2".into(), DeckDef { name: "p2".into(), cards: p2_cards.into_iter().collect(), cost_deck: false });
+    decks.insert(
+        "testP1".into(),
+        DeckDef {
+            name: "p1".into(),
+            cards: p1_cards.into_iter().collect(),
+            cost_deck: false,
+        },
+    );
+    decks.insert(
+        "testP2".into(),
+        DeckDef {
+            name: "p2".into(),
+            cards: p2_cards.into_iter().collect(),
+            cost_deck: false,
+        },
+    );
     cfg.rules.deck_mode = "own".into();
     cfg.setup.as_mut().unwrap().decks = Some(vec!["testP1".into(), "testP2".into()]);
     cfg
@@ -176,8 +240,19 @@ fn cpu_does_not_pass_the_humans_defense() {
     let mut g = Game::new(wall_vs_fireball_config(5)).unwrap();
     g.start();
     assert!(g.end_turn().ok);
-    let fb = g.get_state(Some("p2")).players["p2"].hand.clone().unwrap()[0].card_id.clone();
-    assert!(g.play_card(&fb, Some(&PlayTarget { player_id: Some("p1".into()), ..Default::default() })).ok);
+    let fb = g.get_state(Some("p2")).players["p2"].hand.clone().unwrap()[0]
+        .card_id
+        .clone();
+    assert!(
+        g.play_card(
+            &fb,
+            Some(&PlayTarget {
+                player_id: Some("p1".into()),
+                ..Default::default()
+            })
+        )
+        .ok
+    );
     assert_eq!(g.phase(), "defend");
     assert_eq!(g.acting_player_id(), "p1");
     let mut rng = Mulberry32::new(1);
@@ -220,7 +295,11 @@ fn round_limit_zero_means_no_limit_and_limit_ends_after_full_round() {
             let st = g.get_state(Some(g.current_player_id()));
             let me = &st.players[g.current_player_id()];
             let hand = me.hand.clone().unwrap();
-            let ids: Vec<String> = hand.iter().take(hand.len() - me.max_hand).map(|c| c.card_id.clone()).collect();
+            let ids: Vec<String> = hand
+                .iter()
+                .take(hand.len() - me.max_hand)
+                .map(|c| c.card_id.clone())
+                .collect();
             assert!(g.discard(&ids).ok);
         } else {
             let _ = g.end_turn();

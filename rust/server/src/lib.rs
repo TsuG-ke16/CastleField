@@ -370,6 +370,12 @@ pub struct AppState {
 pub fn filter_event_for(ev: &Value, seat: &str) -> Option<Value> {
     let ty = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let pid = ev.get("playerId").and_then(|v| v.as_str()).unwrap_or("");
+    // 忍者（見えない兵士）のイベントは、同じ陣地の人にしか送らない（Rust の試合はチーム戦がないので、陣地＝席）
+    if let Some(side) = ev.get("stealth").and_then(|v| v.as_str()) {
+        if side != seat {
+            return None;
+        }
+    }
     match ty {
         "cardDrawn" => {
             let count = ev.get("cardIds").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);

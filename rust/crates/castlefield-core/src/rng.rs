@@ -22,8 +22,17 @@ impl Mulberry32 {
         (self.next_u32() as f64) / 4_294_967_296.0
     }
 
+    /// 0..len の整数。len が1以下なら乱数を使わない（JS で `n === 1 ? 0 : Math.floor(rng() * n)` と書いた所・CPU・ガチャ用）
     pub fn next_usize(&mut self, len: usize) -> usize {
         if len <= 1 {
+            return 0;
+        }
+        ((self.next_f64() * (len as f64)).floor() as usize).min(len - 1)
+    }
+
+    /// JS の `Math.floor(rng() * len)` と同じ：len が1でも乱数を1つ使う（使わないと、そのあとの並びが JS とずれる）。len が0なら使わない
+    pub fn pick_index(&mut self, len: usize) -> usize {
+        if len == 0 {
             return 0;
         }
         ((self.next_f64() * (len as f64)).floor() as usize).min(len - 1)
@@ -37,6 +46,21 @@ impl Mulberry32 {
 #[cfg(test)]
 mod tests {
     use super::Mulberry32;
+
+    /// pick_index は len 1 でも乱数を1つ使う（JS の Math.floor(rng() * 1)）。next_usize は使わない
+    #[test]
+    fn pick_index_consumes_like_js() {
+        let mut a = Mulberry32::new(7);
+        let mut b = Mulberry32::new(7);
+        assert_eq!(a.pick_index(1), 0);
+        b.next_u32();
+        assert_eq!(a.next_u32(), b.next_u32());
+        let mut c = Mulberry32::new(7);
+        let mut d = Mulberry32::new(7);
+        assert_eq!(c.next_usize(1), 0);
+        assert_eq!(c.next_u32(), d.next_u32());
+        assert_eq!(Mulberry32::new(3).pick_index(0), 0);
+    }
 
     /// JS の mulberry32（tests/helpers.js・js/main.js）と同じ値になる（node で出した値）
     #[test]
