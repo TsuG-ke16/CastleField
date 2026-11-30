@@ -74,6 +74,7 @@
 | #286 | `feature/opponent-cosmetics` | 試合の始めに席ごとの装備（`seatCosmetics`）を部屋に流す。画面で相手の見た目を変えるのは UI 担当 |
 | #287 | `feature/server-missions` | 期間つきのミッション（デイリー・ウィークリー・シーズン。サーバーが試合とイベントから数える。`/api/missions`・`/api/missions/claim`） |
 | #288 | `feature/home-missions` | ホームのまとめに、受け取れるミッションの数（`missionsClaimable`） |
+| #289 | `fix/room-cleanup` | 部屋の後片付け（30分で消す・始まる前／決着後は30秒で作り直す・1000部屋まで・消した部屋の鍵も消す） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
@@ -119,6 +120,8 @@
 - ガチャ：サーバーは `includePriced`・`world` を見るようになった。端末のガチャ（`gachaRules.ts`）は UI 担当
 
 ## 判断したこと（そのあと）
+
+- 部屋の後片付けで、決着したあとの部屋も30秒だれもいなければ作り直すことにした：仕様（STEP 4）は「始まる前」だけだが、Rust のサーバーには「部屋を出る（leave）」がなく、決着した部屋の合言葉がずっと「満員」になるため
 
 - CI にゲームロジックのテストがなかったので `logic.yml` を足した（#276。main から独立）。積み上げの PR で配るファイルを変えたものは、マージのあとに precache の確認で落ちることがある。そのときはその PR で `node js/ui/build-precache.js` を実行する（積み上げの一番上 #275 では作り直した）
 - Rust と JS の一致は、CPU 同士の500試合（いろいろな山札・作戦・ステージ・共通の山札・見本デッキ）でも確かめた（ずれなし）

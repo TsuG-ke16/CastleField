@@ -466,6 +466,7 @@ fn create_ranked_room(
     room.push_events(evs);
     crate::collection::push_room_cosmetics(state, &mut room);
     room.touch((state.clock)());
+    room.seen((state.clock)());
     let t1 = format!("cf_tok_{}", random_hex(16));
     let t2 = format!("cf_tok_{}", random_hex(16));
     {
