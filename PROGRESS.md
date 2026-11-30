@@ -62,7 +62,7 @@
 | #273 | `feature/friends-name-index` | フレンドの名前検索をメモリの索引に（5000件の打ち切りをなくした） |
 | #274 | `feature/profile-privacy` | プロフィールを見る API と公開設定（public / friends / private）。ランキングの匿名 |
 | #275 | `feature/gacha-pool-filters` | サーバーのガチャの景品を includePriced・world で絞る |
-| （このPR） | `feature/rust-debug-methods` | Rust のコアにデバッグ用メソッド（城HP・手札・山札）と wasm の口。JS と一致するテスト |
+| #277 | `feature/rust-debug-methods` | Rust のコアにデバッグ用メソッド（城HP・手札・山札）と wasm の口。JS と一致するテスト |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
