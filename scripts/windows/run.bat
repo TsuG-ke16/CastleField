@@ -42,7 +42,21 @@ if not "%RC%"=="0" (
   exit /b %RC%
 )
 
+if not defined CF_WIN_PORT set "CF_WIN_PORT=8787"
 if "%CF_HOLD%"=="1" (
+  rem Check from the Windows side too, warning only. Catches an old server using the port on Windows,
+  rem or WSL localhost forwarding being off. Set CF_WIN_PORT if you changed PORT in config.env.
+  where curl.exe >nul 2>&1
+  if not errorlevel 1 (
+    curl.exe -fsS --max-time 3 "http://localhost:%CF_WIN_PORT%/healthz" 2>nul | findstr /c:"uptimeSec" >nul
+    if errorlevel 1 (
+      echo [castlefield] WARNING: cannot reach the new server from Windows at http://localhost:%CF_WIN_PORT%/healthz
+      echo   - another program on Windows may be using port %CF_WIN_PORT%: netstat -ano ^| findstr :%CF_WIN_PORT%
+      echo   - or WSL localhost forwarding is off. If you use Cloudflare Tunnel on Windows, check where it points.
+    ) else (
+      echo [castlefield] Windows side check OK: http://localhost:%CF_WIN_PORT%
+    )
+  )
   wsl.exe %WSLOPT% --cd ~ -e bash "%REPO%/scripts/wsl/hold.sh"
   exit /b 0
 )
