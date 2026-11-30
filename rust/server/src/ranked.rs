@@ -167,6 +167,35 @@ fn read_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_str(v.value()).ok()
 }
 
+/// フレンドの名前検索の索引を、全アカウントから作る（起動時に1回。壊れた記録は飛ばす）
+pub(crate) fn build_name_index(
+    db: &Database,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let txn = db.begin_read().map_err(|e| e.to_string())?;
+    let table = match txn.open_table(ACCOUNTS_TABLE) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(out),
+        Err(e) => return Err(e.to_string()),
+    };
+    for r in table.iter().map_err(|e| e.to_string())? {
+        let (k, v) = r.map_err(|e| e.to_string())?;
+        if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
+            out.insert(k.value().to_string(), a.name.to_lowercase());
+        }
+    }
+    Ok(out)
+}
+
+/// アカウントの表示名を、名前検索の索引に入れる（アカウントを書いたあとに呼ぶ）
+pub(crate) fn index_name(state: &AppState, acc: &Account) {
+    state
+        .name_index
+        .lock()
+        .unwrap()
+        .insert(acc.user_id.clone(), acc.name.to_lowercase());
+}
+
 fn write_json<T: Serialize>(
     db: &Database,
     table: TableDefinition<&str, &str>,
@@ -539,6 +568,7 @@ pub async fn api_account_guest(
             Json(json!({ "ok": false, "reason": e })),
         );
     }
+    index_name(state.as_ref(), &acc);
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "userId": acc.user_id, "secret": acc.secret, "name": acc.name })),
@@ -565,7 +595,9 @@ fn auth(state: &AppState, req: &AuthReq) -> Result<Account, (StatusCode, Json<Va
                 if n != a.name {
                     let mut a2 = a.clone();
                     a2.name = n;
-                    let _ = write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2);
+                    if write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2).is_ok() {
+                        index_name(state, &a2);
+                    }
                     return Ok(a2);
                 }
             }
@@ -1134,6 +1166,7 @@ pub async fn api_account_profile(
             );
         }
     }
+    index_name(&state, &acc);
     let mut v = public_profile(&state, &acc.user_id);
     v["ok"] = json!(true);
     (StatusCode::OK, Json(v))

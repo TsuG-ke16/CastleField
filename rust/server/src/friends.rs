@@ -415,8 +415,6 @@ fn run_read(
 
 const MAX_ID_LEN: usize = 64;
 const MAX_CODE_LEN: usize = 32;
-/// 検索で見る名前の最大数。超えたらそこで打ち切る
-pub const SCAN_LIMIT: usize = 5000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -531,17 +529,22 @@ pub async fn api_search(
         if let Some(u) = c.user_of_code(&ranked::normalize_code(&q))? {
             push(c, &u, &mut results)?;
         }
-        // 表示名の部分一致（大文字小文字は区別しない）。20件集まるか、SCAN_LIMIT 件見たら打ち切る
+        // 表示名の部分一致（大文字小文字は区別しない）。索引（userId の順）から探し、20件集まったら打ち切る
         let needle = q.to_lowercase();
-        for (scanned, r) in c.accounts.iter().map_err(se)?.enumerate() {
-            if results.len() >= MAX_SEARCH || scanned >= SCAN_LIMIT {
+        let hits: Vec<String> = state
+            .name_index
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, name)| name.contains(&needle))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in hits {
+            if results.len() >= MAX_SEARCH {
                 break;
             }
-            let (k, v) = r.map_err(se)?;
-            if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
-                if a.name.to_lowercase().contains(&needle) && c.load(k.value())?.searchable {
-                    push(c, k.value(), &mut results)?;
-                }
+            if c.load(&id)?.searchable {
+                push(c, &id, &mut results)?;
             }
         }
         results.truncate(MAX_SEARCH);

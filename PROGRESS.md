@@ -58,6 +58,8 @@
 | #269 | `feature/rust-shared-deck` | Rust：全員共通の山札を排出率で。シールド・ブラストの防御・チェーン・ブラストの対象 |
 | #270 | `feature/rust-cpu-parity` | Rust の CPU を strategies.js どおりに（JS と1歩ずつ一致するテスト） |
 | #271 | `feature/rust-server-cpu-level` | Rust サーバー：CPU と遊ぶ部屋で強さ（cpuLevel）を選べる |
+| #272 | `docs/progress-and-stale-notes` | 進捗メモと古い記述の整理 |
+| （このPR） | `feature/friends-name-index` | フレンドの名前検索をメモリの索引に（5000件の打ち切りをなくした） |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
 
@@ -98,7 +100,6 @@
 
 - Rust と JS：通常モードは、決まった手（`js_vs_rust_stepwise`）でも CPU 同士（`js_vs_rust_cpu`）でも一致するようになった（凍結の `changesSoldier`・護衛も済み）
 - Rust にないモード：クラシック・4陣営・3人以上（広場）・チーム戦。どれも大きいので、v2 でそのモードを遊ぶと決めてから
-- フレンド：表示名の索引（検索が全アカウントを順に見ている。5000件で打ち切り）
 - プロフィール：Rust サーバーに「他人のプロフィールを見る」API と公開設定（戦績・履歴・デッキの public / friends / private）がない（`docs/accounts.md`）
 - ガチャ：`includePriced`・`world` をまだ見ていない（今の shop.json では結果は同じ）
 

@@ -15,7 +15,7 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 | URL | 送るもの | 返すもの |
 |---|---|---|
 | `/api/friends/code` | — | `code`：自分のフレンドコード。なければ作って保存。ずっと変わらず、アカウントごとに一意 |
-| `/api/friends/search` | `q`（1〜16文字） | `results: [{ userId, name, avatar, iconFrame, isFriend, request }]`。`request` は `none` / `outgoing`（自分が送った）/ `incoming`（相手から来た）。コード完全一致を先に、あとは表示名の部分一致（大文字小文字は区別しない）。最大20件（集まった時点で打ち切る。名前を見る数は5000件まで。超えたらそこで打ち切り）。自分と、自分がブロックした相手は出ない |
+| `/api/friends/search` | `q`（1〜16文字） | `results: [{ userId, name, avatar, iconFrame, isFriend, request }]`。`request` は `none` / `outgoing`（自分が送った）/ `incoming`（相手から来た）。コード完全一致を先に、あとは表示名の部分一致（大文字小文字は区別しない）。最大20件（集まった時点で打ち切る）。表示名はサーバーがメモリに持つ索引（userId → 小文字の表示名。起動時に全アカウントから作り、ゲスト登録・名前の変更のたびに直す）から探すので、アカウントが多くても全件の記録を読み直さない（前は全アカウントを順に読み、5000件で打ち切っていた）。自分と、自分がブロックした相手は出ない |
 | `/api/friends/request` | `targetId` または `code` | `state: "pending"`。相手がすでに自分に申請していたら `state: "accepted"`（即成立） |
 | `/api/friends/respond` | `targetId`、`accept`（true/false。**省略はエラー**） | `state: "accepted"` / `"declined"`。拒否は申請を消すだけ（相手には知らせない。再申請できる） |
 | `/api/friends/cancel` | `targetId` | 自分が出した申請の取り消し |
@@ -106,7 +106,6 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 
 - 観戦・パーティー
 - 公開設定 `friends`（`docs/accounts.md`）の反映（プロフィールの公開範囲をフレンドにだけ見せる）
-- 表示名の索引（今は全アカウントを順に見る。5000件で打ち切り）
 - 偽アカウントで受信待ちを埋められる問題の対策（1人1時間10件の制限で遅くはなったが、ゲストを作り直せば続けられる）
 
 ## テスト
