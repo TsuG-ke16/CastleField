@@ -369,3 +369,170 @@ pub async fn api_decks_import(
         json!({ "imported": imported > 0, "skipped": skipped }),
     )
 }
+
+/// コスト制のデッキの決まりを確かめるための data（cards.json・rarities.json・rules.json をそのまま持つ）
+#[derive(Debug, Clone, Default)]
+pub struct CostDeckData {
+    pub cards: Value,
+    pub rarities: Value,
+    pub cost_min: i64,
+    pub cost_max: i64,
+}
+
+pub fn load_cost_deck_data(data_dir: &std::path::Path) -> Result<CostDeckData, String> {
+    let read = |f: &str| -> Result<Value, String> {
+        let t = std::fs::read_to_string(data_dir.join(f)).map_err(|e| format!("{f}: {e}"))?;
+        serde_json::from_str(&t).map_err(|e| format!("{f}: {e}"))
+    };
+    let rules = read("rules.json")?;
+    Ok(CostDeckData {
+        cards: read("cards.json")?,
+        rarities: read("rarities.json")?,
+        // rules に書いていなければ既定値（JS の DECK_COST_DEFAULTS）
+        cost_min: rules
+            .get("deckCostMin")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(90),
+        cost_max: rules
+            .get("deckCostMax")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(100),
+    })
+}
+
+/// コスト制のデッキの決まりに合うか（JS の Setup.js の checkCostDeck と同じ決まり。合わなければ最初の問題の文）
+pub fn check_cost_deck(d: &CostDeckData, list: &BTreeMap<String, u32>) -> Result<(), String> {
+    let mut problems: Vec<String> = Vec::new();
+    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut cost = 0i64;
+    for (t, &n) in list {
+        let Some(def) = d.cards.get(t.as_str()) else {
+            problems.push(format!("「{t}」というカードはありません"));
+            continue;
+        };
+        let name = def.get("name").and_then(|x| x.as_str()).unwrap_or(t);
+        if n == 0 {
+            continue;
+        }
+        if def.get("monster").is_some() {
+            problems.push(format!("「{name}」はデッキに入れられません"));
+            continue;
+        }
+        let rarity = def.get("rarity").and_then(|x| x.as_str()).unwrap_or("");
+        let rid = def
+            .get("deckAs")
+            .and_then(|x| x.as_str())
+            .or_else(|| {
+                d.rarities
+                    .get(rarity)
+                    .and_then(|r| r.get("deckAs"))
+                    .and_then(|x| x.as_str())
+            })
+            .unwrap_or(rarity)
+            .to_string();
+        let Some(rdef) = d.rarities.get(rid.as_str()) else {
+            problems.push(format!("「{name}」のレアリティがわかりません"));
+            continue;
+        };
+        let max_copies = rdef
+            .get("maxCopies")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(i64::MAX)
+            .min(
+                def.get("maxCopies")
+                    .and_then(|x| x.as_i64())
+                    .unwrap_or(i64::MAX),
+            );
+        if i64::from(n) > max_copies {
+            problems.push(format!("「{name}」は{max_copies}枚までです（{n}枚）"));
+        }
+        *counts.entry(rid.clone()).or_insert(0) += i64::from(n);
+        cost += i64::from(n) * rdef.get("deckCost").and_then(|x| x.as_i64()).unwrap_or(0);
+    }
+    for (rid, n) in &counts {
+        let r = &d.rarities[rid.as_str()];
+        if let Some(limit) = r.get("deckLimit").and_then(|x| x.as_i64()) {
+            if *n > limit {
+                let rname = r.get("name").and_then(|x| x.as_str()).unwrap_or(rid);
+                problems.push(format!("{rname}は合計{limit}枚までです（{n}枚）"));
+            }
+        }
+    }
+    if cost > d.cost_max {
+        problems.push(format!(
+            "合計コストが{}を超えています（{cost}）",
+            d.cost_max
+        ));
+    }
+    if cost < d.cost_min {
+        problems.push(format!("合計コストが{}未満です（{cost}）", d.cost_min));
+    }
+    match problems.into_iter().next() {
+        Some(p) => Err(p),
+        None => Ok(()),
+    }
+}
+
+/// ランクマッチで使うデッキ：その人のクラウドの使用中のデッキ（王国）が、コスト制の決まりに合えばそれ。合わなければ None（見本のデッキ）
+pub(crate) fn ranked_deck(state: &AppState, uid: &str) -> Option<Deck> {
+    let db = state.db.lock().unwrap();
+    let set = load(&db, uid, "kingdom").ok()?;
+    let deck = set.slots.get(set.active)?.clone()?;
+    check_cost_deck(&state.cost_deck_data, &deck.list).ok()?;
+    Some(deck)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> CostDeckData {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        load_cost_deck_data(&root.join("data")).unwrap()
+    }
+
+    fn list(v: Value) -> BTreeMap<String, u32> {
+        v.as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, n)| (k.clone(), n.as_u64().unwrap() as u32))
+            .collect()
+    }
+
+    /// JS の checkCostDeck（js/game/Setup.js）で出した結果と同じになる
+    #[test]
+    fn cost_deck_rules_match_js() {
+        let d = data();
+        let balance = json!({"infantry":4,"scout":2,"spearman":3,"cavalry":3,"fireball":4,"thunder":3,"shield":4,"sandbag":2,"wall":2,"heal":2,"minorHeal":1,"heavy":3,"knight":3,"meteor":2,"steelShield":2,"greatHeal":1,"giant":1,"paladin":1,"starfall":2});
+        assert_eq!(check_cost_deck(&d, &list(balance)), Ok(()));
+        let cases = [
+            (json!({ "infantry": 10 }), "合計コストが90未満です（10）"),
+            (
+                json!({ "infantry": 11, "knight": 40 }),
+                "「歩兵」は10枚までです（11枚）",
+            ),
+            (
+                json!({ "beast_golem": 1 }),
+                "「ゴーレム（魔物）」はデッキに入れられません",
+            ),
+            (json!({ "hero": 6 }), "「勇者」は3枚までです（6枚）"),
+            (
+                json!({ "kingTreasure": 2 }),
+                "「王の財宝」は1枚までです（2枚）",
+            ),
+        ];
+        for (l, want) in cases {
+            assert_eq!(
+                check_cost_deck(&d, &list(l.clone())),
+                Err(want.to_string()),
+                "{l}"
+            );
+        }
+        assert!(check_cost_deck(&d, &list(json!({ "nope": 1 }))).is_err());
+    }
+}

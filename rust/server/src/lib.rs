@@ -438,6 +438,8 @@ pub struct AppState {
     pub progress_cfg: progress::ProgressConfig,
     /// クラウドのデッキを保存できるモード（data/modes.json の available）
     pub deck_modes: Vec<String>,
+    /// コスト制のデッキの決まりを確かめる data（ランクマッチでクラウドのデッキを使えるか）
+    pub cost_deck_data: decks::CostDeckData,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -630,6 +632,7 @@ pub fn create_state_with_clock(
     let profile_cfg = profile::load_profile_config(data_dir)?;
     let progress_cfg = progress::load_progress_config(data_dir)?;
     let deck_modes = decks::load_deck_modes(data_dir);
+    let cost_deck_data = decks::load_cost_deck_data(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
     let shop_json: Value = std::fs::read_to_string(data_dir.join("shop.json"))
         .ok()
@@ -658,6 +661,7 @@ pub fn create_state_with_clock(
         profile_cfg,
         progress_cfg,
         deck_modes,
+        cost_deck_data,
     }))
 }
 
