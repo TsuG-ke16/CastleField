@@ -6,6 +6,7 @@ pub mod decks;
 pub mod friends;
 pub mod gacha;
 pub mod home;
+pub mod missions;
 pub mod profile;
 pub mod progress;
 pub mod ranked;
@@ -209,6 +210,9 @@ pub struct EconomyProfile {
     /// コイン・ポイントの出入り（古い順。直近 LEDGER_MAX 件だけ残す）
     #[serde(default)]
     pub ledger: Vec<LedgerEntry>,
+    /// 期間つきのミッションの進み具合（今のデイリー・ウィークリーと、シーズン。missions.rs）
+    #[serde(default)]
+    pub mission_progress: Vec<missions::MissionProgress>,
 }
 
 /// お財布の出入りの記録に残す件数
@@ -300,6 +304,7 @@ impl Default for EconomyProfile {
             gacha_history: Vec::new(),
             ledger: Vec::new(),
             equipped: BTreeMap::new(),
+            mission_progress: Vec::new(),
         }
     }
 }
@@ -334,6 +339,8 @@ pub struct Room {
     pub rematch_votes: std::collections::BTreeSet<String>,
     /// この試合の経験値をもう記録したか（progress::record_match。新しい試合で false に戻す）
     pub progress_recorded: bool,
+    /// この試合で席ごとに数えたもの（合成の回数・魔物のとどめ）。ミッションの進み具合に使う。新しい試合で空に戻す
+    pub match_stats: HashMap<String, missions::MatchStats>,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
 }
@@ -356,6 +363,7 @@ impl Room {
             connections: HashMap::new(),
             rematch_votes: std::collections::BTreeSet::new(),
             progress_recorded: false,
+            match_stats: HashMap::new(),
             last_chat_at: HashMap::new(),
         }
     }
@@ -472,10 +480,12 @@ impl Room {
 
     fn push_event(&mut self, event: GameEvent) {
         self.seq += 1;
+        let value = event_to_value(&event);
+        missions::count_event(&mut self.match_stats, &value);
         let msg = SequencedMsg {
             seq: self.seq,
             kind: "event".into(),
-            event: Some(event_to_value(&event)),
+            event: Some(value),
             state: None,
             playable: None,
             upgrades: None,
@@ -518,6 +528,8 @@ pub struct AppState {
     pub profile_cfg: profile::ProfileConfig,
     /// data/progression.json（プレイヤーレベル）
     pub progress_cfg: progress::ProgressConfig,
+    /// 期間つきのミッション（data/missions.json）
+    pub missions_cfg: missions::MissionsConfig,
     /// クラウドのデッキを保存できるモード（data/modes.json の available）
     pub deck_modes: Vec<String>,
     /// コスト制のデッキの決まりを確かめる data（ランクマッチでクラウドのデッキを使えるか）
@@ -713,6 +725,7 @@ pub fn create_state_with_clock(
     let economy = wallet::load_economy_config(data_dir)?;
     let profile_cfg = profile::load_profile_config(data_dir)?;
     let progress_cfg = progress::load_progress_config(data_dir)?;
+    let missions_cfg = missions::load_missions_config(data_dir)?;
     let deck_modes = decks::load_deck_modes(data_dir);
     let cost_deck_data = decks::load_cost_deck_data(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
@@ -743,6 +756,7 @@ pub fn create_state_with_clock(
         name_index: Mutex::new(name_index),
         profile_cfg,
         progress_cfg,
+        missions_cfg,
         deck_modes,
         cost_deck_data,
     }))
@@ -782,6 +796,8 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/decks/import", post(decks::api_decks_import))
         .route("/api/account/delete", post(account::api_account_delete))
         .route("/api/progress/claim", post(progress::api_progress_claim))
+        .route("/api/missions", post(missions::api_missions))
+        .route("/api/missions/claim", post(missions::api_missions_claim))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
         .route("/api/friends/code", post(friends::api_code))
@@ -1243,6 +1259,7 @@ async fn api_action(
                         room.game = g;
                         room.rematch_votes.clear();
                         room.progress_recorded = false;
+                        room.match_stats.clear();
                         room.touch((state.clock)());
                         let evs = room.game.start();
                         room.push_events(evs);
