@@ -86,7 +86,7 @@ test('assets/v2/manifest.json assets exist, contain zero SVGs, and obey size bud
     const full = path.join(REPO_ROOT, 'assets/v2', rel);
     assert.ok(fs.existsSync(full), `Missing manifest asset: ${rel}`);
     const bytes = fs.statSync(full).size;
-    if (rel === 'models/home-diorama-v2.glb') assert.ok(bytes <= 2.5 * 1024 * 1024, `${rel} too large`);
+    if (rel === 'models/home-diorama-v2.glb') assert.ok(bytes <= 4 * 1024 * 1024, `${rel} too large`); // 2.5MB だと城のテクスチャを 512px に縮めることになり、ぼやけた（下の optimize_home_diorama.md）
     else if (rel.startsWith('models/field-')) assert.ok(bytes <= 1.2 * 1024 * 1024, `${rel} too large`);
     else if (rel === 'models/gacha-chest-v2.glb') assert.ok(bytes <= 500 * 1024, `${rel} too large`);
     else if (rel.startsWith('renders/battle-')) assert.ok(bytes <= 150 * 1024, `${rel} too large`);

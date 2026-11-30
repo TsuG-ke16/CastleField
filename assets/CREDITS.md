@@ -866,3 +866,4 @@ PR #184 のフィールド設計資料（`review/field-backgrounds-v2/`）およ
 - `assets/v2/ui/frames/*.webp`（羊皮紙・木枠・勝利/敗北リボン）: Gemini Image Generation + Sharp 加工（2026-11-27）
 - `assets/v2/icons/*.webp`（脱SVGカラーアイコン一式）: Gemini Image Generation + 既存 `assets/ui/` 統合（2026-11-27）
 - `assets/v2/models/{home-diorama-v2,field-meadow-v2,gacha-chest-v2}.glb`: Blender 5.3 スクリプト生成・既存ジオラマ再調整（2026-11-27）
+- `assets/v2/models/home-diorama-v2.glb`（高画質版に差し替え 2026-11-30）：元データ `assets/models/diorama/castle_field_diorama.glb` を、縮小せずに WebP（画質85）＋ Draco で圧縮（glTF-Transform。手順は `assets/v2/blender/optimize_home_diorama.md`）
