@@ -102,10 +102,25 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 - いちばん下に「受け取りの設定」：フレンド申請を受ける・名前検索に出る（ON/OFF。押すとすぐサーバーに保存）
 - 確かめたこと：Rust サーバー（`castlefield-server`）＋ `npm run build` の画面を Playwright で2人ぶん開き、コードで申請 → 相手が承認 → 解除（2回押し）まで。390×844 でボタンがはみ出さない。コンソールのエラーなし
 
+## プロフィールと公開設定（`rust/server/src/profile.rs`。旧 Node 版の profile / updateProfile を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/profile/view` | `targetId`（省略すると自分） | `profile: { userId, name, avatar, iconFrame, rank, self, isFriend, stats, history, deck, privacy? }`。`stats` は `{ matches, wins }`（見せてよいときだけ。ほかは `null`）。`privacy` は本人にだけ |
+| `/api/profile/settings` | `privacy`（変えたい項目だけ。例 `{ "stats": "friends" }`） | `privacy`（全項目の今の設定） |
+
+- 公開設定は `stats`（戦績）・`history`（対戦履歴）・`decks`（使用デッキ）・`ranking`（ランキングの名前）ごとに `public` / `friends` / `private`。既定と使える値は `data/profile.json`（戦績・ランキングは公開、履歴・デッキは非公開）。アカウントの記録（`Account.privacy`）に保存し、書いていない項目は既定
+- 他人に見せるのは、公開か、「フレンドだけ」でフレンドのときだけ。本人には全部
+- ブロックしている・されている相手には見せない（どちら向きでも「見つかりません」。いない人と同じ文・404）
+- **この版のサーバーは対戦履歴・使用デッキを記録していない**（画面の端末にだけある）ので、`history`・`deck` はいつも `null`。戦績は、サーバーのお財布で数えた試合数・勝利数（`EconomyProfile.matches` / `wins`）
+- ランキング（`/api/ranked/leaderboard`）：`ranking` を「非公開」にした人は「匿名プレイヤー」（アバター・フレームも出さない）。「フレンドだけ」は出す（旧 Node 版と同じ）。順位・RP はそのまま
+- 正しくない設定（知らない項目・知らない値・オブジェクトでない）は「公開設定が正しくありません」で断り、何も変えない
+- 画面（web）はまだ。プロフィールを見る画面・公開設定の画面は UI 担当
+- テスト：`friends_tests.rs` の `profile_shows_only_what_privacy_allows`、`ranked_tests.rs` の `private_ranking_name_is_anonymous_on_the_leaderboard`
+
 ## まだやっていないこと
 
 - 観戦・パーティー
-- 公開設定 `friends`（`docs/accounts.md`）の反映（プロフィールの公開範囲をフレンドにだけ見せる）
 - 偽アカウントで受信待ちを埋められる問題の対策（1人1時間10件の制限で遅くはなったが、ゲストを作り直せば続けられる）
 
 ## テスト

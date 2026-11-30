@@ -2,6 +2,7 @@
 
 pub mod friends;
 pub mod gacha;
+pub mod profile;
 pub mod ranked;
 pub mod util;
 pub mod wallet;
@@ -415,6 +416,8 @@ pub struct AppState {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// フレンドの名前検索の索引（userId → 小文字にした表示名。userId の順）。検索のたびに全アカウントを読まないため
     pub name_index: Mutex<std::collections::BTreeMap<String, String>>,
+    /// data/profile.json の公開設定（既定と使える値）
+    pub profile_cfg: profile::ProfileConfig,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -604,6 +607,7 @@ pub fn create_state_with_clock(
     let (base_config, shop_items) = load_config_from_dir(data_dir)?;
     let ranked_cfg = ranked::load_ranked_config(data_dir)?;
     let economy = wallet::load_economy_config(data_dir)?;
+    let profile_cfg = profile::load_profile_config(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
     Ok(Arc::new(AppState {
         started_at: Instant::now(),
@@ -623,6 +627,7 @@ pub fn create_state_with_clock(
         friend_limits: Mutex::new(friends::RateLimits::default()),
         friend_live: Mutex::new(friends::Live::default()),
         name_index: Mutex::new(name_index),
+        profile_cfg,
     }))
 }
 
@@ -644,6 +649,8 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/economy/mission", post(wallet::api_mission))
         .route("/api/account/guest", post(ranked::api_account_guest))
         .route("/api/account/profile", post(ranked::api_account_profile))
+        .route("/api/profile/view", post(profile::api_profile_view))
+        .route("/api/profile/settings", post(profile::api_profile_settings))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
         .route("/api/friends/code", post(friends::api_code))

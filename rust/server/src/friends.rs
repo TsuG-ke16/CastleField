@@ -174,6 +174,30 @@ impl FriendRecord {
     }
 }
 
+/// 2人の関係（プロフィールの公開範囲に使う）：(フレンドか, どちらかがブロックしているか)
+pub(crate) fn relation(state: &AppState, a: &str, b: &str) -> Result<(bool, bool), String> {
+    let db = state.db.lock().unwrap();
+    let txn = db.begin_read().map_err(|e| e.to_string())?;
+    let table = match txn.open_table(FRIENDS_TABLE) {
+        Ok(t) => t,
+        Err(TableError::TableDoesNotExist(_)) => return Ok((false, false)),
+        Err(e) => return Err(e.to_string()),
+    };
+    let load = |id: &str| -> Result<FriendRecord, String> {
+        match table.get(id).map_err(|e| e.to_string())? {
+            None => Ok(FriendRecord::default()),
+            Some(v) => serde_json::from_str(v.value())
+                .map_err(|e| format!("フレンドの記録が壊れています: {e}")),
+        }
+    };
+    let ra = load(a)?;
+    let rb = load(b)?;
+    Ok((
+        has(&ra.friends, b),
+        has(&ra.blocked, b) || has(&rb.blocked, a),
+    ))
+}
+
 fn has(list: &[Entry], id: &str) -> bool {
     list.iter().any(|e| e.user_id == id)
 }
