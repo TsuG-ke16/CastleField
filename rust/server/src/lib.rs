@@ -198,6 +198,25 @@ pub struct EconomyProfile {
     /// 受け取ったレベル報酬のレベル
     #[serde(default)]
     pub level_rewards: Vec<u32>,
+    /// ガチャの履歴（古い順。直近 GACHA_HISTORY_MAX 件だけ残す）
+    #[serde(default)]
+    pub gacha_history: Vec<GachaLog>,
+}
+
+/// ガチャの履歴に残す件数（旧 Node 版の /api/gacha/history が返す最大と同じ）
+pub const GACHA_HISTORY_MAX: usize = 100;
+
+/// ガチャ1回ぶんの記録（旧 Node 版の gacha_pulls と同じ中身）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GachaLog {
+    /// 同じ1回・10連で引いたものは同じ番号（その人の何回目のガチャから始まったか）
+    pub group: u32,
+    pub item_id: String,
+    pub rarity: String,
+    pub duplicate: bool,
+    pub points_gained: i32,
+    pub at: i64,
 }
 
 /// 最初から持っている見た目の品（ショップにはない）
@@ -220,6 +239,7 @@ impl Default for EconomyProfile {
             claimed_missions: Vec::new(),
             xp: 0,
             level_rewards: Vec::new(),
+            gacha_history: Vec::new(),
         }
     }
 }
@@ -678,6 +698,7 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/economy/gacha", post(api_economy_gacha))
         .route("/api/economy/buy", post(api_economy_buy))
         .route("/api/economy/wallet", post(wallet::api_wallet))
+        .route("/api/economy/gachaHistory", post(wallet::api_gacha_history))
         .route("/api/economy/migrate", post(wallet::api_migrate))
         .route("/api/economy/matchReward", post(wallet::api_match_reward))
         .route("/api/economy/mission", post(wallet::api_mission))
@@ -1572,22 +1593,36 @@ pub(crate) fn gacha_pull(
         gacha::roll_many(&state.gacha, &state.gacha_pool, rng, prof.pity_count, count);
     prof.pity_count = pity;
     let mut results = Vec::new();
+    let group = prof.gacha_rolls + 1;
+    let now = (state.clock)();
     for picked in picks {
         prof.gacha_rolls += 1;
         let is_new = !prof.owned_skins.contains(&picked.0);
+        let mut gained = 0;
         if is_new {
             prof.owned_skins.push(picked.0.clone());
         } else {
-            prof.points += state
+            gained = state
                 .gacha
                 .duplicate_points
                 .get(&picked.2)
                 .copied()
                 .unwrap_or(0);
+            prof.points += gained;
         }
+        prof.gacha_history.push(GachaLog {
+            group,
+            item_id: picked.0.clone(),
+            rarity: picked.2.clone(),
+            duplicate: !is_new,
+            points_gained: gained,
+            at: now,
+        });
         results
             .push(json!({ "id": picked.0, "name": picked.1, "rarity": picked.2, "isNew": is_new }));
     }
+    let over = prof.gacha_history.len().saturating_sub(GACHA_HISTORY_MAX);
+    prof.gacha_history.drain(..over);
     Ok(results)
 }
 

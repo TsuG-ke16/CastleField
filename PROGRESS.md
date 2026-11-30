@@ -67,6 +67,7 @@
 | #279 | `feature/account-delete-export` | アカウントの書き出し（鍵・他人のID・MMR なし、1時間3回）と削除（ほかの人の記録からも外す） |
 | #280 | `feature/cloud-decks` | クラウドのデッキ（4枠・モードごと・リビジョンで上書きを防ぐ・端末のデッキの取り込み） |
 | #281 | `feature/ranked-cloud-deck` | ランクマッチでクラウドの使用中のデッキを使う（コスト制の決まりに合えば。合わなければ見本） |
+| #282 | `feature/gacha-history` | ガチャの履歴（直近100件・新しい順・書き出しに入る） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。

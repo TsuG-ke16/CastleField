@@ -276,3 +276,53 @@ async fn gacha_price_and_shortage_follow_gacha_json() {
     let w2 = post(&e, "/api/economy/wallet", a.clone()).await;
     assert_eq!(w["coins"], w2["coins"], "断ったらコインは減らない");
 }
+
+#[tokio::test]
+async fn gacha_history_lists_pulls_newest_first() {
+    let e = env("gachahistory");
+    let a = guest(&e).await;
+    let w0 = post(&e, "/api/economy/wallet", a.clone()).await;
+    let g10 = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g10["ok"], true, "{g10}");
+    let g1 = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
+    assert_eq!(g1["ok"], true, "{g1}");
+
+    let h = post(&e, "/api/economy/gachaHistory", a.clone()).await;
+    let list = h["history"].as_array().unwrap();
+    assert_eq!(list.len(), 11);
+    // 新しい順：いちばん上は1回だけ引いたもの（11回目のガチャ）
+    assert_eq!(list[0]["itemId"], g1["results"][0]["id"]);
+    assert_eq!(list[0]["group"], 11);
+    assert!(list[1..].iter().all(|x| x["group"] == 1), "10連は同じ番号");
+    // 10連の結果と同じ品が、引いた順の逆で並ぶ
+    let ten: Vec<Value> = g10["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|x| x["id"].clone())
+        .collect();
+    let got: Vec<Value> = list[1..].iter().map(|x| x["itemId"].clone()).collect();
+    assert_eq!(got, ten);
+    // 重複でもらったポイントの合計は、ポイントの増え方と同じ
+    let w1 = post(&e, "/api/economy/wallet", a.clone()).await;
+    let gained: i64 = list
+        .iter()
+        .map(|x| x["pointsGained"].as_i64().unwrap())
+        .sum();
+    assert_eq!(
+        w1["points"].as_i64().unwrap() - w0["points"].as_i64().unwrap(),
+        gained
+    );
+    assert!(list
+        .iter()
+        .all(|x| x["duplicate"] == (x["pointsGained"].as_i64().unwrap() > 0)));
+    // limit
+    let h3 = post(
+        &e,
+        "/api/economy/gachaHistory",
+        with(&a, json!({ "limit": 3 })),
+    )
+    .await;
+    assert_eq!(h3["history"].as_array().unwrap().len(), 3);
+}

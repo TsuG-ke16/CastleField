@@ -140,6 +140,53 @@ pub async fn api_wallet(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HistoryReq {
+    user_id: String,
+    secret: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// ガチャの履歴（新しい順。limit は1〜100、省略すると30。旧 Node 版の /api/gacha/history と同じ中身）
+pub async fn api_gacha_history(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<HistoryReq>,
+) -> impl IntoResponse {
+    state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let p = {
+        let db = state.db.lock().unwrap();
+        load_profile(&db, &acc.user_id)
+    };
+    let limit = req.limit.unwrap_or(30).clamp(1, crate::GACHA_HISTORY_MAX);
+    let name_of = |id: &str| {
+        state
+            .shop_items
+            .iter()
+            .find(|i| i.0 == id)
+            .map(|i| i.1.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let list: Vec<Value> = p
+        .gacha_history
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|g| {
+            json!({
+                "group": g.group, "itemId": g.item_id, "name": name_of(&g.item_id), "rarity": g.rarity,
+                "duplicate": g.duplicate, "pointsGained": g.points_gained, "at": g.at,
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({ "ok": true, "history": list })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MigrateReq {
     user_id: String,
     secret: String,
