@@ -28,7 +28,7 @@ node js/ui/build-precache.js    # 配るファイルを変えたとき（オフ�
 
 | ファイル | 内容 |
 |---|---|
-| `CLAUDE.md` | 仕様の正。ルール、カード、ロジックと画面の約束、チーム開発のルール |
+| `CLAUDE.md` | 構成・コマンド・守ること（短い）。旧仕様書は `docs/archive/game-spec-v1.md`（古い。参考） |
 | `assets/STYLE.md` | 絵柄の決まりと、画像生成AIに使う共通の指示文 |
 | `assets/CREDITS.md` | 素材の出どころとライセンス |
 | `docs/accounts.md` | アカウント・データベース・認証の仕様と設定（環境変数・API・バックアップ） |
