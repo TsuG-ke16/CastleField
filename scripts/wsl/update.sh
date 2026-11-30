@@ -155,6 +155,7 @@ if [ "$FORCE_WEB" -eq 1 ] || [ ! -f web/dist/index.html ] || [ "$(cat "$STAMPS/w
   ln -s "$CF_REPO/web/node_modules" "$STAGE/web/node_modules"
   ln -s "$CF_REPO/data" "$STAGE/data"
   ln -s "$CF_REPO/assets" "$STAGE/assets"
+  ln -s "$CF_REPO/js" "$STAGE/js"          # vite.config の @game が REPO_ROOT/js/game を読む
   if (cd "$STAGE/web" && cf_run "web build (tsc + vite)" npm run build) && [ -f "$STAGE/web/dist/index.html" ]; then
     rm -rf web/dist.old
     [ -d web/dist ] && mv web/dist web/dist.old
