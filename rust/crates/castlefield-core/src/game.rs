@@ -182,7 +182,8 @@ impl Game {
         let mut next_card_seq = 0u32;
         let mut shared_deck = Vec::new();
         if rules.deck_mode == "shared" {
-            shared_deck = build_weighted_deck(&config.cards, rules.deck_size, &mut rng);
+            shared_deck = shared_deck_types(&config, &mut rng);
+            shuffle_vec(&mut shared_deck, &mut rng);
         }
 
         let mut players = BTreeMap::new();
@@ -811,7 +812,8 @@ impl Game {
                 "chainBlast" => {
                     let mut out = Vec::new();
                     for eid in &enemies {
-                        for s in &self.players[eid].soldiers {
+                        // 見えない兵士（忍者・暗殺者）は選べない（JS の visibleSoldiers）
+                        for s in self.players[eid].soldiers.iter().filter(|s| !is_ninja(s)) {
                             out.push(PlayTarget {
                                 soldier_id: Some(s.soldier_id.clone()),
                                 ..Default::default()
@@ -3040,10 +3042,29 @@ impl Game {
                 self.damage_castle(&opp_id, amt, "spell");
             }
             "armorBlast" => {
+                // 城壁を全部ぶつける（城壁は0になる）。城に当たる魔法なので、相手は防御（反射など）を出せる（JS と同じ）
                 let amt = self.players[pid].armor;
                 self.players.get_mut(pid).unwrap().armor = 0;
+                self.events.push(GameEvent::SpellCast {
+                    player_id: pid.into(),
+                    spell_type: card_type.into(),
+                    target: opp_id.clone(),
+                    target_kind: "player".into(),
+                    road_id: None,
+                });
+                self.events.push(GameEvent::CastleArmored {
+                    player_id: pid.into(),
+                    armor: 0,
+                });
                 if !self.spell_misses(pid, card_type) {
-                    self.damage_castle(&opp_id, amt, "spell");
+                    self.request_or_damage_castle(
+                        &opp_id,
+                        pid,
+                        amt,
+                        "spell",
+                        Some(card_type.into()),
+                        true,
+                    );
                 }
             }
             "pushBackEnemySoldiers" => {
@@ -4560,56 +4581,15 @@ impl Game {
         cid
     }
 
-    /// 排出率どおりに1種類を引き当てる。from 以上のレアリティの割合を boost 倍にして、全体を100%に直す（JS の dropRates・sampleType）
+    /// 排出率どおりに1種類を引き当てる。from 以上のレアリティの割合を boost 倍にする（JS の sampleType）
     fn sample_boosted_type(&mut self, from: &str, boost: f64) -> Option<String> {
         let rarities = self.config.rarities.as_ref()?;
-        let order = self.chain_order();
-        let from_idx = order.iter().position(|x| x == from);
-        let factor = |id: &str| -> f64 {
-            match (order.iter().position(|x| x == id), from_idx) {
-                (Some(i), Some(f)) if i >= f => boost,
-                _ => 1.0,
-            }
-        };
-        let mut sums: BTreeMap<String, f64> = BTreeMap::new();
-        for d in self.config.cards.values() {
-            if let Some(r) = &d.rarity {
-                *sums.entry(r.clone()).or_insert(0.0) += d.weight.unwrap_or(1.0);
-            }
-        }
-        let total: f64 = rarities
-            .iter()
-            .filter(|(id, _)| sums.get(*id).copied().unwrap_or(0.0) > 0.0)
-            .map(|(id, r)| r.drop_rate.unwrap_or(0.0) * factor(id))
-            .sum();
-        if total <= 0.0 {
-            return None;
-        }
-        let entries: Vec<(String, f64)> = self
-            .config
-            .cards
-            .iter()
-            .filter_map(|(k, d)| {
-                let r = d.rarity.as_ref()?;
-                let sum = sums.get(r).copied().unwrap_or(0.0);
-                let rate = rarities.get(r.as_str())?.drop_rate.unwrap_or(0.0);
-                let v = if sum > 0.0 {
-                    ((rate * factor(r) / total) * 100.0 * d.weight.unwrap_or(1.0)) / sum
-                } else {
-                    0.0
-                };
-                (v > 0.0).then(|| (k.clone(), v))
-            })
-            .collect();
-        let all: f64 = entries.iter().map(|(_, v)| v).sum();
-        let mut x = self.rng.next_f64() * all;
-        for (t, v) in &entries {
-            x -= v;
-            if x < 0.0 {
-                return Some(t.clone());
-            }
-        }
-        entries.last().map(|(t, _)| t.clone())
+        sample_type(
+            &self.config.cards,
+            rarities,
+            &mut self.rng,
+            Some((from, boost)),
+        )
     }
 
     /// 運命の祈り・幸運の加護で、山札からではなく引き当てるなら、そのカードの種類（JS の drawCards の先頭と同じ順で乱数を使う）
@@ -5270,6 +5250,82 @@ fn pick_stage(config: &GameConfig, rng: &mut Mulberry32) -> String {
         }
     }
     "meadow".to_string()
+}
+
+/// 排出率どおりに1種類を引き当てる（JS の Setup.js の dropRates・sampleType）。
+/// boost = Some((from, 倍率)) なら、from 以上のレアリティ（スペシャルを除く並び）の割合を倍にして、全体を100%に直す
+fn sample_type(
+    cards: &crate::data::OrderedMap<CardDef>,
+    rarities: &crate::data::OrderedMap<crate::data::RarityDef>,
+    rng: &mut Mulberry32,
+    boost: Option<(&str, f64)>,
+) -> Option<String> {
+    let order: Vec<&String> = rarities
+        .iter()
+        .filter(|(_, d)| !d.special)
+        .map(|(k, _)| k)
+        .collect();
+    let from_idx = boost.and_then(|(f, _)| order.iter().position(|x| x.as_str() == f));
+    let factor = |id: &str| -> f64 {
+        match (order.iter().position(|x| x.as_str() == id), from_idx, boost) {
+            (Some(i), Some(f), Some((_, m))) if i >= f => m,
+            _ => 1.0,
+        }
+    };
+    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+    for d in cards.values() {
+        if let Some(r) = &d.rarity {
+            *sums.entry(r.clone()).or_insert(0.0) += d.weight.unwrap_or(1.0);
+        }
+    }
+    let total: f64 = rarities
+        .iter()
+        .filter(|(id, _)| sums.get(*id).copied().unwrap_or(0.0) > 0.0)
+        .map(|(id, r)| r.drop_rate.unwrap_or(0.0) * factor(id))
+        .sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let entries: Vec<(String, f64)> = cards
+        .iter()
+        .filter_map(|(k, d)| {
+            let r = d.rarity.as_ref()?;
+            let sum = sums.get(r).copied().unwrap_or(0.0);
+            let rate = rarities.get(r.as_str())?.drop_rate.unwrap_or(0.0);
+            let v = if sum > 0.0 {
+                ((rate * factor(r) / total) * 100.0 * d.weight.unwrap_or(1.0)) / sum
+            } else {
+                0.0
+            };
+            (v > 0.0).then(|| (k.clone(), v))
+        })
+        .collect();
+    let all: f64 = entries.iter().map(|(_, v)| v).sum();
+    let mut x = rng.next_f64() * all;
+    for (t, v) in &entries {
+        x -= v;
+        if x < 0.0 {
+            return Some(t.clone());
+        }
+    }
+    entries.last().map(|(t, _)| t.clone())
+}
+
+/// 全員共通の山札に入るカード種類の並び（混ぜる前。JS の buildDeckTypes）。
+/// rarities を渡したときは、排出率で rules.deckSize 枚を引き当てる。渡さないときは count 枚ずつ（書かれた順）
+fn shared_deck_types(config: &GameConfig, rng: &mut Mulberry32) -> Vec<String> {
+    if let Some(rarities) = &config.rarities {
+        return (0..config.rules.deck_size)
+            .filter_map(|_| sample_type(&config.cards, rarities, rng, None))
+            .collect();
+    }
+    let mut out = Vec::new();
+    for (k, def) in &config.cards {
+        for _ in 0..def.count.unwrap_or(0) {
+            out.push(k.clone());
+        }
+    }
+    out
 }
 
 fn build_weighted_deck(
