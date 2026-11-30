@@ -234,3 +234,11 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - 合言葉：前後を取って1〜32文字。33文字以上・改行などの制御文字は 400「合言葉は1〜32文字にしてください（改行などは使えません）」
 - 表示名：**断らずに整える**（制御文字は空白、前後を取り、16文字で切る。空なら「プレイヤーN」）。ゲストを作るときの名前と同じ扱い（`ranked::trim_name`）。断らないのは、画面（`web/src/App.tsx`）の表示名の入力欄が18文字まで打てるため（判断。入力欄を16にするのは UI 担当）
 - テスト：`tests/online_tests.rs` の `passphrase_and_name_lengths_follow_the_spec`
+
+## スタンプは一覧にあるものだけ（CLAUDE.md「チャットとスタンプ」）
+
+前は `/api/action` の `stamp` が、32文字までの任意の文字をそのまま `stampSent` で流していた。画面（`BattleScreen.tsx`）は知らない ID を文字として出すので、チャットの決まり（制御文字を空白・0.6秒ごと）を素通りして文字を連投できた。
+
+- `data/stamps.json` にある ID だけを通す（ほかは「そのスタンプはありません」）。一覧はサーバーの起動時に読み、壊れている・ID のないもの・ID が重なるときは起動を止める
+- 文字のチャットと同じ間隔（`CHAT_INTERVAL_MS`＝0.6秒。文字とスタンプで共通）
+- テスト：`tests/integration_tests.rs`（知らない ID・届く・続けて送る）、`lib.rs` の `broken_gacha_json_stops_startup`（壊れた stamps.json も）

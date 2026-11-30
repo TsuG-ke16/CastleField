@@ -530,6 +530,8 @@ pub struct AppState {
     pub gacha_pool: Vec<ShopItem>,
     /// shop.json の中身（装備の枠・品の slot・target・world を見る）
     pub shop_json: Value,
+    /// 送れるスタンプの ID（data/stamps.json。画面とサーバーが同じ一覧を読む）
+    pub stamp_ids: Vec<String>,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -751,6 +753,7 @@ pub fn create_state_with_clock(
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(Value::Null);
     let gacha_pool = gacha::gacha_pool(&gacha, &shop_items, &shop_json);
+    let stamp_ids = load_stamp_ids(data_dir)?;
     Ok(Arc::new(AppState {
         started_at: Instant::now(),
         base_config,
@@ -758,6 +761,7 @@ pub fn create_state_with_clock(
         gacha,
         gacha_pool,
         shop_json,
+        stamp_ids,
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -951,6 +955,29 @@ pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
         }
     }
     out
+}
+
+/// チャット（文字・スタンプ）をつづけて送れる間隔（CLAUDE.md「チャットとスタンプ」：0.6秒ごと）
+pub const CHAT_INTERVAL_MS: i64 = 600;
+
+/// data/stamps.json の ID の一覧（読めない・形が違う・ID が重なるときは起動を止める）
+fn load_stamp_ids(data_dir: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(data_dir.join("stamps.json"))
+        .map_err(|e| format!("stamps.json: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("stamps.json: {e}"))?;
+    let mut ids: Vec<String> = Vec::new();
+    for s in v.as_array().ok_or("stamps.json: 配列にしてください")? {
+        let id = s
+            .get("id")
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .ok_or("stamps.json: id のないスタンプがあります")?;
+        if ids.iter().any(|x| x == id) {
+            return Err(format!("stamps.json: id「{id}」が重なっています"));
+        }
+        ids.push(id.to_string());
+    }
+    Ok(ids)
 }
 
 /// 合言葉の長さの上限（CLAUDE.md STEP 4）
@@ -1391,7 +1418,7 @@ async fn api_action(
             } else if room
                 .last_chat_at
                 .get(&seat_id)
-                .is_some_and(|&t| now - t < 600)
+                .is_some_and(|&t| now - t < CHAT_INTERVAL_MS)
             {
                 json!({ "ok": false, "reason": "少し待ってから送ってください" })
             } else {
@@ -1400,17 +1427,24 @@ async fn api_action(
                 json!({ "ok": true })
             }
         }
+        // スタンプ：data/stamps.json にあるものだけ（画面は知らない ID を文字として出すので、チャットの決まりを素通りさせない）。
+        // 文字のチャットと同じく 0.6 秒ごと
         "stamp" => {
-            let sid: String = req
-                .args
-                .first()
-                .and_then(|v| v.as_str())
-                .unwrap_or("hello")
-                .chars()
-                .take(32)
-                .collect();
-            room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
-            json!({ "ok": true })
+            let sid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+            let now = (state.clock)();
+            if !state.stamp_ids.iter().any(|s| s == sid) {
+                json!({ "ok": false, "reason": "そのスタンプはありません" })
+            } else if room
+                .last_chat_at
+                .get(&seat_id)
+                .is_some_and(|&t| now - t < CHAT_INTERVAL_MS)
+            {
+                json!({ "ok": false, "reason": "少し待ってから送ってください" })
+            } else {
+                room.last_chat_at.insert(seat_id.clone(), now);
+                room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
+                json!({ "ok": true })
+            }
         }
         _ => json!({ "ok": false, "reason": "未対応の操作です" }),
     };
@@ -2019,6 +2053,17 @@ mod gacha_state_tests {
         fs::remove_file(tmp.join("gacha.json")).unwrap();
         let _ = fs::remove_file(&db);
         assert!(create_state(&tmp, &db).is_err(), "欠けている");
+        // スタンプの一覧も、壊れている・ID が重なるときは起動を止める
+        copy(&root.join("data"), &tmp);
+        for body in [
+            "{ broken",
+            "[{\"id\":\"a\"},{\"id\":\"a\"}]",
+            "[{\"icon\":\"x\"}]",
+        ] {
+            fs::write(tmp.join("stamps.json"), body).unwrap();
+            let _ = fs::remove_file(&db);
+            assert!(create_state(&tmp, &db).is_err(), "{body}");
+        }
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_file(db);
     }

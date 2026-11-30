@@ -359,6 +359,31 @@ async fn join_play_reconnect_finish_and_reward() {
     .await;
     assert_eq!(r["result"]["reason"], "1〜40文字で入れてください");
 
+    // スタンプ：data/stamps.json にあるものだけ。知らない ID（文字を送る抜け道）は断る。文字と同じく 0.6 秒ごと
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["ばーか"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["reason"], "そのスタンプはありません");
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["gg"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let st = read_until_event(&mut wa, "stampSent").await;
+    assert_eq!(st["event"]["stampId"], "gg");
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["nice"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["reason"], "少し待ってから送ってください");
+
     // もう1回：片方だけでは始まらず、相手に票が知らされる。2人とも押すと、同じ部屋・同じ席で新しい試合
     let r = post(
         &s,
