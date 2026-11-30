@@ -31,6 +31,7 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
 GENERATED="web/public/wasm/castlefield_wasm.wasm web/tsconfig.tsbuildinfo"
 for f in $GENERATED; do
   if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && ! git diff --quiet -- "$f"; then
+    cf_info "生成物 $f の差分を元に戻します（ビルドで作り直されます）"
     git checkout -- "$f"
   fi
 done
@@ -40,11 +41,35 @@ DIRTY="$(git status --porcelain --untracked-files=no)"
 if [ -n "$DIRTY" ]; then
   cf_err "未コミットの変更があるため、更新を中止しました（何も変更していません）。"
   printf '%s\n' "$DIRTY" >&2
-  cf_err "変更を commit するか、不要なら 'git checkout -- <ファイル>' / 'git stash' で退避してからやり直してください。"
+  if printf '%s\n' "$DIRTY" | grep -Eq 'data-store/|\.(db|redb)(-shm|-wal)?$'; then
+    cf_err "データベースのファイル（data-store/ や *.db / *.redb）が変更扱いになっています。"
+    cf_err "これらは 'git checkout' や 'git stash' で戻さないでください（データが消えます）。ファイルを別の場所へコピーして退避してから、git 側の扱いを相談してください。"
+  else
+    cf_err "変更を commit するか、不要なら 'git checkout -- <ファイル>' / 'git stash' で退避してからやり直してください。"
+  fi
   exit 3
 fi
 
 OLD_HEAD="$(git rev-parse HEAD)"
+
+# data-store/ は .gitignore 対象だが、旧版の DB が git に追跡されている。ブランチ切替・マージで
+# 実ファイルが消えたり上書きされたりしないよう、git を動かす前に必ずコピーを取り、
+# 取り込み先がデータベースのファイルに触れるなら止まる。
+if [ -d data-store ] && [ -n "$(ls -A data-store 2>/dev/null)" ]; then
+  DS_BK="$CF_STATE_DIR/backup-data-store/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$DS_BK" && cp -a data-store/. "$DS_BK/"
+  ls -1dt "$CF_STATE_DIR"/backup-data-store/*/ 2>/dev/null | tail -n +6 | while IFS= read -r d; do rm -rf -- "$d"; done
+fi
+guard_db_paths() { # $1 = 取り込み先の ref
+  local touched
+  touched="$(git diff --name-only "HEAD" "$1" -- 'data-store' '*.db' '*.db-shm' '*.db-wal' '*.redb' 2>/dev/null || true)"
+  if [ -n "$touched" ]; then
+    cf_err "取り込み先が、データベースのファイルを変更・削除しています。手元のデータが消える恐れがあるため中止しました（何も変更していません）："
+    printf '%s\n' "$touched" >&2
+    cf_err "data-store/ のコピーは $CF_STATE_DIR/backup-data-store/ にあります。内容を確認してから、手動で git の操作をしてください。"
+    exit 3
+  fi
+}
 
 # ---- 最新コードの取得 ----------------------------------------------------------------
 if [ "$NO_PULL" -eq 0 ]; then
@@ -57,9 +82,11 @@ if [ "$NO_PULL" -eq 0 ]; then
     git for-each-ref --format='  %(refname:short)' "refs/remotes/$CF_REMOTE" >&2
     exit 2
   fi
+  guard_db_paths "$REMOTE_REF"
   CUR="$(git symbolic-ref --short -q HEAD || echo "")"
   if [ "$CUR" != "$CF_BRANCH" ]; then
     if git show-ref --verify -q "refs/heads/$CF_BRANCH"; then
+      guard_db_paths "refs/heads/$CF_BRANCH"
       git switch "$CF_BRANCH"
     else
       git switch -c "$CF_BRANCH" --track "$CF_REMOTE/$CF_BRANCH"
@@ -84,7 +111,7 @@ if [ "$OLD_HEAD" != "$NEW_HEAD" ]; then
 fi
 
 # ---- npm（package.json / package-lock.json が変わったときだけ npm ci） ---------------
-STAMPS="$CF_STATE_DIR/stamps"; mkdir -p "$STAMPS"
+STAMPS="$CF_STATE_DIR/stamps/$(printf %s "$CF_REPO" | cf_sha | cut -c1-12)"; mkdir -p "$STAMPS"
 NPM_KEY="$( { cat web/package.json web/package-lock.json; node -v; } | cf_sha )"
 DID_NPM=0
 if [ ! -d web/node_modules ] || [ "$(cat "$STAMPS/npm" 2>/dev/null || true)" != "$NPM_KEY" ]; then
@@ -113,12 +140,17 @@ CARGO_TARGET_DIR="$(cf_target_dir server)" cf_run "cargo build server" \
 [ -x "$SERVER_BIN" ] || cf_die 1 "サーバーの実行ファイルがありません: $SERVER_BIN"
 BIN_AFTER="$(sha256sum "$SERVER_BIN" | cut -d' ' -f1)"
 
+# 前回の途中で止まって dist がなく dist.prev だけ残っているときは、先に画面を元に戻す
+if [ ! -d web/dist ] && [ -d web/dist.prev ]; then mv web/dist.prev web/dist; cf_warn "前回の中断で退避されていた画面（dist）を元に戻しました"; fi
 # ---- フロントエンド（web / data / assets / WASM / 依存関係のどれかが変わったときだけ） ----
 TREES="$(git rev-parse HEAD:web HEAD:data HEAD:assets 2>/dev/null || true)"
 WEB_KEY="$( { echo "$TREES"; sha256sum "$WASM_DEST"; echo "$NPM_KEY"; } | cf_sha )"
 DID_WEB=0
 if [ "$FORCE_WEB" -eq 1 ] || [ ! -f web/dist/index.html ] || [ "$(cat "$STAMPS/web" 2>/dev/null || true)" != "$WEB_KEY" ]; then
   rm -f "$STAMPS/web"
+  if cf_server_pid >/dev/null 2>&1; then
+    cf_warn "サーバーが動いている間のビルドです。画面（dist）が数十秒だけ見えなくなります。続けて update-and-start.bat で入れ替えてください。"
+  fi
   # 失敗しても今の画面を壊さないよう、古い dist を退避してからビルドする
   rm -rf web/dist.prev
   [ -d web/dist ] && mv web/dist web/dist.prev

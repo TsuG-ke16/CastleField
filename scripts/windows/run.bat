@@ -14,10 +14,17 @@ if errorlevel 1 (
 
 set "WSLOPT="
 if defined CF_WSL_DISTRO set "WSLOPT=-d %CF_WSL_DISTRO%"
+rem If started from \\wsl.localhost\DISTRO\... or \\wsl$\DISTRO\..., use that distro.
+if not defined CF_WSL_DISTRO (
+  for /f "tokens=1,2 delims=\" %%A in ("%~dp0") do (
+    if /i "%%A"=="wsl.localhost" set "WSLOPT=-d %%B"
+    if /i "%%A"=="wsl$" set "WSLOPT=-d %%B"
+  )
+)
 
 rem Convert this folder to a Linux path. Works for C:\... and \\wsl.localhost\Ubuntu\...
 set "REPO="
-for /f "usebackq delims=" %%P in (`wsl.exe %WSLOPT% wslpath -a -u "%~dp0..\.."`) do set "REPO=%%P"
+for /f "usebackq delims=" %%P in (`wsl.exe %WSLOPT% -e wslpath -a -u "%~dp0..\.."`) do set "REPO=%%P"
 if not defined REPO (
   echo [castlefield] ERROR: could not convert the path to a WSL path: %~dp0
   echo Is the distro installed and started? Try: wsl -l -v   (set CF_WSL_DISTRO if needed^)

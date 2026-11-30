@@ -44,10 +44,11 @@ fi
 mkdir -p "$(dirname "$CF_REDB_PATH")"
 if [ -f "$CF_REDB_PATH" ] && [ "$CF_BACKUP_KEEP" -gt 0 ]; then
   BK_DIR="$(dirname "$CF_REDB_PATH")/backups"; mkdir -p "$BK_DIR"
-  BK="$BK_DIR/$(basename "$CF_REDB_PATH" .redb)-$(date +%Y%m%d-%H%M%S).redb"
-  cp -p -- "$CF_REDB_PATH" "$BK" || { rm -f "$BK"; cf_die 1 "データベースのバックアップに失敗したので起動を中止しました（空き容量を確認）。"; }
+  BK_BASE="$(basename "$CF_REDB_PATH" .redb)"
+  BK="$BK_DIR/$BK_BASE-$(date +%Y%m%d-%H%M%S).redb"
+  cp -- "$CF_REDB_PATH" "$BK" || { rm -f "$BK"; cf_die 1 "データベースのバックアップに失敗したので起動を中止しました（空き容量を確認）。"; }
   cf_info "バックアップ：$BK"
-  ls -1t "$BK_DIR"/*.redb 2>/dev/null | tail -n +$((CF_BACKUP_KEEP + 1)) | xargs -r rm -f -- || true
+  ls -1 "$BK_DIR/$BK_BASE"-*.redb 2>/dev/null | sort -r | tail -n +$((CF_BACKUP_KEEP + 1)) | while IFS= read -r old; do rm -f -- "$old"; done
 fi
 
 # ---- 起動（9>&- でロックを引き継がせない。端末を閉じても生き残るよう setsid） ----------
