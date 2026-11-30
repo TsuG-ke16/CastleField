@@ -395,6 +395,7 @@ export function DeckScreen() {
                     return (
                       <div key={typeKey} className={styles.cardTile}>
                         <GameCard
+                      lazy
                           typeKey={typeKey}
                           card={def}
                           selected={cnt > 0}
@@ -436,6 +437,7 @@ export function DeckScreen() {
                   if (!def) return null;
                   return (
                     <GameCard
+                      lazy
                       key={typeKey}
                       typeKey={typeKey}
                       card={def}
@@ -490,6 +492,7 @@ export function DeckScreen() {
           <div className={styles.cardsCol}>
             {filteredCatalog.map(([typeKey, def]) => (
               <GameCard
+                      lazy
                 key={typeKey}
                 typeKey={typeKey}
                 card={def}
