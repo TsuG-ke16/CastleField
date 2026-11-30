@@ -299,6 +299,19 @@ for (const [a, b, o] of STAGE_LAVA) {
   });
 }
 
+// 氷：止められずに歩き切った兵士が滑って1マス余分に進む（slipChance）・凍結の休み+1・盾+1
+const STAGE_ICE = [
+  ['infantry+waterSpear', 'knight+frostBreath+shield', { stage: 'ice', seed: 1 }], ['cavalry+scout', 'infantry+glacier', { stage: 'ice', seed: 2, first: 'p2' }],
+  ['heavy+bigShield', 'infantry+deepFreeze', { stage: 'ice', seed: 3, defend: true }], ['archer+infantry', 'mage+knight', { stage: 'ice', seed: 4, world: true }],
+  ['costAssault', 'costFortress', { stage: 'ice', seed: 4, real: true, world: true }], ['costFortress', 'costBalance', { stage: 'ice', seed: 2, real: true, world: true, first: 'p2', defend: true }],
+];
+for (const [a, b, o] of STAGE_ICE) {
+  test(`JS と Rust が1手ずつ一致する（氷）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
 // cards.json の全カードから、1〜3種類の山札を決まった乱数で作って比べる（魔物・夜・天候・防御・先攻も混ぜる）。
 // ステージは草原だけ（溶岩・氷・遺跡・砂漠のしかけは Rust にまだない）
 test('JS と Rust が1手ずつ一致する：全カードから作った山札の組み合わせ 80 組', () => {

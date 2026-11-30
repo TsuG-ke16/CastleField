@@ -2858,6 +2858,7 @@ impl Game {
                         from,
                         to,
                         cause: Some("pushed".into()),
+                        slipped: false,
                     });
                 }
             }
@@ -3530,6 +3531,27 @@ impl Game {
                         monster = self.find_monster_near(pid, &cur, pos);
                     }
                 }
+                // 氷のステージ：止められずに歩き切ったら、滑って1マス余分に進むことがある（JS と同じく、条件がそろったときだけ乱数を使う）
+                let mut slipped = false;
+                let slip = self.stage_def().and_then(|d| d.slip_chance).unwrap_or(0.0);
+                if slip > 0.0
+                    && moved > 0
+                    && steps >= speed
+                    && opponent.is_none()
+                    && monster.is_none()
+                    && pos < lane_len
+                    && self.rng.next_f64() < slip
+                {
+                    pos += 1;
+                    moved += 1;
+                    slipped = true;
+                    if pos < lane_len {
+                        opponent = self.find_clash_target(pid, &cur, pos);
+                        if opponent.is_none() {
+                            monster = self.find_monster_near(pid, &cur, pos);
+                        }
+                    }
+                }
                 reached = pos >= lane_len;
                 if moved > 0 {
                     if let Some(sm) = self
@@ -3549,6 +3571,7 @@ impl Game {
                         from,
                         to: if reached { lane_len } else { pos },
                         cause: None,
+                        slipped,
                     });
                 }
                 let Some((opp_id, opp_sid)) = opponent else {

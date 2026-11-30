@@ -443,6 +443,8 @@ pub struct StageDef {
     pub effect_bonus: OrderedMap<i32>,
     /// 溶岩：ターンの終わりに、手番の人の兵士全員に与える灼熱（盾は効く）
     pub heat: i32,
+    /// 氷：進む兵士が止められずに歩き切ったら、この確率で1マス余分に進む
+    pub slip_chance: Option<f64>,
     /// 溶岩：ターンの終わりに、このマス（自分の城から数えた position）にいる兵士はやけど
     pub lava_squares: Vec<usize>,
     /// やけど（amount, turns）
@@ -480,6 +482,7 @@ impl StageDef {
             weather_weights,
             effect_bonus,
             heat: opt_i32(v, "heat").unwrap_or(0),
+            slip_chance: opt_f64(v, "slipChance"),
             lava_squares: v
                 .get("lavaSquares")
                 .and_then(|x| x.as_array())
