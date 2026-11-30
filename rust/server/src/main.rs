@@ -31,5 +31,11 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("bind failed");
-    axum::serve(listener, app).await.expect("server error");
+    // つないできた相手のアドレスを渡す（IP ごとの回数の制限に使う。ratelimit.rs）
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .expect("server error");
 }

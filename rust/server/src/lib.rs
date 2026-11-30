@@ -10,6 +10,7 @@ pub mod missions;
 pub mod profile;
 pub mod progress;
 pub mod ranked;
+pub mod ratelimit;
 pub mod util;
 pub mod wallet;
 
@@ -551,6 +552,10 @@ pub struct AppState {
     pub requests_total: AtomicU64,
     pub ranked: ranked::RankedConfig,
     pub matchmaker: Mutex<ranked::Matchmaker>,
+    /// IP ごとの回数の制限（ratelimit.rs）
+    pub ip_limits: Mutex<ratelimit::IpLimiter>,
+    /// `CF_TRUST_PROXY=1`：リバースプロキシの後ろ。X-Forwarded-For を信じる
+    pub trust_proxy: bool,
     /// 今の時刻（ミリ秒）。テストで差しかえる
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// フレンドの名前検索の索引（userId → 小文字にした表示名。userId の順）。検索のたびに全アカウントを読まないため
@@ -781,6 +786,8 @@ pub fn create_state_with_clock(
         requests_total: AtomicU64::new(0),
         ranked: ranked_cfg,
         matchmaker: Mutex::new(ranked::Matchmaker::default()),
+        ip_limits: Mutex::new(ratelimit::IpLimiter::default()),
+        trust_proxy: std::env::var("CF_TRUST_PROXY").is_ok_and(|v| v == "1"),
         clock,
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
@@ -910,6 +917,10 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         // 本文は16KBまで（CLAUDE.md STEP 4）。読めなかった本文への返事も { ok: false, reason } にそろえる
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(axum::middleware::map_response(json_rejections))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            ratelimit::rate_limit,
+        ))
         .layer(CorsLayer::permissive())
         .with_state(state);
 

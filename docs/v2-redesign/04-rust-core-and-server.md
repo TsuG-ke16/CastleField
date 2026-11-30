@@ -287,3 +287,12 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - 合言葉の部屋で試合中に出ても、自動では決着しない（旧版と同じ。残った人は「やめる」で出られる）
 - 画面が「タイトルへ戻る」で `leave` を送るのは UI 担当（今は送っていない。送らなくても、部屋は後片付けで消える）
 - テスト：`tests/online_tests.rs` の `leaving_a_room_is_final_and_the_passphrase_gives_a_new_room`、`tests/ranked_tests.rs` の `leaving_a_ranked_match_counts_as_surrender`
+
+## IP ごとの回数の制限（docs/accounts.md「回数の制限：IP ごと。認証系 30回/分、そのほか 240回/分（`429` と `Retry-After`）」）
+
+旧 Node 版にはあったが、Rust のサーバーにはなかった（引き継ぎコードの総当たり・ゲストの大量作成を遅くできなかった）。`rust/server/src/ratelimit.rs`。
+
+- 効かせるのはアカウント系の API だけ（旧版と同じ）。対戦の操作（`/api/join`・`/api/action`・`/api/stream`・`/api/ws`）と、画面・データの配信には効かせない
+- 認証系（ゲストを作る `/api/account/guest`・引き継ぎコードを作る／使う `/api/account/transferCode`・`/api/account/redeem`）は1分に30回、そのほかは240回。超えたら 429 `{ ok: false, reason: "操作が多すぎます。少し待ってください", retryAfterSec }` と `Retry-After`
+- IP は、つないできた相手のアドレス（`main.rs` が `into_make_service_with_connect_info` で渡す）。`CF_TRUST_PROXY=1` のときだけ `X-Forwarded-For` の先頭を信じる。IP が分からないときは数えない。メモリだけで、IP は保存しない
+- テスト：`ratelimit.rs` の中（数え方・数えない道・プロキシ）、`tests/online_tests.rs` の `account_apis_are_rate_limited_per_ip_but_games_are_not`
