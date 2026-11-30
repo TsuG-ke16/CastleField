@@ -366,3 +366,36 @@ async fn wallet_ledger_records_every_coin_and_point_change() {
         ledger.len()
     );
 }
+
+#[tokio::test]
+async fn home_summary_collects_level_coins_deck_and_rank() {
+    let e = env("home");
+    let a = guest(&e).await;
+    let h = post(&e, "/api/home", a.clone()).await;
+    assert_eq!(h["ok"], true, "{h}");
+    assert_eq!(h["level"]["level"], 1);
+    assert_eq!(h["title"], "見習い兵");
+    assert_eq!(h["deck"], Value::Null);
+    assert_eq!(h["rewardsAvailable"], 0);
+    assert_eq!(h["rank"], Value::Null, "認定戦の前はランクなし");
+    assert!(h["season"]["season"].is_number());
+    let w = post(&e, "/api/economy/wallet", a.clone()).await;
+    assert_eq!(h["coins"], w["coins"]);
+    // デッキを保存すると、使用中のデッキの名前が出る
+    let r = post(
+        &e,
+        "/api/decks/put",
+        with(
+            &a,
+            json!({ "slots": [null, { "name": "攻め", "list": { "infantry": 10 } }] }),
+        ),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let h2 = post(&e, "/api/home", a.clone()).await;
+    assert_eq!(h2["deck"], json!({ "slot": 1, "name": "攻め" }));
+    assert!(
+        h2.to_string().find(a["secret"].as_str().unwrap()).is_none(),
+        "鍵は出さない"
+    );
+}
