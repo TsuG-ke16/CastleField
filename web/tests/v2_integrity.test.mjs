@@ -180,3 +180,24 @@ test('resilience ErrorBoundaries and vite:preloadError recovery are wired across
     assert.match(viewSrc, /SceneErrorBoundary/, `${rel} must wrap lazy 3D scene in SceneErrorBoundary`);
   }
 });
+
+test('friendsClient only calls /api/friends routes that exist on the server, with the field names the server reads', () => {
+  const client = fs.readFileSync(path.join(WEB_DIR, 'src/engine/friendsClient.ts'), 'utf8');
+  const lib = fs.readFileSync(path.join(REPO_ROOT, 'rust/server/src/lib.rs'), 'utf8');
+  const friends = fs.readFileSync(path.join(REPO_ROOT, 'rust/server/src/friends.rs'), 'utf8');
+
+  const actions = [...client.matchAll(/call<[^>]*(?:<[^>]*>)?[^>]*>\(s, n, '([a-z]+)'/g)].map((m) => m[1]);
+  assert.ok(actions.length >= 9, `expected 9 friends actions, found ${actions.length}`);
+  for (const a of new Set(actions)) {
+    assert.ok(lib.includes(`"/api/friends/${a}"`), `server route /api/friends/${a} is missing`);
+  }
+
+  // Req は camelCase で読む。クライアントが送る targetId / accept / code / q が Req のフィールドと一致する
+  assert.match(friends, /#\[serde\(rename_all = "camelCase"\)\]\s*pub struct Req/);
+  const fields = [...friends.slice(friends.indexOf('pub struct Req')).split('}')[0].matchAll(/^\s+(\w+): /gm)].map((m) => m[1]);
+  const camel = fields.map((f) => f.replace(/_(\w)/g, (_, c) => c.toUpperCase()));
+  for (const key of ['targetId', 'accept', 'code', 'q', 'userId', 'secret']) {
+    assert.ok(camel.includes(key), `Req has no field ${key}`);
+    assert.ok(client.includes(key), `friendsClient never sends ${key}`);
+  }
+});

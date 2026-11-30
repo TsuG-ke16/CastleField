@@ -41,31 +41,50 @@ function base(serverUrl?: string): string {
   return (serverUrl || '').trim().replace(/\/+$/, '');
 }
 
-/** 本人確認つきで呼ぶ。通信の失敗は日本語の reason にして返す（例外は投げない） */
+export const MAX_FRIENDS = 50;
+export const MAX_OUTGOING = 20;
+
+const MSG_OFFLINE = 'サーバーにつながりません。しばらくしてからもう一度お試しください';
+const MSG_AUTH =
+  'この端末のアカウントを確認できませんでした。ランクマッチを一度遊ぶか、設定から引き継ぎコードで復元してください';
+const MSG_SAVE = 'サーバーでうまく保存できませんでした。しばらくしてからもう一度お試しください';
+const MSG_NO_FRIENDS = 'このサーバーはフレンドに対応していません';
+
+/** 本人確認つきで呼ぶ。失敗は日本語の reason にして返す（例外は投げない。403 でもゲストは作り直さない） */
 async function call<T extends Reply>(
   serverUrl: string | undefined,
   name: string,
   action: string,
   extra: Record<string, unknown> = {}
 ): Promise<T> {
+  const fail = (reason: string) => ({ ok: false, reason }) as T;
+  let id;
   try {
-    const id = await ensureIdentity(serverUrl, name);
-    const res = await fetch(`${base(serverUrl)}/api/friends/${action}`, {
+    id = await ensureIdentity(serverUrl, name);
+  } catch {
+    return fail('この端末のゲスト登録ができませんでした。サーバーにつながるか確かめてください');
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${base(serverUrl)}/api/friends/${action}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ userId: id.userId, secret: id.secret, ...extra }),
     });
-    let json: T;
-    try {
-      json = (await res.json()) as T;
-    } catch {
-      return { ok: false, reason: 'サーバーにつながりません。しばらくしてからもう一度お試しください' } as T;
-    }
-    if (!json.ok && !json.reason) json.reason = `うまくいきませんでした（${res.status}）`;
-    return json;
-  } catch (e) {
-    return { ok: false, reason: e instanceof Error ? e.message : 'サーバーにつながりません' } as T;
+  } catch {
+    return fail(MSG_OFFLINE);
   }
+  if (res.status === 403) return fail(MSG_AUTH);
+  if (res.status === 404) return fail(MSG_NO_FRIENDS);
+  if (res.status >= 500) return fail(MSG_SAVE);
+  let json: T;
+  try {
+    json = (await res.json()) as T;
+  } catch {
+    return fail(MSG_OFFLINE);
+  }
+  if (!json.ok && !json.reason) json.reason = `うまくいきませんでした（${res.status}）`;
+  return json;
 }
 
 type S = string | undefined;

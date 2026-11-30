@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { friendsApi, type FriendLists, type SearchResult } from '../engine/friendsClient';
+import { friendsApi, MAX_FRIENDS, MAX_OUTGOING, type FriendLists, type SearchResult } from '../engine/friendsClient';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import styles from './FriendsScreen.module.css';
 
 const EMPTY: FriendLists = { friends: [], incoming: [], outgoing: [], blocked: [] };
+const CONFIRM_MS = 3000;
 
-/** 同じ操作を2回押して確定する（解除・ブロックの押し間違い防止） */
-type Confirm = { kind: 'remove' | 'block'; id: string } | null;
+type Reply = { ok: boolean; reason?: string };
 
 export function FriendsScreen({ onBack }: { onBack: () => void }) {
   const { onlineServerUrl, playerName } = useAppStore();
@@ -17,14 +17,22 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
 
   const [lists, setLists] = useState<FriendLists>(EMPTY);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [myCode, setMyCode] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
-  const [confirm, setConfirm] = useState<Confirm>(null);
+  /** 2回押しの確認中のボタン（"種類:行の場所:相手のID"）。約3秒で元に戻る */
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+
   const alive = useRef(true);
+  const busyRef = useRef(false);
+  const reloadSeq = useRef(0);
+  const searchSeq = useRef(0);
+  const lastQuery = useRef('');
 
   useEffect(() => {
     alive.current = true;
@@ -33,11 +41,18 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!confirmKey) return;
+    const t = window.setTimeout(() => setConfirmKey(null), CONFIRM_MS);
+    return () => window.clearTimeout(t);
+  }, [confirmKey]);
+
   const say = (text: string, bad = false) => setNote({ text, bad });
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeq.current;
     const r = await friendsApi.list(server, playerName);
-    if (!alive.current) return;
+    if (!alive.current || seq !== reloadSeq.current) return;
     if (r.ok) {
       setLists({
         friends: r.friends ?? [],
@@ -45,50 +60,77 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
         outgoing: r.outgoing ?? [],
         blocked: r.blocked ?? [],
       });
+      setLoadError(null);
     } else {
-      setNote({ text: r.reason || 'フレンドの一覧を読み込めませんでした', bad: true });
+      setLoadError(r.reason || 'フレンドの一覧を読み込めませんでした');
     }
     setLoaded(true);
   }, [server, playerName]);
 
+  const loadCode = useCallback(async () => {
+    setCodeError(null);
+    const r = await friendsApi.code(server, playerName);
+    if (!alive.current) return;
+    if (r.ok && r.code) setMyCode(r.code);
+    else setCodeError(r.reason || 'フレンドコードを取得できませんでした');
+  }, [server, playerName]);
+
   useEffect(() => {
     void reload();
-    void friendsApi.code(server, playerName).then((r) => {
-      if (alive.current && r.ok && r.code) setMyCode(r.code);
-    });
-  }, [reload, server, playerName]);
+    void loadCode();
+  }, [reload, loadCode]);
 
-  /** 操作を1つ実行して、結果の文を出し、一覧を読み直す */
-  const act = async (fn: () => Promise<{ ok: boolean; reason?: string }>, okText: string, refreshSearch = false) => {
-    if (busy) return;
+  const runSearch = useCallback(
+    async (q: string) => {
+      const seq = ++searchSeq.current;
+      const r = await friendsApi.search(server, playerName, q);
+      if (!alive.current || seq !== searchSeq.current) return;
+      if (r.ok) setResults(r.results ?? []);
+      else say(r.reason || '検索できませんでした', true);
+    },
+    [server, playerName]
+  );
+
+  /** 操作を1つ実行する。二重送信は入口で止め、終わったら一覧と検索結果を読み直す */
+  const act = async (fn: () => Promise<Reply>, okText: string | ((r: Reply) => string), okExtra?: () => void) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
-    setConfirm(null);
-    const r = await fn();
-    if (!alive.current) return;
-    say(r.ok ? okText : r.reason || 'うまくいきませんでした', !r.ok);
-    await reload();
-    if (refreshSearch && query.trim()) await runSearch(query);
-    if (alive.current) setBusy(false);
-  };
-
-  const runSearch = async (q: string) => {
-    const r = await friendsApi.search(server, playerName, q.trim());
-    if (!alive.current) return;
-    if (r.ok) setResults(r.results ?? []);
-    else say(r.reason || '検索できませんでした', true);
+    setConfirmKey(null);
+    try {
+      const r = await fn();
+      if (!alive.current) return;
+      if (r.ok) {
+        say(typeof okText === 'function' ? okText(r) : okText);
+        okExtra?.();
+      } else {
+        say(r.reason || 'うまくいきませんでした', true);
+      }
+      await Promise.all([reload(), lastQuery.current ? runSearch(lastQuery.current) : Promise.resolve()]);
+    } finally {
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
+    }
   };
 
   const onSearch = async () => {
     const q = query.trim();
-    if (!q || busy) return;
-    if (q.length > 16) {
+    if (!q || busyRef.current) return;
+    if ([...q].length > 16) {
       say('検索は16文字までです', true);
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setNote(null);
-    await runSearch(q);
-    if (alive.current) setBusy(false);
+    setConfirmKey(null);
+    lastQuery.current = q;
+    try {
+      await runSearch(q);
+    } finally {
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
+    }
   };
 
   const copyCode = async () => {
@@ -103,41 +145,38 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
 
   const sendByCode = () => {
     const code = codeInput.replace(/[^a-zA-Z0-9]/g, '');
-    if (code.length < 10) {
-      say('フレンドコードは10文字です', true);
+    if (code.length !== 10) {
+      say('フレンドコードは10文字です（記号は入れなくてかまいません）', true);
       return;
     }
-    void (async () => {
-      if (busy) return;
-      setBusy(true);
-      const r = await friendsApi.request(server, playerName, { code });
-      if (!alive.current) return;
-      if (r.ok) {
-        say(r.state === 'accepted' ? 'フレンドになりました' : '申請を送りました');
-        setCodeInput('');
-      } else {
-        say(r.reason || '申請できませんでした', true);
-      }
-      await reload();
-      if (alive.current) setBusy(false);
-    })();
+    void act(
+      () => friendsApi.request(server, playerName, { code }),
+      (r) => ((r as { state?: string }).state === 'accepted' ? 'フレンドになりました' : '申請を送りました'),
+      () => setCodeInput('')
+    );
   };
 
   const requestTo = (r: SearchResult) =>
-    act(
-      async () => {
-        const res = await friendsApi.request(server, playerName, { targetId: r.userId });
-        return res;
-      },
-      `${r.name} さんに申請しました`,
-      true
-    );
+    act(() => friendsApi.request(server, playerName, { targetId: r.userId }), `${r.name} さんに申請しました`);
 
-  const ask = (kind: 'remove' | 'block', id: string, run: () => void) => {
-    if (confirm && confirm.kind === kind && confirm.id === id) run();
-    else setConfirm({ kind, id });
+  /** 2回押しで確定する。1回目は確認の表示にして、約3秒で戻る */
+  const ask = (key: string, run: () => void) => {
+    if (confirmKey === key) run();
+    else setConfirmKey(key);
   };
-  const isAsking = (kind: 'remove' | 'block', id: string) => confirm?.kind === kind && confirm.id === id;
+  const blockButton = (where: string, id: string, name: string) => {
+    const key = `block:${where}:${id}`;
+    return (
+      <GameButton
+        size="sm"
+        variant="danger-ruby"
+        disabled={busy}
+        onClick={() => ask(key, () => void act(() => friendsApi.block(server, playerName, id), `${name} さんをブロックしました`))}
+      >
+        {confirmKey === key ? 'もう一度押すとブロック' : 'ブロック'}
+      </GameButton>
+    );
+  };
 
   return (
     <section className={styles.page} aria-label="フレンド">
@@ -158,13 +197,27 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
         <div className={styles.sectionPill}>自分のフレンドコード</div>
         <ParchmentSheet className={styles.sheet}>
           <div className={styles.codeRow}>
-            <span className={styles.myCode} data-testid="my-code">
-              {myCode ?? '…'}
-            </span>
-            <GameButton size="sm" variant="primary-gold" disabled={!myCode} onClick={() => void copyCode()}>
-              コピー
-            </GameButton>
+            {codeError ? (
+              <>
+                <span className={styles.codeFail} data-testid="code-error">
+                  取得できませんでした
+                </span>
+                <GameButton size="sm" variant="primary-gold" onClick={() => void loadCode()}>
+                  再読み込み
+                </GameButton>
+              </>
+            ) : (
+              <>
+                <span className={styles.myCode} data-testid="my-code">
+                  {myCode ?? '…'}
+                </span>
+                <GameButton size="sm" variant="primary-gold" disabled={!myCode} onClick={() => void copyCode()}>
+                  コピー
+                </GameButton>
+              </>
+            )}
           </div>
+          {codeError && <div className={styles.hint}>{codeError}</div>}
           <div className={styles.hint}>このコードを相手に伝えると、相手から申請してもらえます。</div>
         </ParchmentSheet>
       </div>
@@ -178,7 +231,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
               placeholder="相手のフレンドコード（10文字）"
               aria-label="相手のフレンドコード"
               value={codeInput}
-              maxLength={16}
+              maxLength={24}
               onChange={(e) => setCodeInput(e.target.value)}
             />
             <GameButton size="sm" variant="primary-gold" disabled={busy || !codeInput.trim()} onClick={sendByCode}>
@@ -191,7 +244,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
               placeholder="名前・コードで探す"
               aria-label="名前かコードで探す"
               value={query}
-              maxLength={16}
+              maxLength={32}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void onSearch();
@@ -214,7 +267,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                   size="sm"
                   variant="primary-gold"
                   disabled={busy}
-                  onClick={() => void act(() => friendsApi.respond(server, playerName, r.userId, true), `${r.name} さんとフレンドになりました`, true)}
+                  onClick={() => void act(() => friendsApi.respond(server, playerName, r.userId, true), `${r.name} さんとフレンドになりました`)}
                 >
                   承認
                 </GameButton>
@@ -223,6 +276,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                   申請
                 </GameButton>
               )}
+              {blockButton('search', r.userId, r.name)}
             </div>
           ))}
         </ParchmentSheet>
@@ -251,6 +305,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                 >
                   断る
                 </GameButton>
+                {blockButton('incoming', r.userId, r.name)}
               </div>
             ))}
           </ParchmentSheet>
@@ -258,10 +313,19 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
       )}
 
       <div className={styles.group}>
-        <div className={styles.sectionPill}>フレンド（{lists.friends.length}/50）</div>
+        <div className={styles.sectionPill}>フレンド（{lists.friends.length}/{MAX_FRIENDS}）</div>
         <ParchmentSheet className={styles.sheet}>
           {!loaded && <div className={styles.empty}>読み込み中…</div>}
-          {loaded && lists.friends.length === 0 && <div className={styles.empty}>まだフレンドがいません。コードを伝えるか、名前で探してみましょう。</div>}
+          {loadError && (
+            <div className={styles.row} data-testid="load-error">
+              <span className={styles.name} style={{ whiteSpace: 'normal' }}>読み込めませんでした</span>
+              <GameButton size="sm" variant="primary-gold" onClick={() => void reload()}>
+                再試行
+              </GameButton>
+            </div>
+          )}
+          {loadError && <div className={styles.hint}>{loadError}</div>}
+          {loaded && !loadError && lists.friends.length === 0 && <div className={styles.empty}>まだフレンドがいません。コードを伝えるか、名前で探してみましょう。</div>}
           {lists.friends.map((f) => (
             <div key={f.userId} className={styles.row} data-testid="friend-row">
               <PaintedIcon name="friend" size={22} />
@@ -271,21 +335,12 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
                 variant="normal-stone"
                 disabled={busy}
                 onClick={() =>
-                  ask('remove', f.userId, () => void act(() => friendsApi.remove(server, playerName, f.userId), `${f.name} さんをフレンドから外しました`))
+                  ask(`remove:friend:${f.userId}`, () => void act(() => friendsApi.remove(server, playerName, f.userId), `${f.name} さんをフレンドから外しました`))
                 }
               >
-                {isAsking('remove', f.userId) ? '本当に外す' : '解除'}
+                {confirmKey === `remove:friend:${f.userId}` ? 'もう一度押すと外す' : '解除'}
               </GameButton>
-              <GameButton
-                size="sm"
-                variant="danger-ruby"
-                disabled={busy}
-                onClick={() =>
-                  ask('block', f.userId, () => void act(() => friendsApi.block(server, playerName, f.userId), `${f.name} さんをブロックしました`))
-                }
-              >
-                {isAsking('block', f.userId) ? '本当に' : 'ブロック'}
-              </GameButton>
+              {blockButton('friend', f.userId, f.name)}
             </div>
           ))}
         </ParchmentSheet>
@@ -293,7 +348,7 @@ export function FriendsScreen({ onBack }: { onBack: () => void }) {
 
       {lists.outgoing.length > 0 && (
         <div className={styles.group}>
-          <div className={styles.sectionPill}>送った申請（{lists.outgoing.length}/20）</div>
+          <div className={styles.sectionPill}>送った申請（{lists.outgoing.length}/{MAX_OUTGOING}）</div>
           <ParchmentSheet className={styles.sheet}>
             {lists.outgoing.map((r) => (
               <div key={r.userId} className={styles.row} data-testid="outgoing-row">
