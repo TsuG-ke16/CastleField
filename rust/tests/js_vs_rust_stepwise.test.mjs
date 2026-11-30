@@ -82,6 +82,7 @@ const snap = (st, viewer) => ({
     return [id, {
       hp: p.castleHp, armor: p.armor, coins: p.coins, mp: p.mp, poison: [p.castlePoison, p.castlePoisonTurns],
       spirit: p.spirit ? `${p.spirit.type}:${p.spirit.amount}/${p.spirit.turns}` : null,
+      luck: [p.luck ? `${p.luck.draws}x${p.luck.boost}` : null, p.permLuck ? `${p.permLuck.chance.toFixed(4)}x${p.permLuck.boost}` : null],
       hand: id === viewer ? p.hand.map((c) => c.type) : p.handCount,
       soldiers: p.soldiers.map((s) => `${s.type}:${s.hp}/${s.shield}@${s.roadId}:${s.position}a${s.attack}${status(s)}`),
     }];
@@ -105,7 +106,7 @@ const targetKeys = (list) => JSON.stringify(list.map((t) => Object.fromEntries(O
  * 同じ手を打ちながら比べ、最初に食い違った手（なければ null）を返す。決着まで進める（maxSteps で決着しなければ食い違いとして返す）。
  * defend：防御を聞かれたら、出せる防御カードを手札の左から出す（なければ受ける）
  */
-function runPair(a, b, { maxSteps = 4000, defend = false, ...opts } = {}) {
+function runPair(a, b, { maxSteps = 4000, defend = false, buy = false, ...opts } = {}) {
   const cfg = config(a, b, opts);
   const js = new Game({ ...cfg, rng: mulberry32(cfg.seed) });
   const jsEvents = [];
@@ -187,6 +188,17 @@ function runPair(a, b, { maxSteps = 4000, defend = false, ...opts } = {}) {
             const rc = call((x, a1, a2, b1, b2) => e.cf_can_fuse(x, a1, a2, b1, b2), h, rh[i].cardId, rh[j].cardId);
             if (jc.ok !== rc.ok || (!jc.ok && jc.reason !== rc.reason)) return { step, canFuse: { types: [hd[i].type, hd[j].type], js: jc, rust: rc } };
           }
+        }
+      }
+      // buy：買える強化があれば1つ買う（1手として数え、次の手で状態を比べる）。true なら upgrades.json の書かれた順、配列ならその順
+      if (buy) {
+        const order = buy === true ? Object.keys(cfg.upgrades) : buy;
+        const u = order.find((id) => js.canBuyUpgrade(id).ok);
+        if (u) {
+          js.buyUpgrade(u);
+          const r = call((x, q, n) => e.cf_buy_upgrade(x, q, n), h, u);
+          if (!r.ok) return { step, rustRefusedUpgrade: u, reason: r.reason };
+          continue;
         }
       }
       // 手札の全カードで、出せるか（canPlayCard）と、出せるときの対象（getTargets）も比べる（出しても何も起きないカードを Rust でも出せないように）
@@ -361,6 +373,20 @@ const STAGE_DESERT = [
 ];
 for (const [a, b, o] of STAGE_DESERT) {
   test(`JS と Rust が1手ずつ一致する（砂漠）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
+// コインで強化を買う（buy）：運命の祈り・幸運の加護（排出率を上げて引き当てる）・入手券・訓練・鍛錬・補充・修理
+const LUCKY = ['permLuck', 'luck', 'ticketUncommon', 'ticketCommon', 'ticketRare', 'training', 'conditioning'];
+const BUY_PAIRS = [
+  ['infantry+treasure', 'knight+goldVein', { seed: 1, buy: LUCKY }], ['archer+treasure', 'mage+kingTreasure', { seed: 3, buy: LUCKY, world: true }],
+  ['costBalance', 'costAssault', { seed: 5, real: true, buy: LUCKY, world: true }], ['costFortress', 'costBalance', { seed: 2, real: true, buy: true, first: 'p2', defend: true }],
+  ['infantry', 'knight', { seed: 4, buy: true }],
+];
+for (const [a, b, o] of BUY_PAIRS) {
+  test(`JS と Rust が1手ずつ一致する（強化を買う）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
     const diff = runPair(a, b, o);
     assert.equal(diff, null, JSON.stringify(diff));
   });

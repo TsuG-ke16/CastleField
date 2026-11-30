@@ -309,6 +309,10 @@ pub struct PlayerView {
     pub castle_poison: Option<i32>,
     pub castle_poison_turns: Option<i32>,
     pub spirit: Option<SpiritView>,
+    /// 運命の祈り（残りのドロー数, 倍率）
+    pub luck: Option<(i32, f64)>,
+    /// 幸運の加護（確率 0〜1, 倍率）
+    pub perm_luck: Option<(f64, f64)>,
 }
 
 impl PlayerView {
@@ -361,6 +365,28 @@ impl PlayerView {
                 self.spirit
                     .as_ref()
                     .map(|x| x.to_json())
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "luck",
+                self.luck
+                    .map(|(d, b)| {
+                        obj(vec![
+                            ("draws", JsonValue::Number(d as f64)),
+                            ("boost", JsonValue::Number(b)),
+                        ])
+                    })
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "permLuck",
+                self.perm_luck
+                    .map(|(c, b)| {
+                        obj(vec![
+                            ("chance", JsonValue::Number(c)),
+                            ("boost", JsonValue::Number(b)),
+                        ])
+                    })
                     .unwrap_or(JsonValue::Null),
             ),
         ])
