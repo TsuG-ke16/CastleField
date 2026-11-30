@@ -4,6 +4,7 @@ pub mod account;
 pub mod decks;
 pub mod friends;
 pub mod gacha;
+pub mod home;
 pub mod profile;
 pub mod progress;
 pub mod ranked;
@@ -761,6 +762,7 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/profile/view", post(profile::api_profile_view))
         .route("/api/profile/settings", post(profile::api_profile_settings))
         .route("/api/progress", post(progress::api_progress))
+        .route("/api/home", post(home::api_home))
         .route("/api/account/export", post(account::api_account_export))
         .route("/api/decks/get", post(decks::api_decks_get))
         .route("/api/decks/put", post(decks::api_decks_put))

@@ -52,6 +52,12 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
+
+- `POST /api/home`：`user`（名前・アバター・フレーム）・`title`・`level`（`level`・`xp`・`xpIntoLevel`・`xpForNext`・`maxed`）・`coins`・`points`・`deck`（使用中のデッキの `{ slot, name }` か null）・`stats`（`matches`・`wins`）・`rewardsAvailable`（受け取れるレベル報酬の数）・`rank`（認定戦の前は null）・`season`（`season`・`startsAt`・`endsAt`）
+- 画面がホームを開くたびに、レベル・お財布・デッキ・ランクを別々に読まなくてすむように
+- テスト：`wallet_tests.rs` の `home_summary_collects_level_coins_deck_and_rank`
+
 ## お財布の出入り
 
 - `/api/economy/wallet` の返事に `ledger: [{ currency, delta, reason, balanceAfter, at }]`（新しい順に30件）を足した（docs/accounts.md の `GET /api/wallet`「残高と、直近の出入りの記録」）

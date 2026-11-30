@@ -662,7 +662,7 @@ fn constant_eq(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn record_of(state: &AppState, acc: &Account) -> RankRecord {
+pub(crate) fn record_of(state: &AppState, acc: &Account) -> RankRecord {
     let db = state.db.lock().unwrap();
     let mut rec: RankRecord = read_json(&db, RANKED_TABLE, &acc.user_id).unwrap_or_default();
     rec.user_id = acc.user_id.clone();

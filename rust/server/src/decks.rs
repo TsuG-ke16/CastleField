@@ -473,6 +473,18 @@ pub fn check_cost_deck(d: &CostDeckData, list: &BTreeMap<String, u32>) -> Result
     }
 }
 
+/// ホーム用：使用中のデッキ（王国）の枠と名前。なければ null
+pub(crate) fn active_deck_name(state: &AppState, uid: &str) -> Value {
+    let db = state.db.lock().unwrap();
+    match load(&db, uid, "kingdom") {
+        Ok(set) => match set.slots.get(set.active).and_then(|d| d.as_ref()) {
+            Some(d) => json!({ "slot": set.active, "name": d.name }),
+            None => Value::Null,
+        },
+        Err(_) => Value::Null,
+    }
+}
+
 /// ランクマッチで使うデッキ：その人のクラウドの使用中のデッキ（王国）が、コスト制の決まりに合えばそれ。合わなければ None（見本のデッキ）
 pub(crate) fn ranked_deck(state: &AppState, uid: &str) -> Option<Deck> {
     let db = state.db.lock().unwrap();
