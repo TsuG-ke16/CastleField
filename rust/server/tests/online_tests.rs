@@ -607,3 +607,114 @@ async fn server_counts_period_missions_and_pays_once() {
     assert_eq!(w_play(&m)["progress"], 0);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn idle_rooms_are_recreated_or_removed_and_old_tokens_stop_working() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::Arc;
+    let db = std::env::temp_dir().join(format!("cf_online_cleanup_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let clock = Arc::new(AtomicI64::new(1_796_007_600_000));
+    let c = clock.clone();
+    let state = castlefield_server::create_state_with_clock(
+        &repo_root().join("data"),
+        &db,
+        Arc::new(move || c.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    let app = build_router(state.clone(), None);
+    let tick = |ms: i64| clock.fetch_add(ms, Ordering::SeqCst);
+    let get_state = |tok: &str| json!({ "token": tok, "method": "getState" });
+
+    // 1. 決着した部屋：30秒だれもつないでいなければ、同じ合言葉で新しい部屋になる。古い鍵は使えない
+    let (_, ja) = post(&app, "/api/join", join_body("cl-done", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("cl-done", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    let full = post(&app, "/api/join", join_body("cl-done", "C", None, false))
+        .await
+        .1;
+    assert_eq!(
+        full["reason"], "部屋が満員です",
+        "決着してすぐは作り直さない"
+    );
+    tick(31_000);
+    let jc = post(&app, "/api/join", join_body("cl-done", "C", None, false))
+        .await
+        .1;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert_eq!(jc["started"], false);
+    let (code, old) = post(
+        &app,
+        "/api/action",
+        get_state(ja["token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{old}");
+    let (_, now) = post(
+        &app,
+        "/api/action",
+        get_state(jc["token"].as_str().unwrap()),
+    )
+    .await;
+    assert!(now["state"].is_object(), "{now}");
+
+    // 2. 試合中の部屋は、30秒だれもいなくても作り直さない（つなぎ直しを待つ）。30分で消える
+    let (_, ja) = post(&app, "/api/join", join_body("cl-live", "A", None, false)).await;
+    post(&app, "/api/join", join_body("cl-live", "B", None, false)).await;
+    tick(60_000);
+    let full = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(full["reason"], "部屋が満員です");
+    // 操作すると時計が戻る
+    tick(29 * 60_000);
+    post(
+        &app,
+        "/api/action",
+        get_state(ja["token"].as_str().unwrap()),
+    )
+    .await;
+    tick(29 * 60_000);
+    let full = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(
+        full["reason"], "部屋が満員です",
+        "最後の操作から30分たっていない"
+    );
+    tick(2 * 60_000);
+    let jc = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert!(
+        !state.rooms.read().unwrap().contains_key("cl-done"),
+        "30分だれもいない部屋は、ほかの人が入るときに消える"
+    );
+
+    // 3. 部屋は1000まで
+    let room = state.rooms.read().unwrap().get("cl-live").cloned().unwrap();
+    {
+        let mut rooms = state.rooms.write().unwrap();
+        for i in 0..castlefield_server::MAX_ROOMS {
+            rooms.insert(format!("filler-{i}"), room.clone());
+        }
+    }
+    let r = post(&app, "/api/join", join_body("cl-new", "D", None, false))
+        .await
+        .1;
+    assert_eq!(
+        r["reason"],
+        "部屋がいっぱいです。少し待ってから入ってください"
+    );
+    let _ = std::fs::remove_file(&db);
+}

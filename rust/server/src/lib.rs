@@ -341,6 +341,8 @@ pub struct Room {
     pub progress_recorded: bool,
     /// この試合で席ごとに数えたもの（合成の回数・魔物のとどめ）。ミッションの進み具合に使う。新しい試合で空に戻す
     pub match_stats: HashMap<String, missions::MatchStats>,
+    /// 最後に人の気配があった時刻（入った・操作した・WebSocket がつながった／切れた。ミリ秒）。部屋の後片付けに使う
+    pub last_seen_at: i64,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
 }
@@ -364,12 +366,27 @@ impl Room {
             rematch_votes: std::collections::BTreeSet::new(),
             progress_recorded: false,
             match_stats: HashMap::new(),
+            last_seen_at: 0,
             last_chat_at: HashMap::new(),
         }
     }
 
     pub fn touch(&mut self, now_ms: i64) {
         self.last_action_at = now_ms;
+    }
+
+    /// 人の気配があった（後片付けの時計を戻す）
+    pub fn seen(&mut self, now_ms: i64) {
+        self.last_seen_at = self.last_seen_at.max(now_ms);
+    }
+
+    /// だれも WebSocket でつないでいない時間（だれかつないでいれば 0）
+    pub fn idle_for(&self, now_ms: i64) -> i64 {
+        if self.connections.values().any(|n| *n > 0) {
+            0
+        } else {
+            (now_ms - self.last_seen_at).max(0)
+        }
     }
 
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
@@ -936,6 +953,51 @@ pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     out
 }
 
+/// 部屋は全部でこの数まで（CLAUDE.md STEP 4）
+pub const MAX_ROOMS: usize = 1000;
+/// だれもつないでいない時間がこれを超えた部屋は消す（30分）
+pub const ROOM_EXPIRE_MS: i64 = 30 * 60 * 1000;
+/// 始まる前・決着したあとの部屋で、だれもつないでいない時間がこれを超えたら、同じ合言葉で入った人のために作り直す（30秒）
+pub const ROOM_RECREATE_MS: i64 = 30 * 1000;
+
+/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す
+/// （残すと、同じ合言葉で作り直した部屋の席を古い鍵で操作できてしまう）。
+/// `joining` は今入ろうとしている合言葉：その部屋が始まる前か決着したあとで、30秒だれもいなければ作り直すために消す
+pub fn sweep_rooms(
+    state: &AppState,
+    rooms: &mut HashMap<String, Arc<Mutex<Room>>>,
+    now: i64,
+    joining: Option<&str>,
+) -> Vec<String> {
+    let removed: Vec<String> = rooms
+        .iter()
+        .filter(|(key, r)| {
+            let Ok(room) = r.lock() else { return false };
+            let idle = room.idle_for(now);
+            if idle >= ROOM_EXPIRE_MS {
+                return true;
+            }
+            joining == Some(key.as_str())
+                && room.ranked.is_none()
+                && idle >= ROOM_RECREATE_MS
+                && matches!(room.game.phase(), "ready" | "gameOver")
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    if removed.is_empty() {
+        return removed;
+    }
+    for k in &removed {
+        rooms.remove(k);
+    }
+    state
+        .tokens
+        .write()
+        .unwrap()
+        .retain(|_, (pass, _)| !removed.contains(pass));
+    removed
+}
+
 async fn api_join(
     State(state): State<Arc<AppState>>,
     Json(req): Json<JoinReq>,
@@ -967,8 +1029,11 @@ async fn api_join(
         _ => None,
     };
 
+    let now = (state.clock)();
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap();
+        // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す
+        sweep_rooms(&state, &mut rooms, now, Some(&pass));
         if let Some(existing) = rooms.get(&pass) {
             if existing.lock().unwrap().ranked.is_some() {
                 return (
@@ -977,6 +1042,13 @@ async fn api_join(
                 );
             }
             existing.clone()
+        } else if rooms.len() >= MAX_ROOMS {
+            return (
+                StatusCode::OK,
+                Json(
+                    json!({ "ok": false, "reason": "部屋がいっぱいです。少し待ってから入ってください" }),
+                ),
+            );
         } else if pass.starts_with("ranked:") {
             return (
                 StatusCode::OK,
@@ -1000,7 +1072,9 @@ async fn api_join(
                     )
                 }
             };
-            let r = Arc::new(Mutex::new(Room::new(game, seq)));
+            let mut room = Room::new(game, seq);
+            room.seen(now);
+            let r = Arc::new(Mutex::new(room));
             rooms.insert(pass.clone(), r.clone());
             r
         }
@@ -1018,6 +1092,7 @@ async fn api_join(
                 Json(json!({ "ok": false, "reason": "部屋が満員です" })),
             );
         };
+        room.seen(now);
         let pname = req
             .name
             .clone()
@@ -1108,6 +1183,7 @@ async fn api_action(
             Json(json!({ "ok": false, "reason": "部屋が見つかりません" })),
         );
     };
+    room_arc.lock().unwrap().seen((state.clock)());
 
     let mut room = room_arc.lock().unwrap();
     // 防御は、攻撃を受けている人だけが送れる
@@ -1425,7 +1501,8 @@ async fn api_ws(
     let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
         return (StatusCode::NOT_FOUND, "room missing").into_response();
     };
-    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq))
+    let clock = state.clock.clone();
+    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq, clock))
 }
 
 /// その席向けの今の盤面
@@ -1438,11 +1515,13 @@ fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
 struct SeatGuard {
     room: Arc<Mutex<Room>>,
     seat: String,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 impl Drop for SeatGuard {
     fn drop(&mut self) {
         if let Ok(mut room) = self.room.lock() {
             room.seat_disconnected(&self.seat);
+            room.seen((self.clock)());
         }
     }
 }
@@ -1452,6 +1531,7 @@ async fn handle_ws(
     room_arc: Arc<Mutex<Room>>,
     seat_id: String,
     last_seq: u64,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 ) {
     let (missed, snapshot_msg, mut rx) = {
         let room = room_arc.lock().unwrap();
@@ -1472,6 +1552,7 @@ async fn handle_ws(
     let conn_msg = {
         let mut room = room_arc.lock().unwrap();
         room.seat_connected(&seat_id);
+        room.seen(clock());
         SequencedMsg {
             seq: room.seq,
             kind: "event".into(),
@@ -1484,6 +1565,7 @@ async fn handle_ws(
     let _guard = SeatGuard {
         room: room_arc.clone(),
         seat: seat_id.clone(),
+        clock,
     };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）
