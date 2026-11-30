@@ -852,7 +852,9 @@ impl Game {
                                 || x.statuses.frozen > 0
                         });
                     let foes = def.amount.unwrap_or(0) > 0
-                        && enemies.iter().any(|e| !self.players[e].soldiers.is_empty());
+                        && enemies
+                            .iter()
+                            .any(|e| self.players[e].soldiers.iter().any(|x| !is_ninja(x)));
                     if cures || foes {
                         vec![PlayTarget {
                             player_id: Some(pid),
@@ -959,7 +961,7 @@ impl Game {
 
     pub fn can_defend(&self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
         if self.phase != "defend" {
-            return ActionResult::err("防御の場面ではありません");
+            return ActionResult::err("今は防御する場面ではありません");
         }
         let Some(def_state) = &self.pending_defense else {
             return ActionResult::err("防御待ちがありません");
@@ -970,13 +972,13 @@ impl Game {
             .iter()
             .find(|c| c.card_id == card_id)
         else {
-            return ActionResult::err("手札にありません");
+            return ActionResult::err("そのカードは手札にありません");
         };
         let Some(def) = self.config.cards.get(&hc.card_type) else {
             return ActionResult::err("不明なカード");
         };
         if def.kind != "defense" {
-            return ActionResult::err("防御カードのみ出せます");
+            return ActionResult::err("防御カードだけ出せます");
         }
         let cost = self.mp_cost_of(def);
         if cost > self.players[&pid].mp {
@@ -985,39 +987,42 @@ impl Game {
                 cost - self.players[&pid].mp
             ));
         }
+        // JS の defenseTargetsFor と同じ順・同じ文
         let eff = def.effect.as_deref().unwrap_or("");
-        match eff {
-            "reflectSpell" => {
-                if !def_state.can_reflect {
-                    return ActionResult::err("魔法の攻撃にだけ使えます");
+        if def_state.kind == "castle" {
+            match eff {
+                "reflectSpell" if !def_state.can_reflect => {
+                    return ActionResult::err("反射は魔法にしか使えません");
+                }
+                "nullifySoldier" if !def_state.can_decoy => {
+                    return ActionResult::err("身代わりは城に着いた兵士にしか使えません");
+                }
+                "reflectSpell" | "nullifySoldier" => {}
+                "armorCastle" => {
+                    if self.armor_full(&def_state.defender_id, def) {
+                        return ActionResult::err(if self.config.rules.armor_max > 0 {
+                            format!(
+                                "城壁がもう上限（{}）まで積んであります",
+                                self.config.rules.armor_max
+                            )
+                        } else {
+                            "同じか、より強い城壁がもう置いてあります".to_string()
+                        });
+                    }
+                }
+                _ => {
+                    return ActionResult::err(
+                        "城が攻められています。城を守るカードを出してください",
+                    );
                 }
             }
-            "nullifySoldier" => {
-                if !def_state.can_decoy {
-                    return ActionResult::err("兵士の攻撃にだけ使えます");
-                }
+        } else {
+            if eff != "shieldSoldier" {
+                return ActionResult::err("兵士が攻められています。盾のカードを出してください");
             }
-            "armorCastle" => {
-                if def_state.kind != "castle" {
-                    return ActionResult::err("城への攻撃にだけ使えます");
-                }
-                if self.armor_full(&def_state.defender_id, def) {
-                    return ActionResult::err(if self.config.rules.armor_max > 0 {
-                        format!(
-                            "城壁がもう上限（{}）まで積んであります",
-                            self.config.rules.armor_max
-                        )
-                    } else {
-                        "同じか、より強い城壁がもう置いてあります".to_string()
-                    });
-                }
+            if def_state.soldier_ids.is_empty() {
+                return ActionResult::err("守れる兵士がいません");
             }
-            "shieldSoldier" => {
-                if def_state.kind != "soldiers" || def_state.soldier_ids.is_empty() {
-                    return ActionResult::err("兵士への攻撃にだけ使えます");
-                }
-            }
-            _ => return ActionResult::err("今は使えません"),
         }
         if let Some(t) = target {
             let valid = self.get_defense_targets(card_id);
@@ -1247,36 +1252,55 @@ impl Game {
         ActionResult::ok()
     }
 
+    /// 合成できるか（JS の canFuse と同じ順・同じ文）
     pub fn can_fuse(&self, card_a: &str, card_b: &str) -> ActionResult {
-        if self.phase != "main" {
-            return ActionResult::err("今は合成できません");
+        match self.phase.as_str() {
+            "main" => {}
+            "ready" => return ActionResult::err("ゲームがまだ始まっていません"),
+            "gameOver" => return ActionResult::err("ゲームは終わっています"),
+            _ => return ActionResult::err("今は合成できません"),
         }
         if card_a == card_b {
-            return ActionResult::err("同じカード2枚を選んでください");
+            return ActionResult::err("別々のカードを2枚選んでください");
         }
         let pid = self.current_player_id();
         let hand = &self.players[pid].hand;
-        let Some(ha) = hand.iter().find(|c| c.card_id == card_a) else {
-            return ActionResult::err("1枚目が見つかりません");
-        };
-        let Some(hb) = hand.iter().find(|c| c.card_id == card_b) else {
-            return ActionResult::err("2枚目が見つかりません");
+        let (Some(ha), Some(hb)) = (
+            hand.iter().find(|c| c.card_id == card_a),
+            hand.iter().find(|c| c.card_id == card_b),
+        ) else {
+            return ActionResult::err("そのカードは手札にありません");
         };
         let da = &self.config.cards[&ha.card_type];
         let db = &self.config.cards[&hb.card_type];
-        if ha.card_type == hb.card_type {
-            if da.fuse_to.is_none() {
-                return ActionResult::err("これ以上合成できないカードです");
+        let wild_a = da.effect.as_deref() == Some("wild");
+        let wild_b = db.effect.as_deref() == Some("wild");
+        if wild_a && wild_b {
+            return ActionResult::err("適応どうしは合成できません");
+        }
+        if !wild_a && !wild_b && ha.card_type != hb.card_type {
+            return ActionResult::err("同じ種類のカードどうしでないと合成できません");
+        }
+        // 適応は、どのカードとでも合成できる（相手のカードを2枚合成したのと同じ結果）
+        let base = if wild_a { db } else { da };
+        if base.fuse_to.is_none() {
+            if base.monster.is_some() {
+                return ActionResult::err("魔物のカードは合成できません");
             }
-            return ActionResult::ok();
+            // いちばん上のレアリティ（スペシャルを除く）だけ「これ以上」。ほかは合成しないカード（fuseTo: null・スペシャル）
+            let top = self.config.rarities.as_ref().and_then(|r| {
+                r.iter()
+                    .filter(|(_, d)| !d.special)
+                    .map(|(id, _)| id.clone())
+                    .last()
+            });
+            return ActionResult::err(if base.rarity.is_some() && base.rarity == top {
+                "レジェンドはこれ以上合成できません"
+            } else {
+                "このカードは合成できません"
+            });
         }
-        if da.effect.as_deref() == Some("wild") && db.fuse_to.is_some() {
-            return ActionResult::ok();
-        }
-        if db.effect.as_deref() == Some("wild") && da.fuse_to.is_some() {
-            return ActionResult::ok();
-        }
-        ActionResult::err("同じ種類のカード2枚（または適応）で合成できます")
+        ActionResult::ok()
     }
 
     pub fn fuse(&mut self, card_a: &str, card_b: &str) -> ActionResult {
@@ -1316,9 +1340,25 @@ impl Game {
         ActionResult::ok()
     }
 
+    /// 次に買うときの値段（costs があれば買った回数番目。配列より多ければ最後の値段。JS の upgradeCostOf）
+    fn upgrade_cost_of(&self, pid: &str, up: &crate::data::UpgradeDef, upgrade_id: &str) -> i32 {
+        let used = *self.players[pid]
+            .upgrade_counts
+            .get(upgrade_id)
+            .unwrap_or(&0) as usize;
+        match up.costs.as_ref() {
+            Some(v) if !v.is_empty() => v[used.min(v.len() - 1)],
+            _ => up.cost,
+        }
+    }
+
+    /// 強化を今買えるか（JS の canBuyUpgrade と同じ順・同じ文）
     pub fn can_buy_upgrade(&self, upgrade_id: &str) -> ActionResult {
-        if self.phase != "main" {
-            return ActionResult::err("メインの場面のみ購入できます");
+        match self.phase.as_str() {
+            "main" => {}
+            "ready" => return ActionResult::err("ゲームがまだ始まっていません"),
+            "gameOver" => return ActionResult::err("ゲームは終わっています"),
+            _ => return ActionResult::err("今は買えません"),
         }
         let Some(up) = self
             .config
@@ -1326,23 +1366,41 @@ impl Game {
             .as_ref()
             .and_then(|u| u.get(upgrade_id))
         else {
-            return ActionResult::err("存在しない強化です");
+            return ActionResult::err("その強化はありません");
         };
         let pid = self.current_player_id();
         let p = &self.players[pid];
         let used = *p.upgrade_counts.get(upgrade_id).unwrap_or(&0);
         if let Some(lim) = up.limit {
             if used >= lim {
-                return ActionResult::err("購入上限に達しています");
+                return ActionResult::err(format!("この強化は1試合に{lim}回までです"));
             }
         }
-        let cost = up
-            .costs
-            .as_ref()
-            .and_then(|v| v.get(used as usize).copied())
-            .unwrap_or(up.cost);
+        let cost = self.upgrade_cost_of(pid, up, upgrade_id);
         if p.coins < cost {
-            return ActionResult::err("コインが足りません");
+            return ActionResult::err(format!("コインが足りません（あと{}枚）", cost - p.coins));
+        }
+        match up.effect.as_str() {
+            "repairCastle" if p.castle_hp >= p.castle_max_hp => {
+                return ActionResult::err("城のHPが満タンです");
+            }
+            "drawCards" => {
+                let left = if self.config.rules.deck_mode == "shared" {
+                    self.shared_deck.len() + self.shared_discard.len()
+                } else {
+                    p.deck.len() + p.discard.len()
+                };
+                if left == 0 {
+                    return ActionResult::err("山札も捨て札もありません");
+                }
+            }
+            "gainCard" | "permanentLuck" | "boostDrops" if self.config.rarities.is_none() => {
+                return ActionResult::err("レアリティを使っていないので買えません");
+            }
+            "sharpenSoldiers" if p.soldiers.is_empty() => {
+                return ActionResult::err("道の上に自分の兵士がいません");
+            }
+            _ => {}
         }
         ActionResult::ok()
     }
@@ -1354,15 +1412,7 @@ impl Game {
         }
         let up = self.config.upgrades.as_ref().unwrap()[upgrade_id].clone();
         let pid = self.current_player_id().to_string();
-        let used = *self.players[&pid]
-            .upgrade_counts
-            .get(upgrade_id)
-            .unwrap_or(&0);
-        let cost = up
-            .costs
-            .as_ref()
-            .and_then(|v| v.get(used as usize).copied())
-            .unwrap_or(up.cost);
+        let cost = self.upgrade_cost_of(&pid, &up, upgrade_id);
 
         {
             let p = self.players.get_mut(&pid).unwrap();
