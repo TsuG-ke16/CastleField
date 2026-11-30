@@ -9,9 +9,9 @@ export HOME="$T/home"; mkdir -p "$HOME"
 export CF_CONFIG="$HOME/cfg.env"
 export PORT=$((20000 + RANDOM % 20000))
 export CF_HEALTH_TIMEOUT=10
+export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
 git config --global user.email t@example.com; git config --global user.name t
 git config --global init.defaultBranch main
-export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $*"; }
@@ -176,6 +176,23 @@ echo "== 13. データの保護"
 check "redb が一度も変更されていない" test "$(sha256sum "$HOME/castlefield-data/castlefield.redb" | cut -d' ' -f1)" = "$DBSUM"
 check "旧 data-store が残っている" test -f data-store/castlefield.db
 CF_REDB_PATH=/mnt/c/x/db.redb RUN start >"$T/o13" 2>&1; check "/mnt 上の DB は拒否" test $? -eq 2
+
+
+echo "== 14. 取り込み先が DB ファイルを消すコミットなら止まる（手元のデータは無事）"
+mkdir -p data-store; echo "LEGACY" > data-store/castlefield.db
+git add -f data-store/castlefield.db; git commit -qm "track db (simulating old repo)"; git push -q origin main
+( cd "$T/other" && git pull -q origin main && git rm -q --cached data-store/castlefield.db && git commit -qm "untrack db" && git push -q origin main )
+RUN update >"$T/o14" 2>&1; rc=$?
+check "終了コード 3" test $rc -eq 3
+check "DB の中身が無事" grep -q LEGACY data-store/castlefield.db
+check "data-store のコピーが取られた（最新のコピーが LEGACY）" bash -c "cat \"\$(ls -1d $HOME/.local/state/castlefield/backup-data-store/*/ | sort | tail -1)castlefield.db\" | grep -qx LEGACY"
+
+echo "== 15. 別プロセスの pid を pid ファイルに書かれても kill しない"
+sleep 1000 & SLP=$!
+echo $SLP > "$HOME/.local/state/castlefield/server.pid"
+RUN stop >"$T/o15" 2>&1
+check "sleep が生きている" kill -0 $SLP
+kill $SLP 2>/dev/null; rm -f "$HOME/.local/state/castlefield/server.pid"
 
 echo; echo "結果: $PASS 件OK / $FAIL 件NG"
 [ "$FAIL" -eq 0 ]

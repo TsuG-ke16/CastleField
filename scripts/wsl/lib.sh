@@ -117,7 +117,11 @@ cf_server_pid() {
   [[ "$pid" =~ ^[0-9]+$ ]] || return 1
   [ -r "/proc/$pid/cmdline" ] || return 1
   # 別のプロセスが同じ PID を使い回していても殺さないよう、中身を確かめる
-  tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'castlefield-server' || return 1
+  local exe; exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+  if [ "$exe" != "$(cf_server_bin)" ] && [ "${exe##*/}" != "castlefield-server" ]; then
+    # 実行ファイルが入れ替わった直後（(deleted) 付き）なども見分けるため、最後に cmdline も見る
+    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Eq '(^|/)castlefield-server( |$)' || return 1
+  fi
   echo "$pid"
 }
 
@@ -133,7 +137,7 @@ cf_run() {
   local log="$CF_STATE_DIR/logs/$(date +%Y%m%d-%H%M%S)-${label//[^a-zA-Z0-9_-]/_}.log"
   cf_info "▶ $label"
   set +e
-  "$@" 2>&1 | tee "$log"
+  "$@" 9>&- 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
   set -e
   if [ "$rc" -ne 0 ]; then

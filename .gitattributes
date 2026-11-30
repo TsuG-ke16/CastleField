@@ -1,4 +1,4 @@
 # WSL のシェルスクリプトは必ず LF（CRLF だと WSL で動かない）
 *.sh text eol=lf
-# Windows の .bat は CRLF のまま変換しない（ZIP でも clone でも同じ中身にする）
-*.bat -text
+# Windows の .bat は CRLF に固定（LF だと goto/ラベルが壊れることがある）
+*.bat text eol=crlf
