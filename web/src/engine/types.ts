@@ -108,6 +108,8 @@ export interface GameState {
     soldierIds?: string[];
   } | null;
   winner: string | null;
+  /** マリガンのあいだだけ：まだ選んでいない席 */
+  mulligan?: { pending: string[] } | null;
   deckCount: number | null;
   discardCount: number | null;
   exhaustedCount: number | null;

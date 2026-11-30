@@ -49,6 +49,16 @@ export function settleRematch(r: { ok: boolean; reason?: string; left?: boolean 
   return { pending: false, opponentLeft: left, message: left ? '相手が部屋を出ました' : r?.reason || '送れませんでした' };
 }
 
+/** オンラインのマリガンで、自分は選び終わって相手を待っているか。
+ *  サーバーの getState().mulligan.pending は「まだ選んでいない席」。送ってこないサーバーでは false（帯は今までどおり） */
+export function isWaitingMulligan(
+  state: { phase?: string; mulligan?: { pending?: string[] } | null },
+  seat: string
+): boolean {
+  const pending = state.mulligan?.pending;
+  return state.phase === 'mulligan' && Array.isArray(pending) && !pending.includes(seat);
+}
+
 /** 覚えている部屋の鍵がまだ使えるかの判定。
  *  alive：続いている／gone：サーバーがはっきり断った・試合が終わった（記録を消してよい）／unknown：通信の失敗（記録を残して、あとで再試行する） */
 export type ResumeVerdict<S> = { kind: 'alive'; state: S } | { kind: 'gone' } | { kind: 'unknown' };

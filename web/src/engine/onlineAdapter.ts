@@ -340,6 +340,15 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     }
   }
 
+  /** 自分から部屋を出る（もう戻れない。ランクマッチの試合中は降参と同じ）。読み直し・画面の作り直しでは呼ばない */
+  leave(): void {
+    // 先につなぐのをやめる（鍵が消えたあとに、つなぎ直しを繰り返さないように）
+    this.socket?.dispose();
+    this.socket = null;
+    // 届かなくても画面は戻る（残った部屋は、サーバーが後で片付ける）
+    void sendOnlineAction(this.token, 'leave', [], this.serverUrl).catch(() => {});
+  }
+
   runCpuTurn(_playerId: string, _level: CpuLevel): void {
     // Handled authoritatively on the Rust server
   }
