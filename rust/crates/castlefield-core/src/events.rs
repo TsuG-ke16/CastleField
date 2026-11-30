@@ -61,6 +61,8 @@ pub enum GameEvent {
         from: usize,
         to: usize,
         cause: Option<String>,
+        /// 氷のステージで滑って1マス余分に進んだ（JS の slipped: true）
+        slipped: bool,
     },
     SoldiersClashed {
         road_id: String,
@@ -421,15 +423,22 @@ impl GameEvent {
                 from,
                 to,
                 cause,
-            } => obj(vec![
-                ("type", JsonValue::String("soldierMoved".into())),
-                ("playerId", JsonValue::String(player_id.clone())),
-                ("soldierId", JsonValue::String(soldier_id.clone())),
-                ("roadId", JsonValue::String(road_id.clone())),
-                ("from", JsonValue::Number(*from as f64)),
-                ("to", JsonValue::Number(*to as f64)),
-                ("cause", opt_s(cause)),
-            ]),
+                slipped,
+            } => {
+                let mut v = vec![
+                    ("type", JsonValue::String("soldierMoved".into())),
+                    ("playerId", JsonValue::String(player_id.clone())),
+                    ("soldierId", JsonValue::String(soldier_id.clone())),
+                    ("roadId", JsonValue::String(road_id.clone())),
+                    ("from", JsonValue::Number(*from as f64)),
+                    ("to", JsonValue::Number(*to as f64)),
+                    ("cause", opt_s(cause)),
+                ];
+                if *slipped {
+                    v.push(("slipped", JsonValue::Bool(true)));
+                }
+                obj(v)
+            }
             GameEvent::SoldiersClashed { road_id, square } => obj(vec![
                 ("type", JsonValue::String("soldiersClashed".into())),
                 ("roadId", JsonValue::String(road_id.clone())),
