@@ -73,6 +73,19 @@ struct InternalPlayer {
     army_hp_bonus: i32,
     spirits: Vec<SpiritSlot>,
     overdrive: bool,
+    /// 運命の祈り：次の draws 枚のドローを、from 以上のレアリティを boost 倍にした排出率で引き当てる（JS の player.luck）
+    luck: Option<LuckState>,
+    /// 幸運の加護：ドローのたびに chance の確率で、同じように引き当てる（JS の player.permLuck）
+    perm_luck: Option<LuckState>,
+}
+
+/// 排出率を上げて引き当てる強化の状態（draws は運命の祈りの残り、chance は幸運の加護の確率）
+#[derive(Debug, Clone)]
+struct LuckState {
+    draws: i32,
+    chance: f64,
+    boost: f64,
+    from: String,
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +255,8 @@ impl Game {
                 army_hp_bonus: 0,
                 spirits: Vec::new(),
                 overdrive: false,
+                luck: None,
+                perm_luck: None,
             };
 
             players.insert(pid.clone(), p);
@@ -430,6 +445,8 @@ impl Game {
                         turns: sp.turns_left,
                         target_id: sp.target_id.clone(),
                     }),
+                    luck: p.luck.as_ref().map(|l| (l.draws, l.boost)),
+                    perm_luck: p.perm_luck.as_ref().map(|l| (l.chance, l.boost)),
                 },
             );
         }
@@ -1397,6 +1414,31 @@ impl Game {
             "gainCard" | "permanentLuck" | "boostDrops" if self.config.rarities.is_none() => {
                 return ActionResult::err("レアリティを使っていないので買えません");
             }
+            "gainCard" => {
+                let rarity = up.rarity.as_deref();
+                if !self
+                    .config
+                    .cards
+                    .values()
+                    .any(|d| d.rarity.as_deref() == rarity && d.weight.unwrap_or(1.0) > 0.0)
+                {
+                    return ActionResult::err("その強化はありません");
+                }
+            }
+            "permanentLuck" | "boostDrops" => {
+                let known = up.from_rarity.as_ref().is_some_and(|f| {
+                    self.config
+                        .rarities
+                        .as_ref()
+                        .is_some_and(|r| r.get(f.as_str()).is_some())
+                });
+                if !known {
+                    return ActionResult::err("その強化はありません");
+                }
+                if up.effect == "boostDrops" && p.luck.is_some() {
+                    return ActionResult::err("運命の祈りがもう効いています");
+                }
+            }
             "sharpenSoldiers" if p.soldiers.is_empty() => {
                 return ActionResult::err("道の上に自分の兵士がいません");
             }
@@ -1434,6 +1476,40 @@ impl Game {
 
         match up.effect.as_str() {
             "repairCastle" => self.heal_castle(&pid, up.amount),
+            "gainCard" => {
+                let rarity = up.rarity.clone().unwrap_or_default();
+                let mut ids = Vec::new();
+                for _ in 0..up.amount.max(0) {
+                    if let Some(t) = self.sample_type_of_rarity(&rarity) {
+                        ids.push(self.add_to_hand(&pid, t));
+                    }
+                }
+                self.events.push(GameEvent::CardDrawn {
+                    player_id: pid.clone(),
+                    card_ids: ids,
+                });
+            }
+            "permanentLuck" => {
+                // 買うたびに、引き当てる確率が amount% ずつ増える（最大100%）。倍率とレアリティは最後に買ったもの
+                let p = self.players.get_mut(&pid).unwrap();
+                let chance = (p.perm_luck.as_ref().map(|l| l.chance).unwrap_or(0.0)
+                    + up.amount as f64 / 100.0)
+                    .min(1.0);
+                p.perm_luck = Some(LuckState {
+                    draws: 0,
+                    chance,
+                    boost: up.boost.unwrap_or(1) as f64,
+                    from: up.from_rarity.clone().unwrap_or_default(),
+                });
+            }
+            "boostDrops" => {
+                self.players.get_mut(&pid).unwrap().luck = Some(LuckState {
+                    draws: up.amount,
+                    chance: 0.0,
+                    boost: up.boost.unwrap_or(1) as f64,
+                    from: up.from_rarity.clone().unwrap_or_default(),
+                });
+            }
             "drawCards" => self.draw_cards(&pid, up.amount.max(0) as usize),
             "sharpenSoldiers" => {
                 let mut buffed = Vec::new();
@@ -2383,6 +2459,11 @@ impl Game {
         let mut drawn_ids = Vec::new();
         let shared = self.config.rules.deck_mode == "shared";
         for _ in 0..count {
+            // 運命の祈り・幸運の加護：山札からではなく、排出率を上げて引き当てる（山札は減らない）
+            if let Some(t) = self.lucky_draw(pid) {
+                drawn_ids.push(self.add_to_hand(pid, t));
+                continue;
+            }
             let ct = if shared {
                 let was_empty = self.shared_deck.is_empty();
                 let res = draw_from_piles(
@@ -2410,15 +2491,11 @@ impl Game {
                 }
                 res
             };
-            if let Some(card_type) = ct {
-                self.next_card_seq += 1;
-                let cid = format!("c{:02}", self.next_card_seq);
-                self.players.get_mut(pid).unwrap().hand.push(HandCard {
-                    card_id: cid.clone(),
-                    card_type,
-                });
-                drawn_ids.push(cid);
-            }
+            // 山札も捨て札も空なら、そこでやめる（JS と同じく、残りの運命の祈りも使わない）
+            let Some(card_type) = ct else {
+                break;
+            };
+            drawn_ids.push(self.add_to_hand(pid, card_type));
         }
         if !drawn_ids.is_empty() {
             self.events.push(GameEvent::CardDrawn {
@@ -4465,16 +4542,96 @@ impl Game {
 
     /// 山札を通さずに1枚手札に入れる（cardDrawn を出す）
     fn give_card(&mut self, pid: &str, card_type: String) {
+        let cid = self.add_to_hand(pid, card_type);
+        self.events.push(GameEvent::CardDrawn {
+            player_id: pid.into(),
+            card_ids: vec![cid],
+        });
+    }
+
+    /// 新しいカードIDを振って手札に入れる（イベントは出さない）。カードIDを返す
+    fn add_to_hand(&mut self, pid: &str, card_type: String) -> String {
         self.next_card_seq += 1;
         let cid = format!("c{:02}", self.next_card_seq);
         self.players.get_mut(pid).unwrap().hand.push(HandCard {
             card_id: cid.clone(),
             card_type,
         });
-        self.events.push(GameEvent::CardDrawn {
-            player_id: pid.into(),
-            card_ids: vec![cid],
-        });
+        cid
+    }
+
+    /// 排出率どおりに1種類を引き当てる。from 以上のレアリティの割合を boost 倍にして、全体を100%に直す（JS の dropRates・sampleType）
+    fn sample_boosted_type(&mut self, from: &str, boost: f64) -> Option<String> {
+        let rarities = self.config.rarities.as_ref()?;
+        let order = self.chain_order();
+        let from_idx = order.iter().position(|x| x == from);
+        let factor = |id: &str| -> f64 {
+            match (order.iter().position(|x| x == id), from_idx) {
+                (Some(i), Some(f)) if i >= f => boost,
+                _ => 1.0,
+            }
+        };
+        let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+        for d in self.config.cards.values() {
+            if let Some(r) = &d.rarity {
+                *sums.entry(r.clone()).or_insert(0.0) += d.weight.unwrap_or(1.0);
+            }
+        }
+        let total: f64 = rarities
+            .iter()
+            .filter(|(id, _)| sums.get(*id).copied().unwrap_or(0.0) > 0.0)
+            .map(|(id, r)| r.drop_rate.unwrap_or(0.0) * factor(id))
+            .sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let entries: Vec<(String, f64)> = self
+            .config
+            .cards
+            .iter()
+            .filter_map(|(k, d)| {
+                let r = d.rarity.as_ref()?;
+                let sum = sums.get(r).copied().unwrap_or(0.0);
+                let rate = rarities.get(r.as_str())?.drop_rate.unwrap_or(0.0);
+                let v = if sum > 0.0 {
+                    ((rate * factor(r) / total) * 100.0 * d.weight.unwrap_or(1.0)) / sum
+                } else {
+                    0.0
+                };
+                (v > 0.0).then(|| (k.clone(), v))
+            })
+            .collect();
+        let all: f64 = entries.iter().map(|(_, v)| v).sum();
+        let mut x = self.rng.next_f64() * all;
+        for (t, v) in &entries {
+            x -= v;
+            if x < 0.0 {
+                return Some(t.clone());
+            }
+        }
+        entries.last().map(|(t, _)| t.clone())
+    }
+
+    /// 運命の祈り・幸運の加護で、山札からではなく引き当てるなら、そのカードの種類（JS の drawCards の先頭と同じ順で乱数を使う）
+    fn lucky_draw(&mut self, pid: &str) -> Option<String> {
+        self.config.rarities.as_ref()?;
+        if let Some(l) = self.players[pid].luck.clone() {
+            let t = self.sample_boosted_type(&l.from, l.boost);
+            let p = self.players.get_mut(pid).unwrap();
+            let left = l.draws - 1;
+            p.luck = if left <= 0 {
+                None
+            } else {
+                Some(LuckState { draws: left, ..l })
+            };
+            return t;
+        }
+        if let Some(l) = self.players[pid].perm_luck.clone() {
+            if self.rng.next_f64() < l.chance {
+                return self.sample_boosted_type(&l.from, l.boost);
+            }
+        }
+        None
     }
 
     /// 戦いのダメージ：攻撃力 ＋ 属性が強ければ elementBonus（JS の fightDamage。ステージの倍率は stage_boost で、この値に掛ける）
