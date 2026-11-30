@@ -3,6 +3,7 @@
 // sessionStorage はタブごとなので、別のタブでは引き継がない。
 import { sendOnlineAction } from './onlineClient';
 import type { GameState } from './types';
+import { judgeResume } from './onlineRules';
 import { loadIdentity, rankedApi, type RankedStatus } from './rankedClient';
 
 const KEY = 'cf2_online_room';
@@ -49,18 +50,11 @@ export function loadOnlineRoom(): SavedOnlineRoom | null {
 export async function findResumableRoom(serverUrl: string): Promise<(SavedOnlineRoom & { state: GameState }) | null> {
   const saved = loadOnlineRoom();
   if (!saved || saved.serverUrl !== serverUrl || saved.ranked) return null;
-  try {
-    const r = await sendOnlineAction(saved.token, 'getState', [], serverUrl || undefined);
-    if (!r.state || r.state.phase === 'gameOver') {
-      clearOnlineRoom();
-      return null;
-    }
-    return { ...saved, state: r.state };
-  } catch {
-    // 鍵が古い（サーバーを起動し直した・部屋が消えた）
-    clearOnlineRoom();
-    return null;
-  }
+  // 通信の失敗（回線の一時的な切れ・サーバーの不調）では記録を消さない。サーバーがはっきり断った（403 など）・試合が終わっているときだけ消す
+  const v = await judgeResume<GameState>(() => sendOnlineAction(saved.token, 'getState', [], serverUrl || undefined));
+  if (v.kind === 'alive') return { ...saved, state: v.state };
+  if (v.kind === 'gone') clearOnlineRoom();
+  return null;
 }
 
 /** 覚えているランクマッチの試合がまだ続いていれば、待合室と同じ形の知らせを返す。終わっていたら忘れて null。
@@ -68,12 +62,15 @@ export async function findResumableRoom(serverUrl: string): Promise<(SavedOnline
 export async function findResumableRanked(serverUrl: string, name: string): Promise<Extract<RankedStatus, { state: 'matched' }> | null> {
   const saved = loadOnlineRoom();
   if (!saved?.ranked || saved.serverUrl !== serverUrl || !loadIdentity(serverUrl || undefined)) return null;
+  let st: RankedStatus;
   try {
-    const st = await rankedApi.status(serverUrl || undefined, name);
-    if (st.state === 'matched' && !st.finished && st.token === saved.token) return st;
+    st = await rankedApi.status(serverUrl || undefined, name);
   } catch {
-    // つながらない
+    // つながらない（通信の失敗）：記録は残して、読み直したときにまた試す
+    return null;
   }
+  if (st.state === 'matched' && !st.finished && st.token === saved.token) return st;
+  // サーバーが「もう試合はない」と返したときだけ忘れる
   clearOnlineRoom();
   return null;
 }

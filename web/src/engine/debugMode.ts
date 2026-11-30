@@ -11,7 +11,9 @@ export function readDebugParams(search: string): DebugParams {
   const d = p.get('debug');
   const raw = p.get('seed');
   const n = raw !== null && /^-?\d{1,10}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
-  return { debug: d === '1' || d === 'true', seed: Number.isSafeInteger(n) ? n >>> 0 : null };
+  const debug = d === '1' || d === 'true';
+  // ?seed= は ?debug=1 のときだけ効く（debug なしの URL で山札の順番を固定できないように）
+  return { debug, seed: debug && Number.isSafeInteger(n) ? n >>> 0 : null };
 }
 
 /** 「infantry, fireball 2」「infantry×3」のような並びを、カード種類の配列にする。知らない種類は unknown に入れる */

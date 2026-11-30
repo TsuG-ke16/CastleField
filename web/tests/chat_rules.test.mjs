@@ -28,3 +28,10 @@ test('CPU の返事：文字に合うスタンプを選び、どれも data/stam
     for (const id of cpuReplyStamps(t)) assert.ok(ids.has(id), `${t} → ${id}`);
   }
 });
+
+test('CPU の返事：hi は単語として入っているときだけ（this・chicken の途中には反応しない）', () => {
+  assert.deepEqual(cpuReplyStamps('hi!'), ['hello']);
+  assert.deepEqual(cpuReplyStamps('Oh, hi there'), ['hello']);
+  assert.deepEqual(cpuReplyStamps('this is it'), ['think', 'smug', 'go']);
+  assert.deepEqual(cpuReplyStamps('chicken'), ['think', 'smug', 'go']);
+});

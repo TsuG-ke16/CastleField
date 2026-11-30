@@ -69,19 +69,33 @@ export async function joinOnlineRoom(
   return (await res.json()) as JoinRoomResponse;
 }
 
+export interface SendActionResponse {
+  result: ActionResult;
+  state?: GameState;
+  seq?: number;
+  playable?: PlayableEntry[];
+  upgrades?: UpgradeAvailability;
+  /** 部屋・席の確かめで断られたとき（403 など）は、result ではなく最上位に入る */
+  ok?: boolean;
+  reason?: string;
+  httpStatus?: number;
+}
+
 export async function sendOnlineAction(
   token: string,
   method: string,
   args: unknown[] = [],
   serverUrl?: string
-): Promise<{ result: ActionResult; state?: GameState; seq?: number; playable?: PlayableEntry[]; upgrades?: UpgradeAvailability }> {
+): Promise<SendActionResponse> {
   const base = normalizeBaseUrl(serverUrl);
   const res = await fetch(`${base}/api/action`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token, method, args }),
   });
-  return (await res.json()) as { result: ActionResult; state?: GameState; seq?: number; playable?: PlayableEntry[]; upgrades?: UpgradeAvailability };
+  const json = (await res.json()) as SendActionResponse;
+  // 403（知らない鍵）などと、通信の失敗を見分けられるように HTTP の状態も添える
+  return { ...json, httpStatus: res.status };
 }
 
 export class OnlineRoomSocket {

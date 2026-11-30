@@ -37,12 +37,16 @@ export function FriendInviteToast() {
     return () => window.clearInterval(t);
   }, [inBattle, poll]);
 
-  // 期限が来たら消す
+  // 期限が来たら消す。期限はサーバーの時計で決まるので、端末の時計（Date.now）とは比べない。
+  // 招待が届いた（初めて見えた）ときから、サーバーが決めた有効な長さ（expiresAt − at）だけ数える。
+  // 同じ招待を読み直しても数え直さない（inviteId が同じあいだは動かさない）
+  const inviteId = invite?.inviteId;
+  const ttlMs = invite ? Math.max(0, invite.expiresAt - invite.at) : 0;
   useEffect(() => {
-    if (!invite) return;
-    const t = window.setTimeout(() => setInvite(null), Math.max(0, invite.expiresAt - Date.now()));
+    if (!inviteId) return;
+    const t = window.setTimeout(() => setInvite(null), ttlMs);
     return () => window.clearTimeout(t);
-  }, [invite]);
+  }, [inviteId, ttlMs]);
 
   useEffect(() => {
     if (!note) return;

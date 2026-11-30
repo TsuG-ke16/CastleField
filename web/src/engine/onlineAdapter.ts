@@ -1,4 +1,5 @@
 import type { GameEngineAdapter } from './adapter';
+import { judgePlayable, readActionResult } from './onlineRules';
 import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type UpgradeAvailability } from './onlineClient';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
@@ -164,16 +165,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   canPlayCard(cardId: string, target?: PlayTarget): ActionResult {
     const known = this.playable?.get(cardId);
     if (known) {
-      if (!known.ok) return { ok: false, reason: known.reason || '出せません' };
-      if (target) {
-        const t = target as Record<string, unknown>;
-        const hit = known.targets.some((x) => {
-          const keys = new Set([...Object.keys(x), ...Object.keys(t).filter((k) => t[k] !== undefined)]);
-          return [...keys].every((k) => x[k] === t[k]);
-        });
-        return hit ? { ok: true } : { ok: false, reason: 'そこには出せません' };
-      }
-      return known.targets.length > 1 ? { ok: true, needsTarget: true } : { ok: true };
+      return judgePlayable(known, target);
     }
     // サーバーが playable を送らない（古いサーバー）ときだけ、画面で推測する
     const st = this.cachedState;
@@ -252,10 +244,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
           this.emitState(resp.state);
         }
         // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
-        const top = resp as unknown as { ok?: boolean; reason?: string };
-        const r = resp.result as { ok?: boolean; reason?: string } | undefined;
-        if (r && r.ok === false) this.onRejected?.(r.reason || 'できませんでした');
-        else if (!r && top.ok === false) this.onRejected?.(top.reason || 'できませんでした');
+        const r = readActionResult(resp);
+        if (!r.ok) this.onRejected?.(r.reason || 'できませんでした');
       })
       .catch(() => {
         // 回線が切れた：盤面はつなぎ直したときに届く
@@ -323,8 +313,17 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   /** 合言葉の部屋の「もう1回」。全員が押すと、サーバーが同じ部屋・同じ席で新しい試合を始める */
-  rematch(): ActionResult {
-    return this.fire('rematch', []);
+  async rematch(): Promise<{ ok: boolean; reason?: string; left?: boolean }> {
+    try {
+      const resp = await sendOnlineAction(this.token, 'rematch', [], this.serverUrl);
+      if (resp.state) {
+        this.setPlayable(resp.playable, resp.upgrades);
+        this.emitState(resp.state);
+      }
+      return readActionResult(resp);
+    } catch {
+      return { ok: false, reason: 'つながりませんでした。もう一度押してください' };
+    }
   }
 
   sendStamp(stampId: string): void {
@@ -334,8 +333,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   /** 文字のチャット。断られたとき（長すぎる・つづけて送った）は理由を返す */
   async sendChat(text: string): Promise<{ ok: boolean; reason?: string }> {
     try {
-      const r = await sendOnlineAction(this.token, 'chat', [{ text }], this.serverUrl);
-      return (r.result as { ok: boolean; reason?: string }) ?? { ok: false, reason: '送れませんでした' };
+      const r = readActionResult(await sendOnlineAction(this.token, 'chat', [{ text }], this.serverUrl));
+      return r.ok ? { ok: true } : { ok: false, reason: r.reason || '送れませんでした' };
     } catch {
       return { ok: false, reason: '送れませんでした' };
     }

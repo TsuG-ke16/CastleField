@@ -1,12 +1,13 @@
 // メニューの「フレンド」。サーバー側（docs/v2-redesign/09-friends.md）の API を画面にしたもの。
-// 招待・観戦・オンライン状態はまだない（サーバーにもない）。
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+// フレンドの一覧・申請・ブロックに加えて、オンライン状態（オンライン・対戦中）と、対戦の招待（招く／届いた招待は FriendInviteToast）がある。観戦はまだない。
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { FramedAvatar } from '../components/ui/FramedAvatar';
 import { rankedApi } from '../engine/rankedClient';
 import {
+  FRIEND_LIMITS,
   formatFriendCode,
   friendsApi,
   normalizeFriendCode,
@@ -132,8 +133,12 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
   // 解除・ブロックは2回押して確かめる（押しまちがいで消さないように）
   const [confirm, setConfirm] = useState<{ id: string; action: 'remove' | 'block' } | null>(null);
 
+  // 20秒ごとの読み直しと、操作のあとの読み直しが重なっても、あとから始めた方だけ画面に反映する（古い一覧で上書きしない）
+  const refreshSeq = useRef(0);
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     const r = await friendsApi.list(onlineServerUrl, playerName);
+    if (seq !== refreshSeq.current) return r.ok;
     if (r.ok) {
       setList({ friends: r.friends, incoming: r.incoming, outgoing: r.outgoing, blocked: r.blocked });
       setFriendRequestCount(r.incoming.length);
@@ -183,7 +188,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
       setNote(r.reason);
       return;
     }
-    prepareFriendRoom(r.passphrase, `${e.name} さんを招待しました（2分間有効）。`);
+    prepareFriendRoom(r.passphrase, `${e.name} さんを招待しました（${Math.round(FRIEND_LIMITS.inviteTtlMs / 60_000)}分間有効）。`);
   };
 
   /** 操作して、成功したら一覧（と検索結果）を読み直す */
@@ -255,7 +260,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
       {!loading && myCode && (
         <>
           <span className={`${styles.headerPill} tabular`} style={{ marginLeft: 'auto' }}>
-            {list.friends.length}/50人
+            {list.friends.length}/{FRIEND_LIMITS.maxFriends}人
           </span>
           <GameButton
             size="sm"
@@ -447,7 +452,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
 
       {list.outgoing.length > 0 && (
         <>
-          <div className={styles.sectionPill}>送った申請（{list.outgoing.length}/20）</div>
+          <div className={styles.sectionPill}>送った申請（{list.outgoing.length}/{FRIEND_LIMITS.maxOutgoing}）</div>
           <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {list.outgoing.map((e) => (
               <Row key={e.userId} who={e} sub="返事を待っています">

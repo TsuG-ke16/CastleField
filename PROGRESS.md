@@ -1,6 +1,6 @@
 # 進捗メモ（自動で作業を続けるときの記録）
 
-ブランチ：`claude/epic-feynman-6hph80`（main には直接コミットしない）。PR はまだ作っていない。
+ブランチ：`claude/laughing-johnson-pkfigb`（main には直接コミットしない）。PR #259 に出している（相手の承認を受けてからマージする）。
 
 ## 終わったこと（このブランチ）
 
@@ -45,12 +45,12 @@
 
 ## CI
 
-- 2026-11-29：main の最新（#258）は Rust・Web とも成功。このブランチは `claude/...` なので CI が走らない（`feature/**` と PR だけ）。区切りごとに CI と同じ手順を手元で回す
+- 2026-11-29：main の最新（#258）は Rust・Web とも成功。PR #259 は PR の CI が走る。ブランチだけのときは `claude/...` だと走らない（`feature/**` と PR だけ）ので、区切りごとに CI と同じ手順を手元で回す
 - 手元で回す手順：core のテスト・wasm のビルド（`rustup target add wasm32-unknown-unknown` が要る）・parity 2本・server のテスト・clippy（`-D warnings`）・web のビルド・`web/tests/*.test.mjs`・SVG などの禁止パターン・`node --test`（旧版）。「対戦中」のコミットの前に全部通った
 
 ## 今やっていること
 
-- 次の未実装・不具合を探す
+- PR #259 のレビュー指摘（デバッグ試合の記録・`?seed=` の限定・「もう1回」の戻し・再接続の記録・コイントスの補正・招待の期限・上限の直書き・チャットの `hi`・フレンド一覧の上書きなど）を直した。新しいテストは `web/tests/online_rules.test.mjs`・`friends_client.test.mjs`・`gacha_rust_parity.test.mjs`（`web/tests/*.test.mjs` は Node 22.18 以上が要る。`web/package.json` の `engines`）
 
 ## 次にやること（候補）
 
@@ -60,6 +60,11 @@
 4. ドキュメント整備
 
 ## 判断したこと（理由つき）
+
+- デバッグ（`?debug=1`）で動かした試合は、戦績・履歴・報酬・ミッションに入れない：城HPや手札を変えた試合で報酬が取れてしまうため。`?seed=` は `?debug=1` のときだけ効く
+- 再接続の記録は、サーバーがはっきり断った（403・404 など）か試合が終わったときだけ消す：回線の一時的な切れで消すと、読み直しても元の席に戻れなくなるため
+- ガチャの端末版（`gachaRules.ts`）は、候補が1つ以下のとき乱数を使わない（Rust の `next_usize` と同じ）：使うと以後の抽選が Rust とずれていた（固定の見本との比較で見つかった）
+- フレンドの上限（50・20）と招待の有効時間（2分）は `friendCode.ts` の `FRIEND_LIMITS` 1か所にまとめた：サーバーの返事に入っていないため。`friends_client.test.mjs` が `friends.rs` の値と同じか確かめる
 
 - `server_tests` が半分の確率で落ちていた（コイントスで CPU が先攻になり、CPU の攻撃で人が防御を選ぶ場面になる）。サーバーは正しく動いているので、テストの方を「防御なら passDefense してから endTurn」に直した
 
