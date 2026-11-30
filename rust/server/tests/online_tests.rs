@@ -993,3 +993,73 @@ async fn leaving_a_room_is_final_and_the_passphrase_gives_a_new_room() {
     assert_eq!(jc["started"], false, "新しい部屋");
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn account_apis_are_rate_limited_per_ip_but_games_are_not() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let db = std::env::temp_dir().join(format!("cf_online_rl_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let from = |ip: [u8; 4], uri: &str, body: Value| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 40000))));
+        req
+    };
+    // ゲストを作る（認証系）は、同じ IP から1分に30回まで
+    for i in 0..30 {
+        let res = app
+            .clone()
+            .oneshot(from(
+                [198, 51, 100, 1],
+                "/api/account/guest",
+                json!({ "name": format!("g{i}") }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 1],
+            "/api/account/guest",
+            json!({ "name": "x" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(res.headers().get("retry-after").is_some());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["reason"], "操作が多すぎます。少し待ってください");
+    // 別の IP は別に数える
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 2],
+            "/api/account/guest",
+            json!({ "name": "y" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    // 対戦の操作は数えない
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 1],
+            "/api/join",
+            join_body("rl-room", "A", None, false),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = std::fs::remove_file(&db);
+}
