@@ -259,3 +259,7 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - サーバーで「そのカードは手札にありません」にそろえる（`hide_other_hands`）。コアの文は、ひとりで遊ぶ・同じ端末（JS の Game.js と同じ）のために変えない
 - 合成・捨てる・防御は、もともと自分の手札だけを見て同じ文を返す
 - テスト：`tests/online_tests.rs` の `playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card`（直す前は落ちることを確かめた）
+
+## 1人だけの部屋では `start` を断る
+
+前は、合言葉の部屋に1人だけのとき `/api/action` の `start` を送ると、相手のいないまま試合が始まり、2人目が入ったときの開始の処理（盤面を全員に送る・装備を知らせる）も飛ばされていた（今の画面は `start` を送らない）。2人そろっていなければ「対戦相手を待っています」で断る。テスト：`tests/online_tests.rs` の `start_waits_for_the_second_player`
