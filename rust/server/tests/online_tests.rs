@@ -1063,3 +1063,79 @@ async fn account_apis_are_rate_limited_per_ip_but_games_are_not() {
     assert_eq!(res.status(), StatusCode::OK);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn metrics_are_only_for_localhost_without_a_token() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let db = std::env::temp_dir().join(format!("cf_online_metrics_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let get = |ip: [u8; 4]| {
+        let mut req = Request::builder()
+            .uri("/metrics")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 40000))));
+        req
+    };
+    let res = app.clone().oneshot(get([127, 0, 0, 1])).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(body.contains("castlefield_rooms"), "{body}");
+    assert!(body.contains("castlefield_ranked_queue"), "{body}");
+    let res = app.clone().oneshot(get([203, 0, 113, 9])).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN, "外からは読めない");
+    let no_ip = Request::builder()
+        .uri("/metrics")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(no_ip).await.unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "相手が分からないときも読めない"
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+#[test]
+fn metrics_token_and_proxy_rules() {
+    use axum::extract::ConnectInfo;
+    use castlefield_server::metrics_allowed;
+    use std::net::SocketAddr;
+    let req = |auth: Option<&str>, fwd: bool| {
+        let mut b = Request::builder().uri("/metrics");
+        if let Some(a) = auth {
+            b = b.header("authorization", a);
+        }
+        if fwd {
+            b = b.header("x-forwarded-for", "203.0.113.7");
+        }
+        let mut r = b.body(Body::empty()).unwrap();
+        r.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        r
+    };
+    assert!(metrics_allowed(
+        &req(Some("Bearer s3cret"), false),
+        Some("s3cret"),
+        false
+    ));
+    assert!(!metrics_allowed(
+        &req(Some("Bearer wrong!"), false),
+        Some("s3cret"),
+        false
+    ));
+    assert!(
+        !metrics_allowed(&req(None, false), Some("s3cret"), false),
+        "鍵があれば localhost でも要る"
+    );
+    assert!(metrics_allowed(&req(None, true), None, false));
+    assert!(
+        !metrics_allowed(&req(None, true), None, true),
+        "プロキシの後ろでは外から来たもの"
+    );
+}

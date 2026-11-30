@@ -974,10 +974,75 @@ async fn readyz(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     (status, Json(json!({ "ok": db_ok })))
 }
 
-async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let rooms_count = state.rooms.read().map(|r| r.len()).unwrap_or(0);
+/// `/metrics` を読んでよいか（docs/accounts.md「運用」：`CF_METRICS_TOKEN` があれば `Authorization: Bearer`、なければ同じ端末（localhost）からだけ）。
+/// プロキシの後ろ（`CF_TRUST_PROXY=1`）で X-Forwarded-For が付いた要求は、外から来たものとして扱う（プロキシは localhost からつなぐため）
+pub fn metrics_allowed(
+    req: &axum::extract::Request,
+    token: Option<&str>,
+    trust_proxy: bool,
+) -> bool {
+    if let Some(t) = token.filter(|t| !t.is_empty()) {
+        let want = format!("Bearer {t}");
+        let got = req
+            .headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        // 長さと中身を、途中で抜けずに比べる
+        return got.len() == want.len()
+            && got
+                .bytes()
+                .zip(want.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0;
+    }
+    if trust_proxy && req.headers().contains_key("x-forwarded-for") {
+        return false;
+    }
+    req.extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|c| c.0.ip().is_loopback())
+}
+
+async fn metrics(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    let token = std::env::var("CF_METRICS_TOKEN").ok();
+    if !metrics_allowed(&req, token.as_deref(), state.trust_proxy) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "reason": "許可されていません" })),
+        )
+            .into_response();
+    }
+    let rooms: Vec<Arc<Mutex<Room>>> = state.rooms.read().unwrap().values().cloned().collect();
+    let connections: u32 = rooms
+        .iter()
+        .map(|r| {
+            r.lock()
+                .map(|r| r.connections.values().sum::<u32>())
+                .unwrap_or(0)
+        })
+        .sum();
     let reqs = state.requests_total.load(Ordering::Relaxed);
-    format!("castlefield_rooms {rooms_count}\ncastlefield_requests_total {reqs}\n")
+    let queue = state.matchmaker.lock().map(|m| m.queue.len()).unwrap_or(0);
+    let uptime = state.started_at.elapsed().as_secs();
+    let body = format!(
+        "castlefield_rooms {}\ncastlefield_connections {connections}\ncastlefield_ranked_queue {queue}\ncastlefield_requests_total {reqs}\ncastlefield_uptime_seconds {uptime}\n",
+        rooms.len()
+    );
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]

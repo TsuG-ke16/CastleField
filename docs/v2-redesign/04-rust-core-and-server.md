@@ -296,3 +296,7 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - 認証系（ゲストを作る `/api/account/guest`・引き継ぎコードを作る／使う `/api/account/transferCode`・`/api/account/redeem`）は1分に30回、そのほかは240回。超えたら 429 `{ ok: false, reason: "操作が多すぎます。少し待ってください", retryAfterSec }` と `Retry-After`
 - IP は、つないできた相手のアドレス（`main.rs` が `into_make_service_with_connect_info` で渡す）。`CF_TRUST_PROXY=1` のときだけ `X-Forwarded-For` の先頭を信じる。IP が分からないときは数えない。メモリだけで、IP は保存しない
 - テスト：`ratelimit.rs` の中（数え方・数えない道・プロキシ）、`tests/online_tests.rs` の `account_apis_are_rate_limited_per_ip_but_games_are_not`
+
+## `/metrics` を読める人（docs/accounts.md「運用」）
+
+前は誰でも読めた。`CF_METRICS_TOKEN` があれば `Authorization: Bearer <token>` が要り、なければ同じ端末（localhost）からだけ読める（旧 Node 版と同じ）。`CF_TRUST_PROXY=1` で `X-Forwarded-For` が付いた要求は外から来たものとして断る（旧版はプロキシ経由だと誰でも読めた）。相手が分からないときも断る。出す数値に `castlefield_connections`・`castlefield_ranked_queue`・`castlefield_uptime_seconds` を足した。テスト：`tests/online_tests.rs` の `metrics_are_only_for_localhost_without_a_token`・`metrics_token_and_proxy_rules`

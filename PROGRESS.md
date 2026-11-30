@@ -83,6 +83,7 @@
 | #295 | `feature/online-mulligan` | オンラインのマリガン（コアの mulliganStarted/mulliganDone・getState().mulligan を JS に合わせた・サーバーの `mulligan`・CPU・ランクの勝ちの申し出） |
 | #296 | `feature/online-leave` | 部屋を出る（`leave`）：戻れない・相手に `seatLeft`・もう1回は不可・同じ合言葉で新しい部屋・ランクは降参と同じ |
 | #297 | `feature/ip-rate-limit` | IP ごとの回数の制限（アカウント系の API：認証系30回/分・そのほか240回/分。429 と Retry-After。対戦の操作は数えない） |
+| （PR なし） | `fix/metrics-access` | `/metrics` はトークンか localhost からだけ。プロキシ経由は外として断る。push 済み・PR はまだ作っていない |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
