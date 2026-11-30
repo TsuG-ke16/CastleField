@@ -60,7 +60,8 @@
 | #271 | `feature/rust-server-cpu-level` | Rust サーバー：CPU と遊ぶ部屋で強さ（cpuLevel）を選べる |
 | #272 | `docs/progress-and-stale-notes` | 進捗メモと古い記述の整理 |
 | #273 | `feature/friends-name-index` | フレンドの名前検索をメモリの索引に（5000件の打ち切りをなくした） |
-| （このPR） | `feature/profile-privacy` | プロフィールを見る API と公開設定（public / friends / private）。ランキングの匿名 |
+| #274 | `feature/profile-privacy` | プロフィールを見る API と公開設定（public / friends / private）。ランキングの匿名 |
+| （このPR） | `feature/gacha-pool-filters` | サーバーのガチャの景品を includePriced・world で絞る |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
 
@@ -102,7 +103,7 @@
 - Rust と JS：通常モードは、決まった手（`js_vs_rust_stepwise`）でも CPU 同士（`js_vs_rust_cpu`）でも一致するようになった（凍結の `changesSoldier`・護衛も済み）
 - Rust にないモード：クラシック・4陣営・3人以上（広場）・チーム戦。どれも大きいので、v2 でそのモードを遊ぶと決めてから
 - プロフィール：サーバーの API はできた。画面（プロフィールを見る・公開設定）は UI 担当。対戦履歴・使用デッキはサーバーに記録がないので出せない（記録するかは要確認）
-- ガチャ：`includePriced`・`world` をまだ見ていない（今の shop.json では結果は同じ）
+- ガチャ：サーバーは `includePriced`・`world` を見るようになった。端末のガチャ（`gachaRules.ts`）は UI 担当
 
 ## 判断したこと（そのあと）
 
