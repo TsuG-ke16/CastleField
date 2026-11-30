@@ -943,7 +943,24 @@ pub async fn api_ranked_claim_idle(
     }
     // 待たされている側＝今動くべき人（手番か防御）でない人
     let st = state_to_value(&room.game.get_state(None));
-    let acting = if st["phase"] == "defend" {
+    let acting = if st["phase"] == "mulligan" {
+        // マリガン：まだ選んでいない人。自分がまだなら、先に選んでもらう
+        let pending: Vec<String> = st["mulligan"]["pending"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if pending.iter().any(|p| p == &seat) {
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "先に最初の手札を選んでください" })),
+            );
+        }
+        pending.into_iter().next().unwrap_or_default()
+    } else if st["phase"] == "defend" {
         st["defense"]["defenderId"]
             .as_str()
             .unwrap_or("")

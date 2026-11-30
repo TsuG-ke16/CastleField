@@ -404,8 +404,17 @@ impl Room {
 
     /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
     pub fn run_cpus(&mut self) {
+        // マリガン：CPU の席は、まだ選んでいなければすぐ選ぶ（兵士のない手札なら全部戻す。JS の mulliganChoice）
+        if self.game.phase() == "mulligan" {
+            for seat in self.cpu_seats.clone() {
+                let ids = castlefield_core::ai::mulligan_choice(&self.game, &seat);
+                let _ = self.game.mulligan(&seat, &ids);
+                let evs = self.game.drain_events();
+                self.push_events(evs);
+            }
+        }
         for _ in 0..8 {
-            if self.game.phase() == "gameOver" {
+            if self.game.phase() == "gameOver" || self.game.phase() == "mulligan" {
                 break;
             }
             // 攻撃を受けて防御を選ぶのが CPU なら、その CPU を動かす（CPU は防御しないで受ける）
@@ -643,8 +652,8 @@ pub fn load_config_from_dir(data_dir: &Path) -> Result<(GameConfig, Vec<ShopItem
     let read = |f: &str| fs::read_to_string(data_dir.join(f)).map_err(|e| format!("{f}: {e}"));
     let cards = parse_map_str(&read("cards.json")?, CardDef::from_json)?;
     let rules_json = parse_json(&read("rules.json")?)?;
-    let mut rules = RulesDef::from_json(&rules_json);
-    rules.mulligan = false;
+    // マリガン（CLAUDE.md「コイントス・後攻の補正・マリガン」）は rules.json のまま。オンラインは method の mulligan で選ぶ
+    let rules = RulesDef::from_json(&rules_json);
     let monsters = parse_map_str(&read("monsters.json")?, MonsterDef::from_json)?;
     let upgrades = parse_map_str(&read("upgrades.json")?, UpgradeDef::from_json)?;
     let castles = parse_map_str(&read("castles.json")?, CastleDef::from_json)?;
@@ -1391,6 +1400,24 @@ async fn api_action(
             let evs = room.game.drain_events();
             room.push_events(evs);
             action_to_value(r)
+        }
+        // マリガン（最初の手札の引き直し）：自分の席だけ。自分の番でなくても送れる。
+        // args は [cardIds]（CLAUDE.md）か、画面の [playerId, cardIds]（playerId は見ない。いつも自分の席）
+        "mulligan" => {
+            let ids: Option<Vec<String>> = req.args.iter().find_map(|v| v.as_array()).map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
+            match ids {
+                Some(ids) if ids.len() <= 16 => {
+                    let r = room.game.mulligan(&seat_id, &ids);
+                    let evs = room.game.drain_events();
+                    room.push_events(evs);
+                    action_to_value(r)
+                }
+                _ => json!({ "ok": false, "reason": "引き直すカードのIDを配列で渡してください" }),
+            }
         }
         "surrender" => {
             let r = room.game.surrender(&seat_id);
@@ -2227,6 +2254,8 @@ mod gacha_state_tests {
         );
         cfg.rules.deck_mode = "own".into();
         cfg.rules.defense_reaction = true;
+        // このテストは防御だけを見る（マリガンは別のテスト）
+        cfg.rules.mulligan = false;
         if let Some(setup) = cfg.setup.as_mut() {
             setup.first_player = Some("p1".into());
             setup.decks = Some(vec!["allFire".into(), "allReflect".into()]);
