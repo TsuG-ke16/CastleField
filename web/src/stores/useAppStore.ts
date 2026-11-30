@@ -1,3 +1,5 @@
+import { gachaPool, parseGachaRules, rollMany, shopPrice } from '../engine/gachaRules';
+import { clearOnlineRoom } from '../engine/onlineResume';
 import { create } from 'zustand';
 import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } from '../engine/types';
 import { loadAllGameData } from '../engine/dataLoader';
@@ -236,6 +238,9 @@ interface AppStoreState {
   /** お財布の操作の結果の知らせ（失敗の理由・上限など）。画面が出して消す */
   walletMessage: string | null;
   rankedTicket: RankedTicket | null;
+  /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
+  casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState } | null;
+  resumeCasualBattle: (r: { token: string; playerId: 'p1' | 'p2'; passphrase: string; state: GameState }) => void;
   rankedSummary: RankedSummary | null;
   /** ホームに戻ったら、ランクマッチの待合室を開く */
   rankedLobbyRequested: boolean;
@@ -252,6 +257,14 @@ interface AppStoreState {
   setAvatarCardType: (cardType: string) => void;
   setEngineMode: (engineMode: EngineMode) => void;
   setOnlinePassphrase: (passphrase: string) => void;
+  /** 招待された部屋（URL の ?room= かフレンドの招待）。バトルのタブに「準備OK」の帯を出す */
+  invitedRoom: { passphrase: string; label: string } | null;
+  /** 届いているフレンド申請の数（招待の通知が15秒ごとに読む。メニューのバッジ） */
+  friendRequestCount: number;
+  setFriendRequestCount: (n: number) => void;
+  setInvitedRoom: (room: { passphrase: string; label: string } | null) => void;
+  /** 合言葉対戦の準備をしてバトルのタブへ（フレンドの招待で使う） */
+  prepareFriendRoom: (passphrase: string, label: string) => void;
   setOnlineServerUrl: (url: string) => void;
   setSelectedDeckId: (deckId: string) => void;
   setSelectedStageId: (stageId: string) => void;
@@ -324,6 +337,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     avatarCardType: initial.avatarCardType ?? 'infantry',
     engineMode: initial.engineMode ?? 'rust-wasm',
     onlinePassphrase: '',
+    invitedRoom: null,
+    friendRequestCount: 0,
     onlineServerUrl: '',
     selectedDeckId: initial.selectedDeckId ?? 'costBalance',
     selectedStageId: initial.selectedStageId ?? 'meadow',
@@ -370,6 +385,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
     rankedTicket: null,
+    casualResume: null,
     rankedSummary: null,
     rankedLobbyRequested: false,
     data: null,
@@ -447,6 +463,12 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       savePatch({ engineMode });
     },
     setOnlinePassphrase: (onlinePassphrase) => set({ onlinePassphrase }),
+    setInvitedRoom: (invitedRoom) => set({ invitedRoom }),
+    setFriendRequestCount: (friendRequestCount) => set({ friendRequestCount }),
+    prepareFriendRoom: (passphrase, label) => {
+      soundManager.play('tap');
+      set({ playMode: 'casual', onlinePassphrase: passphrase, invitedRoom: { passphrase, label }, tab: 'battle' });
+    },
     setOnlineServerUrl: (onlineServerUrl) => set({ onlineServerUrl }),
     setSelectedDeckId: (selectedDeckId) => {
       soundManager.play('tap');
@@ -560,62 +582,45 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       soundManager.play('deploy');
       set({ rankedTicket: ticket, playMode: 'ranked', inBattle: true });
     },
+    resumeCasualBattle: (r) => {
+      set({
+        playMode: 'casual',
+        onlinePassphrase: r.passphrase,
+        casualResume: { token: r.token, playerId: r.playerId, state: r.state },
+        inBattle: true,
+        tab: 'battle',
+      });
+    },
     setRankedSummary: (rankedSummary) => set({ rankedSummary }),
     setRankedLobbyRequested: (rankedLobbyRequested) => set({ rankedLobbyRequested }),
     exitBattle: () => {
       soundManager.play('tap');
-      set({ inBattle: false, tab: 'battle', rankedTicket: null });
+      // 自分から出たので、読み直してもその部屋にはつなぎ直さない
+      clearOnlineRoom();
+      set({ inBattle: false, tab: 'battle', rankedTicket: null, casualResume: null });
     },
 
     spendCoinsAndRollGacha: (count) => {
-      const cost = count === 10 ? 900 : 100;
       const { coins, pityCount, data, ownedSkins, gachaHistory, stats } = get();
-      if (coins < cost || !data) return null;
+      if (!data) return null;
+      // data/gacha.json の決まりで引く（サーバーの gacha.rs と同じ手順。web/src/engine/gachaRules.ts）
+      const rules = parseGachaRules(data.gacha);
+      const cost = count === 10 ? rules.costTen : rules.costSingle;
+      if (coins < cost) return null;
+      const pool = gachaPool(data.shop);
+      if (pool.length === 0) return null;
 
-      const rawItems = Array.isArray(data.shop)
-        ? data.shop
-        : Array.isArray(data.shop?.items)
-          ? data.shop.items
-          : Object.entries(data.shop?.items || {}).map(([id, v]) => ({ id, ...v }));
-      // ランク報酬（シーズン報酬だけでもらえる品）はガチャから出さない
-      const gachaItems = rawItems.filter((x) => !(x as { rankReward?: string | null }).rankReward);
-      const pool = gachaItems.length > 0 ? gachaItems : [
-        { id: 'unit_crimson', name: '紅蓮の兵', category: 'soldier', rarity: 'rare' },
-        { id: 'castle_crimson', name: '紅蓮の城', category: 'castle', rarity: 'epic' },
-        { id: 'castle_gold', name: '黄金の城', category: 'castle', rarity: 'legendary' },
-      ];
-
-      const results: GachaRecord[] = [];
-      let currentPity = pityCount;
+      const rolled = rollMany(rules, pool, Math.random, pityCount, count);
+      const currentPity = rolled.pity;
       const nextOwned = new Set(ownedSkins);
       let bonusPoints = 0;
-
-      for (let i = 0; i < count; i++) {
-        currentPity += 1;
-        const forceEpic = currentPity >= 40;
-        const forceRare = count === 10 && i === 9;
-        let candidates = pool;
-        if (forceEpic) {
-          const epics = pool.filter((x) => x.rarity === 'epic' || x.rarity === 'legendary');
-          if (epics.length) candidates = epics;
-          currentPity = 0;
-        } else if (forceRare) {
-          const rares = pool.filter((x) => x.rarity !== 'common');
-          if (rares.length) candidates = rares;
-        }
-        const picked = candidates[Math.floor(Math.random() * candidates.length)];
-        if (picked.rarity === 'epic' || picked.rarity === 'legendary') currentPity = 0;
+      const results: GachaRecord[] = rolled.items.map((picked) => {
+        const rarity = picked.rarity || 'common';
         const isNew = !nextOwned.has(picked.id);
         if (isNew) nextOwned.add(picked.id);
-        else bonusPoints += 25;
-
-        results.push({
-          id: picked.id,
-          name: picked.name,
-          rarity: picked.rarity || 'common',
-          isNew,
-        });
-      }
+        else bonusPoints += rules.duplicatePoints[rarity] ?? 0;
+        return { id: picked.id, name: picked.name || picked.id, rarity, isNew };
+      });
 
       soundManager.play('coin');
       savePatch({
@@ -650,9 +655,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       const { coins, points, ownedSkins, data } = get();
       if (ownedSkins.includes(itemId)) return false;
-      // 売り物でない品（ランク報酬・ガチャ限定。shop.json の price が null）は買えない
-      const shopItems = (data?.shop as { items?: Record<string, { price?: number | null }> } | undefined)?.items;
-      if (shopItems && !Array.isArray(shopItems) && shopItems[itemId]?.price === null) return false;
+      // 値段は画面から渡された数ではなく、サーバーと同じ決まりで決め直す（gachaRules.ts の shopPrice）。
+      // コインで買えない品（price が null）も、ポイントなら交換できる。ランク報酬はどちらでも手に入らない
+      const shopItems = (data?.shop as { items?: Record<string, { price?: number | null; rarity?: string; rankReward?: unknown }> } | undefined)?.items;
+      const item = shopItems && !Array.isArray(shopItems) ? shopItems[itemId] : undefined;
+      if (!item) return false;
+      const real = shopPrice(item, parseGachaRules(data?.gacha), usePoints);
+      if (real === null) return false;
+      price = real;
       if (usePoints) {
         if (points < price) return false;
         soundManager.play('coin');

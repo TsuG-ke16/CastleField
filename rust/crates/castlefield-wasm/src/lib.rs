@@ -195,7 +195,11 @@ pub extern "C" fn cf_drain_events(handle: i32) -> i32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_get_state(handle: i32, viewer_ptr: *const u8, viewer_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_get_state(
+    handle: i32,
+    viewer_ptr: *const u8,
+    viewer_len: usize,
+) -> i32 {
     let viewer = if viewer_len == 0 {
         None
     } else {
@@ -204,7 +208,9 @@ pub unsafe extern "C" fn cf_get_state(handle: i32, viewer_ptr: *const u8, viewer
             Err(code) => return code,
         }
     };
-    with_game(handle, |g| g.inner.get_state(viewer.as_deref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner.get_state(viewer.as_deref()).to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -221,9 +227,15 @@ pub unsafe extern "C" fn cf_can_play_card(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game(handle, |g| g.inner.can_play_card(&card_id, tgt.as_ref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner
+            .can_play_card(&card_id, tgt.as_ref())
+            .to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -251,9 +263,13 @@ pub unsafe extern "C" fn cf_play_card(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game_mut(handle, |g| g.inner.play_card(&card_id, tgt.as_ref()).to_json_string())
+    with_game_mut(handle, |g| {
+        g.inner.play_card(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -284,7 +300,11 @@ pub unsafe extern "C" fn cf_discard(handle: i32, ids_ptr: *const u8, ids_len: us
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_can_buy_upgrade(handle: i32, uid_ptr: *const u8, uid_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_can_buy_upgrade(
+    handle: i32,
+    uid_ptr: *const u8,
+    uid_len: usize,
+) -> i32 {
     let Ok(uid) = (unsafe { read_str(uid_ptr, uid_len) }) else {
         return -1;
     };
@@ -313,13 +333,21 @@ pub unsafe extern "C" fn cf_can_defend(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game(handle, |g| g.inner.can_defend(&card_id, tgt.as_ref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner.can_defend(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_get_defense_targets(handle: i32, card_ptr: *const u8, card_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_get_defense_targets(
+    handle: i32,
+    card_ptr: *const u8,
+    card_len: usize,
+) -> i32 {
     let Ok(card_id) = (unsafe { read_str(card_ptr, card_len) }) else {
         return -1;
     };
@@ -343,9 +371,13 @@ pub unsafe extern "C" fn cf_defend(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game_mut(handle, |g| g.inner.defend(&card_id, tgt.as_ref()).to_json_string())
+    with_game_mut(handle, |g| {
+        g.inner.defend(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]

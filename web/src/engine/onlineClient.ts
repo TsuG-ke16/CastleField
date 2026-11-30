@@ -1,7 +1,21 @@
 import type { ActionResult, GameEvent, GameState } from './types';
+import { loadIdentity } from './rankedClient';
+
+/** サーバーが state と一緒に送る、手札の各カードを今出せるか（rust/server の playable_for） */
+export interface PlayableEntry {
+  cardId: string;
+  ok: boolean;
+  reason?: string;
+  needsTarget?: boolean;
+  targets: Array<Record<string, string>>;
+}
+
+export type UpgradeAvailability = Record<string, { ok: boolean; reason?: string }>;
 
 export interface JoinRoomResponse {
   ok: boolean;
+  playable?: PlayableEntry[];
+  upgrades?: UpgradeAvailability;
   token?: string;
   playerId?: string;
   started?: boolean;
@@ -11,6 +25,8 @@ export interface JoinRoomResponse {
 
 export interface StreamPacket {
   seq?: number;
+  playable?: PlayableEntry[];
+  upgrades?: UpgradeAvailability;
   kind: 'state' | 'event';
   event?: GameEvent;
   state?: GameState;
@@ -38,6 +54,8 @@ export async function joinOnlineRoom(
   options: { name?: string; cpu?: boolean; serverUrl?: string } = {}
 ): Promise<JoinRoomResponse> {
   const base = normalizeBaseUrl(options.serverUrl);
+  // サーバーにゲストの記録があれば添える（フレンドに「対戦中」と見せるため）。なければ黙って作らない
+  const id = loadIdentity(options.serverUrl);
   const res = await fetch(`${base}/api/join`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -45,9 +63,22 @@ export async function joinOnlineRoom(
       passphrase,
       name: options.name || 'プレイヤー',
       cpu: Boolean(options.cpu),
+      ...(id ? { userId: id.userId, secret: id.secret } : {}),
     }),
   });
   return (await res.json()) as JoinRoomResponse;
+}
+
+export interface SendActionResponse {
+  result: ActionResult;
+  state?: GameState;
+  seq?: number;
+  playable?: PlayableEntry[];
+  upgrades?: UpgradeAvailability;
+  /** 部屋・席の確かめで断られたとき（403 など）は、result ではなく最上位に入る */
+  ok?: boolean;
+  reason?: string;
+  httpStatus?: number;
 }
 
 export async function sendOnlineAction(
@@ -55,14 +86,16 @@ export async function sendOnlineAction(
   method: string,
   args: unknown[] = [],
   serverUrl?: string
-): Promise<{ result: ActionResult; state?: GameState; seq?: number }> {
+): Promise<SendActionResponse> {
   const base = normalizeBaseUrl(serverUrl);
   const res = await fetch(`${base}/api/action`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token, method, args }),
   });
-  return (await res.json()) as { result: ActionResult; state?: GameState; seq?: number };
+  const json = (await res.json()) as SendActionResponse;
+  // 403（知らない鍵）などと、通信の失敗を見分けられるように HTTP の状態も添える
+  return { ...json, httpStatus: res.status };
 }
 
 export class OnlineRoomSocket {

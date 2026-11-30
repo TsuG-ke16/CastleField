@@ -52,7 +52,7 @@ pub fn run_simulation(base_config: &GameConfig, games: u32, base_seed: u32) -> S
             if game.phase() == "gameOver" {
                 break;
             }
-            let cur = game.current_player_id().to_string();
+            let cur = game.acting_player_id().to_string();
             let strat = if cur == "p1" {
                 CpuStrategy::Smart
             } else {

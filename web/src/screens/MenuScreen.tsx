@@ -7,7 +7,7 @@ import { PaintedIcon, type PaintedIconName } from '../components/ui/PaintedIcon'
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
-import { FriendsScreen } from './FriendsScreen';
+import { FriendsPanel } from './FriendsPanel';
 import styles from './MenuScreen.module.css';
 
 const SKIN_FILTER_TABS: Array<{ id: 'all' | 'castle' | 'soldier' | 'back' | 'frame'; label: string }> = [
@@ -60,6 +60,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     disableServerWallet,
     redeemTransferCode,
     onlineServerUrl,
+    friendRequestCount,
   } = useAppStore();
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState<string | null>(null);
@@ -107,7 +108,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   };
 
   if (subPage === 'friends') {
-    return <FriendsScreen onBack={() => setSubPage('main')} />;
+    return <FriendsPanel onBack={() => setSubPage('main')} />;
   }
 
   if (subPage === 'skins') {
@@ -136,7 +137,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
           <strong style={{ fontSize: 15 }}>現在の装備</strong>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center', fontSize: 12, fontWeight: 800 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, textAlign: 'center', fontSize: 12, fontWeight: 800 }}>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
               <div
                 style={{
@@ -282,7 +283,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             </GameButton>
           </ParchmentSheet>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             {filteredSkins.map((sid) => {
               const equipKind = classifySkin(sid);
               const equipped =
@@ -382,7 +383,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </h1>
         </div>
 
-        <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center', flexShrink: 0 }}>
+        <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, textAlign: 'center', flexShrink: 0 }}>
           <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>総試合</div>
             <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.matchesPlayed}</div>
@@ -663,7 +664,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       badge: claimableMissions > 0 ? `受取可 ${claimableMissions}件` : undefined,
       action: () => setSubPage('missions'),
     },
-    { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', action: () => setSubPage('friends') },
+    { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', badge: friendRequestCount > 0 ? `申請 ${friendRequestCount}件` : undefined, action: () => setSubPage('friends') },
     { label: '戦績・対戦履歴', desc: `直近のバトル結果とログを確認（${matchHistory.length}件）`, icon: 'mission', action: () => setSubPage('history') },
     { label: '遊び方ガイド', desc: '属性相性と城攻め・合成の基本ルール', icon: 'help', action: () => setSubPage('guide') },
   ];
@@ -721,7 +722,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
           {walletMode !== 'server' && (
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
-              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。別の端末へ引き継ぐ方法は、まだありません。
+              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。別の端末へは、下の引き継ぎコードで移せます。
             </div>
           )}
           <GameButton
@@ -869,7 +870,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               value={Math.round(volume * 100)}
               aria-label="マスター音量"
               onChange={(e) => setVolume(Number(e.target.value) / 100)}
-              style={{ width: 130, accentColor: '#3465cc' }}
+              style={{ width: 130, height: 44, accentColor: '#3465cc' }}
             />
           </div>
 

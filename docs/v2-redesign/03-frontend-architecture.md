@@ -166,3 +166,19 @@ export interface GameEngineAdapter {
 - `npm run build` が TypeScript エラー・警告なしで完了すること。
 - ビルド成果物および `web/src/` 内に `<svg`・`.svg`・`!important` が **0件** であること（CIチェック組込）。
 - Playwright で `390×844`・`360×640`・`1280×800` の全画面スクリーンショットを自動撮影し、崩れゼロを確認すること。
+
+## デバッグモード（`?debug=1`・`?seed=`。2026-11-29）
+
+CLAUDE.md の「調整のしかた」にあるデバッグモードを v2 に入れた。
+- `?debug=1`：CPU 戦・同じ端末・4陣営・クラシックで、対戦メニューの中に「🛠 デバッグ」が出る。城HP（席ごと）・自分の手札・自分の山札（先頭から引く順）を作り直せる（`js/game/Game.js` の `debugSetCastleHp` / `debugSetHand` / `debugSetDeck`。カードは `infantry, fireball 2` や `infantry×3` の形。知らない種類は理由を出して何もしない）
+- デバッグ中は JS のエンジンで動かす（Rust のコアには城HP・手札を変える操作がないため。メニューに書いてある）。オンライン対戦では出さない
+- `?seed=数`：乱数の種を決める（山札の順番・ステージ・CPU の動きが毎回同じ。「もう1回」でも同じ）。`?debug=1` がなくても効く
+- 読み取りと並びの読み方は `web/src/engine/debugMode.ts`（テスト：`web/tests/debug_mode.test.mjs`）、画面は `web/src/screens/BattleDebugPanel.tsx`
+
+## コイントス（先攻・後攻。2026-11-29）
+
+CLAUDE.md の「コイントス・後攻の補正・マリガン」を v2 に入れた（前は、いつも自分が先攻だった）。
+- ひとりで遊ぶ・同じ端末：試合の乱数の種から先攻を決める（`web/src/engine/coinToss.ts`。同じ種なら同じ。`?seed=` で固定したときも同じ）。JS・Rust（WASM）のどちらのエンジンにも `setup.firstPlayer` で渡す。p2 が先攻のときの JS と Rust の一致は `rust/tests/js_vs_rust_parity.test.mjs` で確かめる
+- 合言葉の部屋：サーバーが部屋の乱数で決める（新しい部屋・「もう1回」のたび）。CPU が先攻なら、部屋に入った直後にサーバーが CPU を動かす（前は CPU が先攻だと、だれも動かず止まった）。ランクマッチは今までどおり席を入れかえて決める
+- 画面：試合の始めに「🪙 コイントス：あなたが先攻！」／「相手が先攻（あなたは後攻：手札+1・城壁5）」（後攻の補正は `rules.json` から）を、コインが回る動きで2秒（タップで消える。動きを減らす設定なら回らない）。途中から入ったとき（つなぎ直し）は出さない
+
