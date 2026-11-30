@@ -98,6 +98,9 @@ const COMPARED_EVENTS = new Set([
   'cardStolen', 'stageEruption', 'gameOver',
 ]);
 
+// 対象の一覧を、null・undefined のキーを除いた文字列にする（Rust は使わないキーを null で返す）
+const targetKeys = (list) => JSON.stringify(list.map((t) => Object.fromEntries(Object.entries(t).filter(([, v]) => v !== null && v !== undefined))));
+
 /**
  * 同じ手を打ちながら比べ、最初に食い違った手（なければ null）を返す。決着まで進める（maxSteps で決着しなければ食い違いとして返す）。
  * defend：防御を聞かれたら、出せる防御カードを手札の左から出す（なければ受ける）
@@ -162,6 +165,21 @@ function runPair(a, b, { maxSteps = 4000, defend = false, ...opts } = {}) {
         js.discard(ja.players[cur].hand.slice(0, n).map((c) => c.cardId));
         call((x, q, k) => e.cf_discard(x, q, k), h, JSON.stringify(rb.players[cur].hand.slice(0, n).map((c) => c.cardId)));
         continue;
+      }
+      // 手札の全カードで、出せるか（canPlayCard）と、出せるときの対象（getTargets）も比べる（出しても何も起きないカードを Rust でも出せないように）
+      for (let i = 0; i < ja.players[cur].hand.length; i++) {
+        const jc = js.canPlayCard(ja.players[cur].hand[i].cardId);
+        const rc = call((x, cp, cl, tp, tl) => e.cf_can_play_card(x, cp, cl, tp, tl), h, rb.players[cur].hand[i].cardId, '');
+        const jok = jc.ok;
+        const rok = rc.ok || !!rc.needsTarget;
+        if (jok !== rok) return { step, playable: { type: ja.players[cur].hand[i].type, js: [jok, jc.reason], rust: [rok, rc.reason] } };
+        if (!jok) {
+          if (jc.reason !== rc.reason) return { step, reason: { type: ja.players[cur].hand[i].type, js: jc.reason, rust: rc.reason } };
+          continue;
+        }
+        const jt = targetKeys(js.getTargets(ja.players[cur].hand[i].cardId));
+        const rt = targetKeys(call((x, cp, cl) => e.cf_get_targets(x, cp, cl), h, rb.players[cur].hand[i].cardId));
+        if (jt !== rt) return { step, targets: { type: ja.players[cur].hand[i].type, js: jt, rust: rt } };
       }
       let played = false;
       for (let i = 0; i < ja.players[cur].hand.length && !played; i++) {

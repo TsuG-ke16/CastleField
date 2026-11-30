@@ -488,105 +488,96 @@ impl Game {
         }
     }
 
-    pub fn can_play_card(&self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
-        if self.phase == "defend" {
-            return self.can_defend(card_id, target);
+    /// 手番・手札・枚数・MP の決まりを確かめる（JS の checkPlayable と同じ順・同じ文）。出せるなら Ok(())
+    fn check_playable(&self, card_id: &str) -> Result<(), ActionResult> {
+        match self.phase.as_str() {
+            "main" => {}
+            "ready" => return Err(ActionResult::err("ゲームがまだ始まっていません")),
+            "gameOver" => return Err(ActionResult::err("ゲームは終わっています")),
+            "discard" => return Err(ActionResult::err("手札を捨てているところです")),
+            "defend" => return Err(ActionResult::err("相手が防御を選んでいます")),
+            "mulligan" => return Err(ActionResult::err("最初の手札を選んでいるところです")),
+            _ => return Err(ActionResult::err("いまはカードを出せません")),
         }
-        if self.phase != "main" {
-            return ActionResult::err("いまはカードを出せません");
-        }
-        let pid = self.current_player_id().to_string();
-        let Some(player) = self.players.get(&pid) else {
-            return ActionResult::err("プレイヤーが見つかりません");
+        let pid = self.current_player_id();
+        let Some(player) = self.players.get(pid) else {
+            return Err(ActionResult::err("プレイヤーが見つかりません"));
         };
         let Some(hc) = player.hand.iter().find(|c| c.card_id == card_id) else {
-            return ActionResult::err("そのカードは手札にありません");
+            let other = self
+                .players
+                .iter()
+                .any(|(id, p)| id != pid && p.hand.iter().any(|c| c.card_id == card_id));
+            return Err(ActionResult::err(if other {
+                "あなたの番ではありません"
+            } else {
+                "そのカードは手札にありません"
+            }));
         };
         let Some(def) = self.config.cards.get(&hc.card_type) else {
-            return ActionResult::err("不明なカードです");
+            return Err(ActionResult::err("不明なカードです"));
         };
-
         let eff = def.effect.as_deref().unwrap_or("");
+        // 適応は合成専用。枠の決まりより先に答える
         if eff == "wild" {
-            return ActionResult::err("適応は合成専用です");
+            return Err(ActionResult::err(
+                "適応は合成に使うカードです（出せません）",
+            ));
         }
-        if def.kind == "defense" && (eff == "reflectSpell" || eff == "nullifySoldier") {
-            return ActionResult::err("この防御カードは攻撃を受けたときに使います");
-        }
-
         // 兵士は1ターン soldiersPerTurn 枚、メイン（攻撃の魔法など）は1枚。付加（武器）・防御・補助（精霊・コイン・MP など）は何枚でも
-        // （JS の Game.js・Card.js の slot と同じ）
         match Self::slot_of(def) {
             "soldier"
                 if player.soldiers_played_this_turn >= self.config.rules.soldiers_per_turn =>
             {
-                return ActionResult::err(format!(
+                return Err(ActionResult::err(format!(
                     "このターンに出せる兵士は{}枚までです",
                     self.config.rules.soldiers_per_turn
-                ));
+                )));
             }
             "main" if player.played_this_turn => {
-                return ActionResult::err("このターンはもうメインのカードを出しました");
+                return Err(ActionResult::err(
+                    "このターンはもうメインのカードを出しました",
+                ));
             }
             _ => {}
         }
+        let per_turn = self.config.rules.coin_cards_per_turn;
         if (eff == "gainCoins" || def.dice.as_deref() == Some("coin"))
-            && player.coin_cards_this_turn >= self.config.rules.coin_cards_per_turn
+            && per_turn > 0
+            && player.coin_cards_this_turn >= per_turn
         {
-            return ActionResult::err("コインのカードは1ターンに1枚までです");
+            return Err(ActionResult::err(format!(
+                "コインのカードは1ターンに{per_turn}枚までです"
+            )));
         }
-        if eff == "setTime" {
-            if def.time.as_deref() == Some("night") && self.time != "day" {
-                return ActionResult::err("昼のときだけ出せます");
-            }
-            if def.time.as_deref() == Some("day") && self.time != "night" {
-                return ActionResult::err("夜のときだけ出せます");
-            }
-        }
-        if eff == "ignitionBurst" || eff == "sacrificeAttack" {
-            let self_dmg = def.self_damage.unwrap_or(6);
-            if player.castle_hp <= self_dmg {
-                return ActionResult::err("城HPが足りません");
-            }
-        }
-        if eff == "curePoison" {
-            let has_poison = player.castle_poison.is_some()
-                || player.soldiers.iter().any(|s| s.statuses.poison.is_some());
-            if !has_poison {
-                return ActionResult::err("毒状態の城・兵士がいません");
-            }
-        }
-        // 城壁がもう上限（armorMax がなければ、同じか強い城壁がある）なら置けない（JS の checkPlayable）
-        if eff == "armorCastle" && self.armor_full(&pid, def) {
-            return ActionResult::err(if self.config.rules.armor_max > 0 {
-                format!(
-                    "城壁がもう上限（{}）まで積んであります",
-                    self.config.rules.armor_max
-                )
-            } else {
-                "同じか、より強い城壁がもう置いてあります".to_string()
-            });
-        }
-        if eff == "summonSpirit"
-            && player
-                .spirits
-                .first()
-                .is_some_and(|sp| sp.spirit_type == hc.card_type)
-        {
-            return ActionResult::err("同じ精霊がもう来ています");
-        }
-        if eff == "armorBlast" && player.armor <= 0 {
-            return ActionResult::err("城壁がありません");
-        }
-
         let mp_cost = self.mp_cost_of(def);
         if mp_cost > player.mp {
-            return ActionResult::err(format!("MPが足りません（必要: {mp_cost}）"));
+            return Err(ActionResult::err(format!(
+                "MPが足りません（{}必要・あと{}）",
+                mp_cost,
+                mp_cost - player.mp
+            )));
         }
+        Ok(())
+    }
 
-        let targets = self.get_targets(card_id);
+    pub fn can_play_card(&self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
+        if self.phase == "defend" {
+            return self.can_defend(card_id, target);
+        }
+        if let Err(e) = self.check_playable(card_id) {
+            return e;
+        }
+        let pid = self.current_player_id().to_string();
+        let def = self.players[&pid]
+            .hand
+            .iter()
+            .find(|c| c.card_id == card_id)
+            .and_then(|hc| self.config.cards.get(&hc.card_type))
+            .expect("check_playable で確かめた");
+        let targets = self.list_targets(card_id);
         if targets.is_empty() {
-            return ActionResult::err("出せる対象がいません");
+            return ActionResult::err(self.no_target_reason(&pid, def));
         }
         if target.is_none() && targets.len() > 1 {
             return ActionResult::needs_target("対象を選んでください");
@@ -599,10 +590,19 @@ impl Game {
         ActionResult::ok()
     }
 
+    /// そのカードを今出せる対象の一覧（読むだけ）。出せないとき（手番・枚数・MP の決まりに合わないときも）は空（JS の getTargets）
     pub fn get_targets(&self, card_id: &str) -> Vec<PlayTarget> {
         if self.phase == "defend" {
             return self.get_defense_targets(card_id);
         }
+        if self.check_playable(card_id).is_err() {
+            return Vec::new();
+        }
+        self.list_targets(card_id)
+    }
+
+    /// カードを出せる対象の一覧（手番・枚数・MP は見ない。JS の listTargets）
+    fn list_targets(&self, card_id: &str) -> Vec<PlayTarget> {
         if self.phase != "main" {
             return Vec::new();
         }
@@ -667,12 +667,60 @@ impl Game {
             }
             "spell" => match eff {
                 "wild" => Vec::new(),
+                // 刻の魔法：ムーンライズは昼のとき、ドーンブレイクは夜のときだけ
+                "setTime" if def.time.as_deref() == Some(self.time.as_str()) => Vec::new(),
+                // 自分の城が落ちるほどのときは出せない（自滅させない）
+                "ignitionBurst" if player.castle_hp <= def.self_damage.unwrap_or(6) + 1 => {
+                    Vec::new()
+                }
+                "sacrificeAttack" if player.castle_hp <= def.self_damage.unwrap_or(6) => Vec::new(),
+                "armorBlast" if player.armor <= 0 => Vec::new(),
+                "curePoison"
+                    if player.castle_poison.is_none()
+                        && !player.soldiers.iter().any(|x| x.statuses.poison.is_some()) =>
+                {
+                    Vec::new()
+                }
+                // 爆発：場に（見える）兵士がだれかいれば出せる。対象は自分
+                "damageAllSoldiers" => {
+                    let any = self.player_order.iter().any(|id| {
+                        !self.players[id].eliminated
+                            && self.players[id].soldiers.iter().any(|x| !is_ninja(x))
+                    });
+                    if any {
+                        vec![PlayTarget {
+                            player_id: Some(pid),
+                            ..Default::default()
+                        }]
+                    } else {
+                        Vec::new()
+                    }
+                }
+                "healOwnCastle" if player.castle_hp >= player.castle_max_hp => Vec::new(),
+                "gainMp" if self.config.rules.max_mp <= 0 || player.mp >= player.max_mp => {
+                    Vec::new()
+                }
+                // スライム：城HPと MP のどちらかがまだ増えるなら出せる
+                "healCastleOrMp"
+                    if player.castle_hp >= player.castle_max_hp
+                        && (self.config.rules.max_mp <= 0 || player.mp >= player.max_mp) =>
+                {
+                    Vec::new()
+                }
+                // トレント：城の回復か城壁のどちらかが効くなら出せる
+                "healAndArmor"
+                    if player.castle_hp >= player.castle_max_hp
+                        && self.armor_full_amount(&pid, def.armor.unwrap_or(0)) =>
+                {
+                    Vec::new()
+                }
                 "healOwnCastle" | "redrawHand" | "gainCoins" | "gainMp" | "curePoison"
-                | "setTime" | "changeWeather" | "healAndArmor" | "healCastleOrMp"
-                | "damageAllSoldiers" => vec![PlayTarget {
-                    player_id: Some(pid),
-                    ..Default::default()
-                }],
+                | "setTime" | "changeWeather" | "healAndArmor" | "healCastleOrMp" => {
+                    vec![PlayTarget {
+                        player_id: Some(pid),
+                        ..Default::default()
+                    }]
+                }
                 "damageEnemyCastle" => {
                     let mut out: Vec<PlayTarget> = enemies
                         .iter()
@@ -681,8 +729,13 @@ impl Game {
                             ..Default::default()
                         })
                         .collect();
-                    if hc.card_type == "fireball" {
-                        for m in &self.monsters {
+                    // 魔物は、自分の道（自分が両はしのどちらか）にいるものだけ。城への魔法ならどれでも狙える（JS と同じ）
+                    {
+                        for m in self.monsters.iter().filter(|m| {
+                            self.roads
+                                .iter()
+                                .any(|r| r.road_id == m.road_id && r.players.contains(&pid))
+                        }) {
                             out.push(PlayTarget {
                                 monster_id: Some(m.monster_id.clone()),
                                 ..Default::default()
@@ -691,20 +744,53 @@ impl Game {
                     }
                     out
                 }
-                "damageEnemySoldiers" | "freezeEnemySoldiers"
+                // 選んだ1レーンだけに効く魔法：その道に、効き目が変わる相手の兵士がいる道だけ（JS の LANE_SCOPE_EFFECTS）
+                "damageEnemySoldiers" | "freezeEnemySoldiers" | "pushBackEnemySoldiers"
                     if def.scope.as_deref() == Some("lane") && self.config.rules.lane_count > 1 =>
                 {
                     self.roads
                         .iter()
                         .filter_map(|r| {
-                            other_on_road(r, &pid).map(|opp| PlayTarget {
-                                player_id: Some(opp),
-                                road_id: Some(r.road_id.clone()),
-                                ..Default::default()
-                            })
+                            let opp = other_on_road(r, &pid)?;
+                            self.players[&opp]
+                                .soldiers
+                                .iter()
+                                .any(|x| {
+                                    !is_ninja(x)
+                                        && x.road_id == r.road_id
+                                        && self.changes_soldier(def, x)
+                                })
+                                .then(|| PlayTarget {
+                                    player_id: Some(opp),
+                                    road_id: Some(r.road_id.clone()),
+                                    ..Default::default()
+                                })
                         })
                         .collect()
                 }
+                // 相手の全レーンに効く魔法：効き目が変わる（見える）兵士がいる相手だけ
+                "damageEnemySoldiers" | "freezeEnemySoldiers" | "pushBackEnemySoldiers" => enemies
+                    .into_iter()
+                    .filter(|e| {
+                        self.players[e]
+                            .soldiers
+                            .iter()
+                            .any(|x| !is_ninja(x) && self.changes_soldier(def, x))
+                    })
+                    .map(|e| PlayTarget {
+                        player_id: Some(e),
+                        ..Default::default()
+                    })
+                    .collect(),
+                // 盗む：手札を持っている相手だけ
+                "stealCard" => enemies
+                    .into_iter()
+                    .filter(|e| !self.players[e].hand.is_empty())
+                    .map(|e| PlayTarget {
+                        player_id: Some(e),
+                        ..Default::default()
+                    })
+                    .collect(),
                 "chainBlast" => {
                     let mut out = Vec::new();
                     for eid in &enemies {
@@ -4711,6 +4797,102 @@ impl Game {
     }
 
     /// 城壁をもう置けないか（JS の armorFull と同じ。armorMax があれば上限まで積んだか、なければ同じか強い城壁があるか）
+    /// その魔法で、兵士 x の状態が変わるか（凍結：もう同じか長く凍っているなら変わらない。押し戻し：城の前の兵士は下がれない。JS の changesSoldier）
+    fn changes_soldier(&self, def: &CardDef, x: &Soldier) -> bool {
+        match def.effect.as_deref() {
+            Some("freezeEnemySoldiers") => {
+                x.statuses.frozen
+                    < def.turns.unwrap_or(1) + self.stage_effect_bonus("freezeEnemySoldiers")
+            }
+            Some("pushBackEnemySoldiers") => x.position > 0,
+            _ => true,
+        }
+    }
+
+    /// 出せる対象がないときの理由（JS の listTargets の reason と同じ文）
+    fn no_target_reason(&self, pid: &str, def: &CardDef) -> String {
+        let eff = def.effect.as_deref().unwrap_or("");
+        let enemy_has_soldiers = self.player_order.iter().any(|id| {
+            id != pid
+                && !self.players[id].eliminated
+                && self.players[id].soldiers.iter().any(|x| !is_ninja(x))
+        });
+        let self_damage = def.self_damage.unwrap_or(6);
+        let custom = match eff {
+            "ignitionBurst" => Some(format!("城のHPが足りません（{}以上必要）", self_damage + 2)),
+            "sacrificeAttack" => Some(format!(
+                "城のHPが足りません（{self_damage}より多く必要です）"
+            )),
+            "armorCastle" if self.config.rules.armor_max > 0 => Some(format!(
+                "城壁がもう上限（{}）まで積んであります",
+                self.config.rules.armor_max
+            )),
+            _ => None,
+        };
+        if let Some(r) = custom {
+            return r;
+        }
+        if def.kind == "weapon" {
+            return "道の上に自分の兵士がいません".into();
+        }
+        if eff == "dice" {
+            let kind = def.dice.as_deref().unwrap_or("attack");
+            return match kind {
+                "attack" => "相手がいません".into(),
+                "heal" => "城のHPが満タンです".into(),
+                "mana" if self.config.rules.max_mp <= 0 => "このルールではMPを使いません".into(),
+                "mana" => "MPが満タンです".into(),
+                "shield" if self.config.rules.armor_max > 0 => format!(
+                    "城壁がもう上限（{}）まで積んであります",
+                    self.config.rules.armor_max
+                ),
+                "shield" => "同じか、より強い城壁がもう置いてあります".into(),
+                "buff" => "道の上に自分の兵士がいません".into(),
+                "random"
+                    if self
+                        .dice_targets(pid, "random", def.per.unwrap_or(0.0))
+                        .is_empty() =>
+                {
+                    "今使えるサイコロがありません".into()
+                }
+                "random" => "払えるコストがありません".into(),
+                _ => "このカードは出せません".into(),
+            };
+        }
+        let reason = match eff {
+            "setTime" if def.time.as_deref() == Some("night") => "もう夜です",
+            "setTime" => "もう昼です",
+            "armorBlast" => "城壁がありません",
+            "curePoison" => "毒にかかっているものがありません",
+            "shieldSoldier" => "道の上に自分の兵士がいません",
+            "armorCastle" => "同じか、より強い城壁がもう置いてあります",
+            "reflectSpell" | "nullifySoldier" => "攻撃を受けたときにだけ使えます",
+            "summonSpirit" => "同じ精霊がもう来ています",
+            "purifyFlare" => "治すものも、相手の兵士もいません",
+            "chainBlast" => "道の上に相手の兵士がいません",
+            "damageEnemySoldiers" | "freezeEnemySoldiers" | "pushBackEnemySoldiers" => {
+                if !enemy_has_soldiers || eff == "damageEnemySoldiers" {
+                    "道の上に相手の兵士がいません"
+                } else if eff == "pushBackEnemySoldiers" {
+                    "押し戻せる兵士がいません（みんな城の前にいます）"
+                } else {
+                    "もう同じ状態になっています"
+                }
+            }
+            "damageAllSoldiers" => "場に兵士がいません",
+            "healOwnCastle" => "城のHPが満タンです",
+            "gainMp" if self.config.rules.max_mp <= 0 => "このルールではMPを使いません",
+            "gainMp" => "MPが満タンです",
+            "healCastleOrMp" => "城のHPもMPも満タンです",
+            "healAndArmor" => "城のHPが満タンで、城壁も上限です",
+            "stealCard" => "手札を持っている相手がいません",
+            "stealCoins" => "相手のコインがありません",
+            "drainMp" => "相手のMPがありません",
+            _ => "出せる対象がいません",
+        };
+        reason.to_string()
+    }
+
     fn armor_full(&self, pid: &str, def: &CardDef) -> bool {
         let armor = self.players[pid].armor;
         if self.config.rules.armor_max > 0 {
