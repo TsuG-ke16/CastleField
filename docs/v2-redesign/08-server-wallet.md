@@ -52,6 +52,12 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## ガチャの履歴
+
+- `POST /api/economy/gachaHistory`（`limit`：1〜100、省略すると30）：`history: [{ group, itemId, name, rarity, duplicate, pointsGained, at }]`（新しい順。旧 Node 版の `/api/gacha/history` と同じ中身）。`group` は同じ1回・10連で引いたものに同じ番号（その人の何回目のガチャから始まったか）
+- お財布の記録（`EconomyProfile.gacha_history`）に直近100件だけ残す。アカウントの書き出しに入り（`wallet.gachaHistory`）、削除で消える
+- テスト：`wallet_tests.rs` の `gacha_history_lists_pulls_newest_first`
+
 ## プレイヤーレベル（`rust/server/src/progress.rs`。docs/accounts.md「Phase 2：プレイヤーレベル」・`data/progression.json`。旧 Node 版の progress.js を移した）
 
 | URL | 送るもの | 返すもの |
