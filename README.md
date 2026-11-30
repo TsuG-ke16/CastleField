@@ -46,7 +46,7 @@ GitHub から ZIP を落として上書きする代わりに、**ダブルクリ
 
 - **未コミットの変更があると、何も変えずに止まります**（ビルドのたびに変わる `web/public/wasm/castlefield_wasm.wasm` と `web/tsconfig.tsbuildinfo` だけは生成物なので判定から外し、自動で元に戻します）
 - **npm ci**：`web/package.json` / `web/package-lock.json` / Node のバージョンが変わったとき（または `node_modules` がないとき）だけ
-- **フロントエンドの再ビルド**：`web/`・`data/`・`assets/`・WASM・依存関係のどれかが変わったときだけ。失敗しても、以前の画面（`web/dist`）はそのまま残します
+- **フロントエンドの再ビルド**：`web/`・`data/`・`assets/`・WASM・依存関係のどれかが変わったときだけ。ビルドはリポジトリ内の作業用コピー（`.cf-stage/`）で行い、成功したときだけ `web/dist` を rename で入れ替えるので、**サーバーが動いている最中に `update.bat` を実行しても画面は途切れません**（失敗・中断しても以前の画面がそのまま残ります。新しい画面を反映するにはサーバーの再起動は不要ですが、WASM・サーバー本体の更新は `update-and-start.bat` で入れ替えます）
 - **Rust / WASM**：`cargo build --release --locked` を毎回呼びますが、cargo 自身のキャッシュ（`rust/target`・`rust/server/target`）を消さないので、変更がなければ一瞬で終わります。WASM は `web/public/wasm/` へコピーし、中身が変わったときはフロントも作り直します
 - ビルドに失敗したら、エラーの最後の40行を表示して**起動処理を中断**します（全文は `~/.local/state/castlefield/logs/`）
 
