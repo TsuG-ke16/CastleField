@@ -260,6 +260,19 @@ for (const [a, b, o] of WORLD) {
   });
 }
 
+// ステージに合う属性の武器を持った兵士のダメージ（elementMultiplier 倍・切り上げ）。戦い・射撃・城へのダメージ
+const STAGE_ELEMENT = [
+  ['infantry+windBow', 'knight+heavy', { stage: 'darkForest', seed: 1 }], ['infantry+windBow', 'knight+heavy', { stage: 'darkForest', seed: 3, first: 'p2' }],
+  ['mage+windBow', 'heavy+knight', { stage: 'darkForest', seed: 2 }], ['mage+windBow', 'heavy+knight', { stage: 'darkForest', seed: 4, first: 'p2' }],
+  ['infantry+earthHammer', 'knight+heavy', { stage: 'desert', seed: 1 }], ['infantry+earthHammer', 'knight+heavy', { stage: 'desert', seed: 5, first: 'p2' }],
+];
+for (const [a, b, o] of STAGE_ELEMENT) {
+  test(`JS と Rust が1手ずつ一致する（ステージの属性）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
 // cards.json の全カードから、1〜3種類の山札を決まった乱数で作って比べる（魔物・夜・天候・防御・先攻も混ぜる）。
 // ステージは草原だけ（溶岩・氷・遺跡・砂漠のしかけは Rust にまだない）
 test('JS と Rust が1手ずつ一致する：全カードから作った山札の組み合わせ 80 組', () => {

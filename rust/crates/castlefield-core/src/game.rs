@@ -1792,6 +1792,19 @@ impl Game {
         }
     }
 
+    /// ステージに合う属性の武器を持った兵士なら、ダメージを elementMultiplier 倍（小数は切り上げ。JS の stageBoost）
+    fn stage_boost(&self, s: &Soldier, amount: i32) -> i32 {
+        let Some(def) = self.stage_def() else {
+            return amount;
+        };
+        match (&def.element, &s.weapon, &s.element) {
+            (Some(el), Some(_), Some(se)) if el == se && amount > 0 => {
+                (amount as f64 * def.element_multiplier.unwrap_or(1.0)).ceil() as i32
+            }
+            _ => amount,
+        }
+    }
+
     fn stage_def(&self) -> Option<&crate::data::StageDef> {
         self.config.stages.as_ref()?.get(&self.stage)
     }
@@ -3392,8 +3405,14 @@ impl Game {
                         let to_monster = if miss_m {
                             0
                         } else {
-                            self.attack_of(pid, &me)
-                                + self.element_bonus(me.element.as_deref(), mon.element.as_deref())
+                            self.stage_boost(
+                                &me,
+                                self.attack_of(pid, &me)
+                                    + self.element_bonus(
+                                        me.element.as_deref(),
+                                        mon.element.as_deref(),
+                                    ),
+                            )
                         };
                         let to_soldier = if miss_s {
                             0
@@ -3420,8 +3439,8 @@ impl Game {
             else {
                 continue;
             };
-            let dmg =
-                self.attack_of(pid, &cur) * self.config.rules.soldier_castle_damage_multiplier;
+            let dmg = self.stage_boost(&cur, self.attack_of(pid, &cur))
+                * self.config.rules.soldier_castle_damage_multiplier;
             let target = cur.target_id.clone();
             // 城を攻められる人は、ここで防御カード（城壁・身代わり）を出せる。返事が来てから続きを進める（JS の requestDefense）
             if self.config.rules.defense_reaction
@@ -3628,8 +3647,11 @@ impl Game {
             let amount = if miss {
                 0
             } else {
-                self.attack_of(pid, s)
-                    + self.element_bonus(s.element.as_deref(), target_el.as_deref())
+                self.stage_boost(
+                    s,
+                    self.attack_of(pid, s)
+                        + self.element_bonus(s.element.as_deref(), target_el.as_deref()),
+                )
             };
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
@@ -3665,7 +3687,11 @@ impl Game {
             let amount = if miss {
                 0
             } else {
-                self.attack_of(pid, s) + self.element_bonus(s.element.as_deref(), mon_el.as_deref())
+                self.stage_boost(
+                    s,
+                    self.attack_of(pid, s)
+                        + self.element_bonus(s.element.as_deref(), mon_el.as_deref()),
+                )
             };
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
@@ -3680,7 +3706,10 @@ impl Game {
         } else if s.role.as_deref() == Some("mage") {
             // 城を撃つときも、天候の属性ボーナスは効く
             let miss = self.roll_miss();
-            let amount = self.attack_of(pid, s) + self.weather_element_bonus(s.element.as_deref());
+            let amount = self.stage_boost(
+                s,
+                self.attack_of(pid, s) + self.weather_element_bonus(s.element.as_deref()),
+            );
             self.events.push(GameEvent::SoldierShot {
                 player_id: pid.into(),
                 soldier_id: s.soldier_id.clone(),
@@ -3734,14 +3763,20 @@ impl Game {
         let a_dmg = if miss_d {
             0
         } else {
-            self.attack_of(att_pid, &a)
-                + self.element_bonus(a.element.as_deref(), d.element.as_deref())
+            self.stage_boost(
+                &a,
+                self.attack_of(att_pid, &a)
+                    + self.element_bonus(a.element.as_deref(), d.element.as_deref()),
+            )
         };
         let d_dmg = if miss_a {
             0
         } else {
-            self.attack_of(def_pid, &d)
-                + self.element_bonus(d.element.as_deref(), a.element.as_deref())
+            self.stage_boost(
+                &d,
+                self.attack_of(def_pid, &d)
+                    + self.element_bonus(d.element.as_deref(), a.element.as_deref()),
+            )
         };
         // 同時に与える：soldierDamaged（守る側 → 攻める側）のあとで、倒れた兵士を同じ順に消す（JS と同じ）
         self.damage_soldier_keep(def_pid, def_sid, a_dmg, "fight");
@@ -4089,7 +4124,7 @@ impl Game {
         });
     }
 
-    /// 戦いのダメージ：攻撃力 ＋ 属性が強ければ elementBonus（JS の fightDamage。ステージ・天候の上乗せはまだ）
+    /// 戦いのダメージ：攻撃力 ＋ 属性が強ければ elementBonus（JS の fightDamage。ステージの倍率は stage_boost で、この値に掛ける）
     fn element_bonus(&self, a: Option<&str>, b: Option<&str>) -> i32 {
         let strong = match (a, b) {
             (Some(x), Some(y)) if beats_element(x, y) => self.config.rules.element_bonus,
