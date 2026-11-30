@@ -215,6 +215,24 @@ check "画面は更新前のまま（built-d）" grep -q built-d web/dist/index.
 RUN update >/dev/null 2>&1; check "次の update で新しい画面が作り直される" grep -q built-e web/dist/index.html
 RUN stop >/dev/null 2>&1
 
+echo "== 19. status（読むだけ）と restore（バックアップから戻す）"
+RUN stop >/dev/null 2>&1
+RUN status >"$T/o19s" 2>&1; check "status：止まっているとき『動いていません』" grep -q '動いていません' "$T/o19s"
+RUN start >/dev/null 2>&1
+RUN status >"$T/o19r" 2>&1; check "status：起動中は healthz OK" grep -q 'healthz.*OK' "$T/o19r"
+check "status：バックアップ件数が出る" grep -Eq 'バックアップ +[1-9]' "$T/o19r"
+RUN restore latest --yes >"$T/o19a" 2>&1; check "restore：サーバー稼働中は拒否" test $? -ne 0
+RUN stop >/dev/null 2>&1
+echo "CORRUPTED" > "$HOME/castlefield-data/castlefield.redb"
+RUN restore /etc/passwd --yes >"$T/o19b" 2>&1; check "restore：置き場の外のファイルは拒否" test $? -ne 0
+check "restore：拒否したときは DB を触らない" grep -qx CORRUPTED "$HOME/castlefield-data/castlefield.redb"
+RUN restore latest --yes >"$T/o19c" 2>&1; check "restore latest が成功" test $? -eq 0
+check "DB がバックアップの中身（PRECIOUS）に戻った" grep -q PRECIOUS "$HOME/castlefield-data/castlefield.redb"
+check "壊れていたデータも pre-restore で控えられた" bash -c "grep -lx CORRUPTED $HOME/castlefield-data/backups/pre-restore-*.redb | grep -q ."
+RUN start >/dev/null 2>&1
+check "backups の回し捨てで pre-restore が消えない" bash -c "ls $HOME/castlefield-data/backups/pre-restore-*.redb >/dev/null"
+RUN stop >/dev/null 2>&1
+
 echo "== 18. 改行コード（.sh は LF、.bat は CRLF）"
 REPO_SRC="$(cd "$SRC/../.." && pwd)"
 check ".sh に CR が混ざっていない" bash -c "! grep -lU $'\r' $REPO_SRC/scripts/wsl/*.sh | grep ."
