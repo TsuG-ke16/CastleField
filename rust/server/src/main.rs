@@ -31,5 +31,32 @@ async fn main() {
     let addr = format!("0.0.0.0:{port}");
     println!("castlefield-server listening on http://{addr}");
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind failed");
-    axum::serve(listener, app).await.expect("server error");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("server error");
+    // ここまで来れば、受付を止めて処理中のリクエストを終え、redb のハンドルも通常どおり閉じられる
+    println!("castlefield-server stopped");
+}
+
+/// SIGTERM（stop.bat / systemd）または Ctrl+C を待つ。
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }
