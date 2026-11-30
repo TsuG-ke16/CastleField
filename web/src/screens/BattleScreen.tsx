@@ -7,6 +7,7 @@ import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
 import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
+import { settleRematch } from '../engine/onlineRules';
 import { readDebugParams } from '../engine/debugMode';
 import { coinTossFirst } from '../engine/coinToss';
 import { BattleDebugPanel } from './BattleDebugPanel';
@@ -132,6 +133,8 @@ export function BattleScreen() {
   const adapterRef = useRef<GameEngineAdapter | null>(null);
   const fxRef = useRef<BattleFxHandle | null>(null);
   const modeCardsRef = useRef<Record<string, CardDef> | null>(null);
+  /** 4陣営・クラシックのときの、そのモードの rules（コイントスの後攻の補正の表示に使う） */
+  const modeRulesRef = useRef<Record<string, unknown> | null>(null);
   const [modeCards, setModeCards] = useState<Record<string, CardDef> | null>(null);
   const [activeEngine, setActiveEngine] = useState<'rust-wasm' | 'js-legacy' | 'online' | 'factions' | 'classic'>(engineMode);
   const [onlineSeatId, setOnlineSeatId] = useState<'p1' | 'p2'>('p1');
@@ -141,9 +144,14 @@ export function BattleScreen() {
   /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
   const [rematchPending, setRematchPending] = useState(false);
   const [rematchVotes, setRematchVotes] = useState<string[]>([]);
+  /** 「もう1回」が断られた理由・相手が部屋を出たか */
+  const [rematchError, setRematchError] = useState<string | null>(null);
+  const [opponentLeft, setOpponentLeft] = useState(false);
   /** 試合の始めのコイントスの知らせ（先攻・後攻） */
   const [tossBanner, setTossBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
   const tossShownForRef = useRef<unknown>(null);
+  const tossBannerRef = useRef(tossBanner);
+  tossBannerRef.current = tossBanner;
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
@@ -171,6 +179,10 @@ export function BattleScreen() {
   const [cutIn, setCutIn] = useState<{ id: number; name: string; typeKey: string; rarity: string } | null>(null);
   const [dicePop, setDicePop] = useState<{ id: number; text: string } | null>(null);
   const [turnBanner, setTurnBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
+  const turnBannerRef = useRef<{ id: number; mine: boolean; text: string } | null>(null);
+  turnBannerRef.current = turnBanner;
+  /** コイントスの帯のあいだにとっておいた、最初のターンの帯 */
+  const [pendingTurnBanner, setPendingTurnBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
   const prevTurnKeyRef = useRef<string | null>(null);
   const [battleLog, setBattleLog] = useState<string[]>([]);
   const reducedRef = useRef(reducedMotion);
@@ -225,6 +237,7 @@ export function BattleScreen() {
         const bundle = await loadModeBundle(mode, data);
         if (cancelled) return;
         modeCardsRef.current = bundle.cards;
+        modeRulesRef.current = bundle.rules;
         setModeCards(bundle.cards);
         adapter = JsLegacyAdapter.forMode(bundle, data, {
           factionId: selectedFactionId,
@@ -237,6 +250,7 @@ export function BattleScreen() {
         resolvedMode = mode;
       } else {
         modeCardsRef.current = null;
+        modeRulesRef.current = null;
         setModeCards(null);
         if (playMode === 'ranked') {
           if (!rankedTicket) {
@@ -418,31 +432,39 @@ export function BattleScreen() {
           const finalSt = adapter.getState(myS);
           if (!recordedMatchRef.current) {
             recordedMatchRef.current = true;
-            recordMatchResult(won, statsAccRef.current.cardsPlayed);
-            addMatchHistory({
-              id: `${Date.now()}`,
-              at: Date.now(),
-              mode,
-              playMode,
-              stage: finalSt.stage || selectedStageId,
-              won,
-              turns: finalSt.turn,
-              damageDealt: statsAccRef.current.damageDealt,
-              cardsPlayed: statsAccRef.current.cardsPlayed,
-              monstersDefeated: statsAccRef.current.monstersDefeated,
-              deckLabel:
-                selectedDeckId === 'custom'
-                  ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
-                  : data.decks?.[selectedDeckId]?.name || selectedDeckId,
-              log: battleLogRef.current.slice(0, 15),
-            });
-            if (won) {
-              soundManager.play('victory');
-              fxRef.current?.burst('victory');
-              reportMatchReward(true, playMode === 'ranked');
+            if (debugParams.debug) {
+              // デバッグで動かした試合（城HP・手札・山札を変えている）は、戦績・履歴・報酬・ミッションに入れない
+              if (won) {
+                soundManager.play('victory');
+                fxRef.current?.burst('victory');
+              } else soundManager.play('defeat');
             } else {
-              soundManager.play('defeat');
-              reportMatchReward(false, playMode === 'ranked');
+              recordMatchResult(won, statsAccRef.current.cardsPlayed);
+              addMatchHistory({
+                id: `${Date.now()}`,
+                at: Date.now(),
+                mode,
+                playMode,
+                stage: finalSt.stage || selectedStageId,
+                won,
+                turns: finalSt.turn,
+                damageDealt: statsAccRef.current.damageDealt,
+                cardsPlayed: statsAccRef.current.cardsPlayed,
+                monstersDefeated: statsAccRef.current.monstersDefeated,
+                deckLabel:
+                  selectedDeckId === 'custom'
+                    ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
+                    : data.decks?.[selectedDeckId]?.name || selectedDeckId,
+                log: battleLogRef.current.slice(0, 15),
+              });
+              if (won) {
+                soundManager.play('victory');
+                fxRef.current?.burst('victory');
+                reportMatchReward(true, playMode === 'ranked');
+              } else {
+                soundManager.play('defeat');
+                reportMatchReward(false, playMode === 'ranked');
+              }
             }
           }
           setSummary({
@@ -501,6 +523,8 @@ export function BattleScreen() {
     }
     setRematchPending(false);
     setRematchVotes([]);
+    setRematchError(null);
+    setOpponentLeft(false);
     setMatchSeed(Date.now());
   }, [rematchPending, gameState]);
 
@@ -540,7 +564,14 @@ export function BattleScreen() {
     prevTurnKeyRef.current = turnKey;
     const mine = gameState.currentPlayer === activeSide;
     const bid = ++popCounterRef.current;
-    setTurnBanner({ id: bid, mine, text: mine ? '⚔ あなたのターン' : '🛡 相手のターン' });
+    const banner = { id: bid, mine, text: mine ? '⚔ あなたのターン' : '🛡 相手のターン' };
+    if (tossBannerRef.current) {
+      // コイントスの帯が出ているあいだは、あとで出す
+      setPendingTurnBanner(banner);
+      return;
+    }
+    turnBannerRef.current = banner; // 同じ描画のコイントスの effect が見られるように、すぐ書いておく
+    setTurnBanner(banner);
     const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === bid ? null : cur)), 780);
     return () => window.clearTimeout(t);
   }, [gameState?.turn, gameState?.currentPlayer, gameState?.phase, activeSide]);
@@ -554,7 +585,7 @@ export function BattleScreen() {
     if ((gameState.turn ?? 0) > 2) return; // つなぎ直しなど、途中から入ったときは出さない
     const st = gameState as GameState & { firstPlayer?: string };
     const first = st.firstPlayer ?? st.playerOrder?.[0] ?? 'p1';
-    const rules = (data?.rules ?? {}) as { secondPlayerHandBonus?: number; secondPlayerArmor?: number };
+    const rules = (modeRulesRef.current ?? data?.rules ?? {}) as { secondPlayerHandBonus?: number; secondPlayerArmor?: number };
     const bonus = [
       rules.secondPlayerHandBonus ? `手札+${rules.secondPlayerHandBonus}` : '',
       rules.secondPlayerArmor ? `城壁${rules.secondPlayerArmor}` : '',
@@ -568,9 +599,24 @@ export function BattleScreen() {
           : `🪙 コイントス：相手が先攻（あなたは後攻${bonus ? `：${bonus}` : ''}）`;
     const id = ++popCounterRef.current;
     setTossBanner({ id, mine, text });
+    // 同じ描画で最初のターンの帯がもう出ていたら、取り下げてコイントスのあとに出す
+    if (turnBannerRef.current) {
+      setPendingTurnBanner(turnBannerRef.current);
+      setTurnBanner(null);
+    }
     const t = window.setTimeout(() => setTossBanner((cur) => (cur?.id === id ? null : cur)), 2000);
     return () => window.clearTimeout(t);
   }, [gameState, activeSide, playMode, data]);
+
+  // 最初のターンの帯は、コイントスの帯のあいだ出さずにとっておく（出さないまま消えないように、消えたら出す）
+  useEffect(() => {
+    if (tossBanner || !pendingTurnBanner) return;
+    const b = pendingTurnBanner;
+    setPendingTurnBanner(null);
+    setTurnBanner(b);
+    const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === b.id ? null : cur)), 780);
+    return () => window.clearTimeout(t);
+  }, [tossBanner, pendingTurnBanner]);
 
   // Automatic CPU turn driver only when playMode === 'cpu'
   useEffect(() => {
@@ -1981,22 +2027,39 @@ export function BattleScreen() {
             }
             // 合言葉の部屋は、サーバーに「もう1回」を送り、相手も押すまで待つ（同じ部屋・同じ席で新しい試合）
             if (playMode === 'casual' && adapterRef.current instanceof OnlineEngineAdapter) {
-              adapterRef.current.rematch();
+              setRematchError(null);
               setRematchPending(true);
+              const adapter = adapterRef.current;
+              void adapter.rematch().then((r) => {
+                // 断られたら待たせたままにしない（押せる状態に戻して理由を出す）。相手が出ていたらもう押せない
+                const st = settleRematch(r);
+                if (st.pending) return;
+                setRematchPending(false);
+                setRematchError(st.message);
+                if (st.opponentLeft) setOpponentLeft(true);
+              });
               return;
             }
             setMatchSeed(Date.now());
           }}
           rematchPending={rematchPending}
+          rematchDisabled={opponentLeft}
           rematchNote={
-            playMode === 'casual' && !rematchPending && rematchVotes.some((v) => v !== activeSide)
-              ? '相手が「もう1回」を押しました'
-              : null
+            opponentLeft
+              ? '相手が部屋を出ました'
+              : rematchError
+                ? rematchError
+                : playMode === 'casual' && !rematchPending && rematchVotes.some((v) => v !== activeSide)
+                  ? '相手が「もう1回」を押しました'
+                  : null
           }
           rematchLabel={playMode === 'ranked' ? '次の相手を探す' : undefined}
           rankedChange={playMode === 'ranked' ? rankedChange : undefined}
+          debugNote={debugParams.debug ? 'デバッグのため記録しません（戦績・報酬・ミッションに入りません）' : null}
           coinReward={
-            playMode === 'ranked'
+            debugParams.debug
+              ? 0
+              : playMode === 'ranked'
               ? (rankedChange?.coins ?? null)
               : summary.winner === activeSide
                 ? (data?.economy?.matchReward.win ?? 150)

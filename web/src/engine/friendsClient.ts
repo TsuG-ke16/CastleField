@@ -2,6 +2,7 @@
 // 本人確認はランクマッチ・お財布と同じゲスト（rankedClient の ensureIdentity）。
 // 相手は targetId で指す（userId は本人確認に使うため）。
 import { ensureIdentity } from './rankedClient';
+import { normalizeFriendCode } from './friendCode';
 
 export type FriendRequestState = 'none' | 'outgoing' | 'incoming';
 
@@ -84,15 +85,7 @@ async function call<T>(serverUrl: string | undefined, name: string, path: string
   }
 }
 
-/** フレンドコードの入力を、サーバーの形（大文字・英数字だけ）にそろえる */
-export function normalizeFriendCode(input: string): string {
-  return input.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-/** 10文字のコードを「ABCDE-FGH23」の形で見せる */
-export function formatFriendCode(code: string): string {
-  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
-}
+export { FRIEND_LIMITS, formatFriendCode, normalizeFriendCode } from './friendCode';
 
 export const friendsApi = {
   code: (s: string | undefined, name: string) => call<{ code: string }>(s, name, '/api/friends/code'),

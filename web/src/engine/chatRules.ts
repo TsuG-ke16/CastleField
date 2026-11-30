@@ -15,7 +15,7 @@ export function sanitizeChat(raw: string): { ok: true; text: string } | { ok: fa
 
 /** ひとりで遊ぶとき、CPU が文字に返すスタンプの候補（旧版 js/main.js の CPU_TEXT_REPLY と同じ） */
 const CPU_TEXT_REPLY: Array<[RegExp, string[]]> = [
-  [/よろしく|はじめまして|こんにちは|こんばんは|おはよ|hello|hi/i, ['hello']],
+  [/よろしく|はじめまして|こんにちは|こんばんは|おはよ|hello|\bhi\b/i, ['hello']],
   [/ありがと|サンキュー|thx|thanks/i, ['nice', 'thanks']],
   [/ごめん|すまん|すみません|失礼/, ['nice', 'smug']],
   [/すご|ナイス|うまい|上手|強い|つよい|やるな|nice/i, ['thanks', 'smug']],

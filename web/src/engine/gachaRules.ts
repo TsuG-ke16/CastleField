@@ -114,6 +114,12 @@ export function gachaPool(shop: unknown): GachaPoolItem[] {
 
 /** 1回ぶん引く。minRarity 以上だけから選ぶ（なければ全部から）。先にレアリティを重みで選び、そのレアリティの品から選ぶ。
  *  景品のないレアリティは除いて重みを取り直す（サーバーの pick_item と同じ） */
+/** 0〜len-1 の添字を1つ選ぶ。候補が1つ以下のときは乱数を使わない（Rust の Mulberry32::next_usize と同じ。使うと以後の抽選がずれる） */
+function pickIndex(rand: () => number, len: number): number {
+  if (len <= 1) return 0;
+  return Math.min(Math.floor(rand() * len), len - 1);
+}
+
 export function pickItem(rules: GachaRules, items: GachaPoolItem[], rand: () => number, minRarity?: string): GachaPoolItem | null {
   const min = minRarity ? rarityRank(minRarity) : 0;
   let pool = items.filter((i) => rarityRank(i.rarity) >= min);
@@ -126,7 +132,7 @@ export function pickItem(rules: GachaRules, items: GachaPoolItem[], rand: () => 
     const total = weights.reduce((a, x) => a + x, 0);
     let chosen: string = present[present.length - 1];
     if (total <= 0) {
-      chosen = present[Math.floor(rand() * present.length)];
+      chosen = present[pickIndex(rand, present.length)];
     } else {
       let x = rand() * total;
       for (let k = 0; k < present.length; k++) {
@@ -139,7 +145,7 @@ export function pickItem(rules: GachaRules, items: GachaPoolItem[], rand: () => 
     }
     cands = pool.filter((i) => (i.rarity || 'common') === chosen);
   }
-  return cands[Math.floor(rand() * cands.length)] ?? null;
+  return cands[pickIndex(rand, cands.length)] ?? null;
 }
 
 /** count 回引く。pity はエピック以上が出ていない回数（出たら0に戻る）。10連の10回目は、それまでに保証のレアリティ以上がなければ保証 */
