@@ -5,12 +5,13 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-BRANCH_ARG=""; NO_PULL=0; FORCE_WEB=0
+BRANCH_ARG=""; NO_PULL=0; FORCE_WEB=0; ACCEPT_DS_REMOVAL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -b|--branch) [ $# -ge 2 ] || cf_die 2 "--branch にブランチ名を指定してください"; BRANCH_ARG="$2"; shift 2 ;;
     --no-pull)   NO_PULL=1; shift ;;
     --force-web) FORCE_WEB=1; shift ;;
+    --accept-data-store-removal) ACCEPT_DS_REMOVAL=1; shift ;;
     -h|--help)   sed -n '2,5p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) cf_die 2 "知らない引数です: $1" ;;
   esac
@@ -61,13 +62,23 @@ if [ -d data-store ] && [ -n "$(ls -A data-store 2>/dev/null)" ]; then
   # 古い順は更新日時ではなく名前（日時）で決める（cp -a は元の更新日時を引き継ぐため）
   ls -1d "$CF_STATE_DIR"/backup-data-store/*/ 2>/dev/null | sort -r | tail -n +6 | while IFS= read -r d; do rm -rf -- "$d"; done
 fi
+RESTORE_DS=0
 guard_db_paths() { # $1 = 取り込み先の ref
-  local touched
+  local touched changes
   touched="$(git diff --name-only "HEAD" "$1" -- 'data-store' '*.db' '*.db-shm' '*.db-wal' '*.redb' 2>/dev/null || true)"
+  # 「git の追跡から外すだけ」（data-store/ の中の削除だけ）なら、オプションで許可できる。
+  # 取り込みで実ファイルが消えるので、取ってあるコピーから元に戻す（RESTORE_DS）。
+  if [ -n "$touched" ] && [ "$ACCEPT_DS_REMOVAL" -eq 1 ]; then
+    changes="$(git diff --name-status "HEAD" "$1" -- 'data-store' '*.db' '*.db-shm' '*.db-wal' '*.redb' 2>/dev/null | cut -f1 | sort -u)"
+    if [ "$changes" = "D" ] && ! printf '%s\n' "$touched" | grep -qv '^data-store/'; then
+      cf_warn "上流が data-store/ のファイルを git の追跡から外しています。取り込み後、手元のファイルは取ってあるコピーから元に戻します。"
+      RESTORE_DS=1; return 0
+    fi
+  fi
   if [ -n "$touched" ]; then
     cf_err "取り込み先が、データベースのファイルを変更・削除しています。手元のデータが消える恐れがあるため中止しました（何も変更していません）："
     printf '%s\n' "$touched" >&2
-    cf_err "data-store/ のコピーは $CF_STATE_DIR/backup-data-store/ にあります。内容を確認してから、手動で git の操作をしてください。"
+    cf_err "data-store/ のコピーは $CF_STATE_DIR/backup-data-store/ にあります。上流が data-store/ の追跡を外しただけ（削除のみ）なら、update.sh --accept-data-store-removal で安全に取り込めます（ファイルは元に戻します）。それ以外なら内容を確認してから手動で git の操作をしてください。"
     exit 3
   fi
 }
@@ -104,6 +115,10 @@ if [ "$NO_PULL" -eq 0 ]; then
   fi
 else
   cf_info "--no-pull：取得はせず、今のコミットをビルドします"
+fi
+if [ "$RESTORE_DS" -eq 1 ] && [ -n "${DS_BK:-}" ]; then
+  mkdir -p data-store && cp -an "$DS_BK/." data-store/
+  cf_ok "data-store/ のファイルを元に戻しました（git の追跡からは外れています）"
 fi
 NEW_HEAD="$(git rev-parse HEAD)"
 if [ "$OLD_HEAD" != "$NEW_HEAD" ]; then

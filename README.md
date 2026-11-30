@@ -55,7 +55,7 @@ GitHub から ZIP を落として上書きする代わりに、**ダブルクリ
 - redb は**リポジトリの外**（既定 `~/castlefield-data/castlefield.redb`、WSL の ext4 上）に置き、環境変数 `CF_REDB_PATH` でサーバーに渡します。更新・フォルダの入れ替え・ZIP の上書きで消えません。スクリプトにデータベースを消す処理はありません
 - `/mnt/c/...` など Windows のドライブ上のデータベースは**拒否**します（redb が壊れる恐れ）
 - サーバーを起動する直前（止まっているとき）に、`~/castlefield-data/backups/` へ自動でコピーを取ります（既定で直近7つ。`CF_BACKUP_KEEP=0` で無効）。バックアップに失敗したら起動しません
-- 旧 Node 版の `data-store/castlefield.db` は、いまの main では git に追跡されたままです（`.gitignore` に入っているのに）。そのため `update` は、**git を動かす前に `data-store/` を `~/.local/state/castlefield/backup-data-store/` へコピー**し、取り込み先がデータベースのファイル（`data-store/`・`*.db`・`*.redb`）を変更・削除するときは**止まります**。このファイルが「変更あり」と出ても、`git checkout` / `git stash` で戻さないでください（消えます）。追跡を外す対応は別のPRで行うのがおすすめです
+- 旧 Node 版の `data-store/castlefield.db` は、いまの main では git に追跡されたままです（`.gitignore` に入っているのに）。そのため `update` は、**git を動かす前に `data-store/` を `~/.local/state/castlefield/backup-data-store/` へコピー**し、取り込み先がデータベースのファイル（`data-store/`・`*.db`・`*.redb`）を変更・削除するときは**止まります**。このファイルが「変更あり」と出ても、`git checkout` / `git stash` で戻さないでください（消えます）。追跡を外すPR（`fix/untrack-data-store`）が入ったあとは、`update` が「データベースの追跡解除」で止まります。**そのときは `bash scripts/wsl/update.sh --accept-data-store-removal`**（`update.bat --accept-data-store-removal`）を1回だけ実行してください。削除だけの変更に限って取り込み、`data-store/` のファイルは取ってあるコピーから元に戻します（内容が変更されるコミットや、`data-store/` の外の DB には使えません）
 
 ### Cloudflare Tunnel
 

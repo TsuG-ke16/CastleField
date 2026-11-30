@@ -189,6 +189,13 @@ check "終了コード 3" test $rc -eq 3
 check "DB の中身が無事" grep -q LEGACY data-store/castlefield.db
 check "data-store のコピーが取られた（最新のコピーが LEGACY）" bash -c "cat \"\$(ls -1d $HOME/.local/state/castlefield/backup-data-store/*/ | sort | tail -1)castlefield.db\" | grep -qx LEGACY"
 
+echo "== 17. 追跡解除だけの上流は --accept-data-store-removal で、手元のファイルを残して取り込める"
+RUN update --accept-data-store-removal >"$T/o17" 2>&1; rc=$?
+check "終了コード 0" test $rc -eq 0
+check "手元の DB ファイルが元の中身で残っている" grep -qx LEGACY data-store/castlefield.db
+check "git の追跡からは外れている" test -z "$(git ls-files data-store)"
+check "未コミット扱いにならず、次の update も通る" bash -c "cd $T/work && bash scripts/wsl/update.sh >/dev/null 2>&1"
+
 echo "== 15. 別プロセスの pid を pid ファイルに書かれても kill しない"
 sleep 1000 & SLP=$!
 echo $SLP > "$HOME/.local/state/castlefield/server.pid"
