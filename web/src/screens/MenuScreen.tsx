@@ -7,6 +7,7 @@ import { PaintedIcon, type PaintedIconName } from '../components/ui/PaintedIcon'
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
+import { CardGuideScreen } from './CardGuideScreen';
 import styles from './MenuScreen.module.css';
 
 const SKIN_FILTER_TABS: Array<{ id: 'all' | 'castle' | 'soldier' | 'back' | 'frame'; label: string }> = [
@@ -65,7 +66,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [transferCode, setTransferCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [transferNote, setTransferNote] = useState<string | null>(null);
-  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide'>('main');
+  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide' | 'catalog'>('main');
   const [skinFilter, setSkinFilter] = useState<'all' | 'castle' | 'soldier' | 'back' | 'frame'>('all');
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
   const [tutorialResetNote, setTutorialResetNote] = useState(false);
@@ -456,6 +457,10 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     );
   }
 
+  if (subPage === 'catalog') {
+    return <CardGuideScreen onBack={() => setSubPage('main')} />;
+  }
+
   if (subPage === 'guide') {
     return (
       <section className={styles.page}>
@@ -659,6 +664,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       action: () => setSubPage('missions'),
     },
     { label: '戦績・対戦履歴', desc: `直近のバトル結果とログを確認（${matchHistory.length}件）`, icon: 'mission', action: () => setSubPage('history') },
+    { label: '図鑑', desc: 'カード・魔物のくわしい説明、ストーリー、排出率', icon: 'catalog', action: () => setSubPage('catalog') },
     { label: '遊び方ガイド', desc: '属性相性と城攻め・合成の基本ルール', icon: 'help', action: () => setSubPage('guide') },
   ];
 
