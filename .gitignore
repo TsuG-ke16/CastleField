@@ -20,3 +20,11 @@ assets/v2/raw/
 # Rust build artifacts
 rust/target/
 rust/server/target/
+
+# レビュー用のスクリーンショット・参考画像・試作の出力は、コミットしない
+# （古い参考画像が残っていると、AI が絵やデザインを作るときに混ざって、ゴミを量産する）
+assets/review/
+ui-tests/review/
+assets/v2/blender/previews/
+assets/models/diorama/renders/
+assets/models/diorama/tripo_refs/
