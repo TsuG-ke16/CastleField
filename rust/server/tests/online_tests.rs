@@ -571,6 +571,16 @@ async fn server_counts_period_missions_and_pays_once() {
         .unwrap();
     assert_eq!(b_win["progress"], 0, "負けた人の勝利は数えない");
 
+    // ホームの札：達成していて受け取っていない数
+    let claimable = ["daily", "weekly", "season"]
+        .iter()
+        .flat_map(|k| m[*k]["missions"].as_array().unwrap().clone())
+        .filter(|x| x["completed"] == true && x["claimed"] == false)
+        .count();
+    assert!(claimable >= 2, "w_play・w_win は達成している");
+    let h = post(&app, "/api/home", a.clone()).await.1;
+    assert_eq!(h["missionsClaimable"], json!(claimable));
+
     // 受け取りは1回だけ
     let r = post(&app, "/api/missions/claim", with(&a, "w_play"))
         .await
@@ -581,6 +591,8 @@ async fn server_counts_period_missions_and_pays_once() {
         .await
         .1;
     assert_eq!(r2["reason"], "もう受け取っています");
+    let h = post(&app, "/api/home", a.clone()).await.1;
+    assert_eq!(h["missionsClaimable"], json!(claimable - 1));
 
     // 次の日：デイリーの鍵が変わり、ウィークリーはそのまま
     clock.fetch_add(24 * 3600 * 1000, Ordering::SeqCst);
