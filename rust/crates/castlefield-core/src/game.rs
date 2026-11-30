@@ -1085,7 +1085,7 @@ impl Game {
         if eff == "armorCastle" {
             self.add_armor(&pid, def.amount.unwrap_or(0));
         } else if eff == "shieldSoldier" {
-            let amt = def.amount.unwrap_or(0);
+            let amt = def.amount.unwrap_or(0) + self.stage_effect_bonus("shieldSoldier");
             let sid = target
                 .and_then(|t| t.soldier_id.clone())
                 .or_else(|| def_state.soldier_ids.first().cloned())
@@ -1805,6 +1805,13 @@ impl Game {
         }
     }
 
+    /// ステージで、カードの効果の数値（amount。凍結は turns）に足す量（JS の stageEffectBonus）
+    fn stage_effect_bonus(&self, effect: &str) -> i32 {
+        self.stage_def()
+            .and_then(|d| d.effect_bonus.get(effect).copied())
+            .unwrap_or(0)
+    }
+
     fn stage_def(&self) -> Option<&crate::data::StageDef> {
         self.config.stages.as_ref()?.get(&self.stage)
     }
@@ -2197,7 +2204,13 @@ impl Game {
                 }
             }
             "defense" => {
-                let amt = def.amount.unwrap_or(0);
+                // 氷のステージ：盾が厚くなる（城壁には足さない。JS の playSupport）
+                let amt = def.amount.unwrap_or(0)
+                    + if eff == "shieldSoldier" {
+                        self.stage_effect_bonus(eff)
+                    } else {
+                        0
+                    };
                 if eff == "shieldSoldier" {
                     let sid = target.soldier_id.clone().unwrap_or_default();
                     if let Some(s) = self
@@ -2235,7 +2248,7 @@ impl Game {
 
         match eff {
             "damageEnemyCastle" => {
-                let amt = def.amount.unwrap_or(0);
+                let amt = def.amount.unwrap_or(0) + self.stage_effect_bonus(eff);
                 if let Some(mid) = &target.monster_id {
                     self.events.push(GameEvent::SpellCast {
                         player_id: pid.into(),
@@ -2268,7 +2281,7 @@ impl Game {
                 }
             }
             "damageEnemySoldiers" => {
-                let amt = def.amount.unwrap_or(0);
+                let amt = def.amount.unwrap_or(0) + self.stage_effect_bonus(eff);
                 self.events.push(GameEvent::SpellCast {
                     player_id: pid.into(),
                     spell_type: card_type.into(),
@@ -2394,7 +2407,7 @@ impl Game {
                 });
             }
             "freezeEnemySoldiers" => {
-                let turns = def.turns.unwrap_or(1);
+                let turns = def.turns.unwrap_or(1) + self.stage_effect_bonus(eff);
                 let sids: Vec<String> = self.players[&opp_id]
                     .soldiers
                     .iter()

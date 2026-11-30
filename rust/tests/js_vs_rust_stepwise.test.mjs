@@ -273,6 +273,19 @@ for (const [a, b, o] of STAGE_ELEMENT) {
   });
 }
 
+// ステージの魔法の増加（effectBonus）：古代遺跡の城・兵士へのダメージの魔法+2（攻撃を受けたときの防御の量も）
+const STAGE_EFFECT = [
+  ['mage+fireball', 'knight+thunder', { stage: 'ruins', seed: 1 }], ['infantry+fireball', 'knight+bolt', { stage: 'ruins', seed: 2, defend: true }],
+  ['knight+thunder', 'infantry+fireball', { stage: 'ruins', seed: 3, first: 'p2' }], ['infantry+bigThunder', 'heavy+inferno', { stage: 'ruins', seed: 1, defend: true }],
+  ['infantry+shield', 'knight+thunder', { stage: 'ruins', seed: 2, defend: true, first: 'p2' }],
+];
+for (const [a, b, o] of STAGE_EFFECT) {
+  test(`JS と Rust が1手ずつ一致する（ステージの魔法の増加）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
 // cards.json の全カードから、1〜3種類の山札を決まった乱数で作って比べる（魔物・夜・天候・防御・先攻も混ぜる）。
 // ステージは草原だけ（溶岩・氷・遺跡・砂漠のしかけは Rust にまだない）
 test('JS と Rust が1手ずつ一致する：全カードから作った山札の組み合わせ 80 組', () => {
