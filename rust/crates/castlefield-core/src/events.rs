@@ -283,6 +283,12 @@ pub enum GameEvent {
         name: Option<String>,
         previous_name: Option<String>,
     },
+    /// 溶岩のステージの噴火（このあと、そのマスの兵士の soldierDamaged（eruption）→ statusApplied（burn））
+    StageEruption {
+        road_id: String,
+        square: usize,
+        amount: i32,
+    },
     /// 大雨の雷（このあと castleDamaged）
     WeatherLightning {
         player_id: String,
@@ -866,6 +872,16 @@ impl GameEvent {
                 ("playerId", opt_s(player_id)),
                 ("name", opt_s(name)),
                 ("previousName", opt_s(previous_name)),
+            ]),
+            GameEvent::StageEruption {
+                road_id,
+                square,
+                amount,
+            } => obj(vec![
+                ("type", JsonValue::String("stageEruption".into())),
+                ("roadId", JsonValue::String(road_id.clone())),
+                ("square", JsonValue::Number(*square as f64)),
+                ("amount", JsonValue::Number(*amount as f64)),
             ]),
             GameEvent::WeatherLightning { player_id, amount } => obj(vec![
                 ("type", JsonValue::String("weatherLightning".into())),

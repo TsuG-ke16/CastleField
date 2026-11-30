@@ -49,6 +49,8 @@ impl PoisonStatus {
 pub struct Statuses {
     pub poison: Option<PoisonStatus>,
     pub frozen: i32,
+    /// やけど（溶岩のステージ）。turns はいつも Some（回数が来たら治る）
+    pub burn: Option<PoisonStatus>,
 }
 
 impl Statuses {
@@ -62,6 +64,13 @@ impl Statuses {
                     .unwrap_or(JsonValue::Null),
             ),
             ("frozen", JsonValue::Number(self.frozen as f64)),
+            (
+                "burn",
+                self.burn
+                    .as_ref()
+                    .map(|p| p.to_json())
+                    .unwrap_or(JsonValue::Null),
+            ),
         ])
     }
 }
