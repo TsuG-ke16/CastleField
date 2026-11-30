@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# 最新コードの取得と、必要な分だけの再ビルド。サーバーは止めも起動もしない。
+#   update.sh [-b|--branch ブランチ] [--no-pull] [--force-web]
+# 失敗したら非 0 で終わり、何も壊さない（古い dist はそのまま残す）。
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+BRANCH_ARG=""; NO_PULL=0; FORCE_WEB=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -b|--branch) [ $# -ge 2 ] || cf_die 2 "--branch にブランチ名を指定してください"; BRANCH_ARG="$2"; shift 2 ;;
+    --no-pull)   NO_PULL=1; shift ;;
+    --force-web) FORCE_WEB=1; shift ;;
+    -h|--help)   sed -n '2,5p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    *) cf_die 2 "知らない引数です: $1" ;;
+  esac
+done
+
+cf_load_config
+[ -n "$BRANCH_ARG" ] && CF_BRANCH="$BRANCH_ARG"
+cf_load_toolchains
+cf_require_cmds git cargo node npm flock sha256sum
+cf_lock
+cd "$CF_REPO"
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+  || cf_die 2 "ここは git のリポジトリではありません（ZIP を展開したフォルダ？）。README の「ZIP から移行する」を見て git clone してください。"
+
+# ---- ビルドで毎回書き換わる「追跡済みの生成物」は、差分の判定から外す ----------------
+# （コミット済みの wasm と tsbuildinfo。ビルドのたびに変わるので、戻してから判定する）
+GENERATED="web/public/wasm/castlefield_wasm.wasm web/tsconfig.tsbuildinfo"
+for f in $GENERATED; do
+  if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && ! git diff --quiet -- "$f"; then
+    git checkout -- "$f"
+  fi
+done
+
+# ---- 未コミットの変更があれば、何もせず止まる ------------------------------------------
+DIRTY="$(git status --porcelain --untracked-files=no)"
+if [ -n "$DIRTY" ]; then
+  cf_err "未コミットの変更があるため、更新を中止しました（何も変更していません）。"
+  printf '%s\n' "$DIRTY" >&2
+  cf_err "変更を commit するか、不要なら 'git checkout -- <ファイル>' / 'git stash' で退避してからやり直してください。"
+  exit 3
+fi
+
+OLD_HEAD="$(git rev-parse HEAD)"
+
+# ---- 最新コードの取得 ----------------------------------------------------------------
+if [ "$NO_PULL" -eq 0 ]; then
+  git remote get-url "$CF_REMOTE" >/dev/null 2>&1 || cf_die 2 "リモート '$CF_REMOTE' がありません（git remote -v を確認）"
+  cf_info "ブランチ '$CF_BRANCH' を $CF_REMOTE から取得します"
+  git fetch --prune "$CF_REMOTE" || cf_die 5 "git fetch に失敗しました（ネットワークを確認）"
+  REMOTE_REF="refs/remotes/$CF_REMOTE/$CF_BRANCH"
+  if ! git rev-parse --verify -q "$REMOTE_REF^{commit}" >/dev/null; then
+    cf_err "リモートにブランチ '$CF_BRANCH' がありません。あるブランチ："
+    git for-each-ref --format='  %(refname:short)' "refs/remotes/$CF_REMOTE" >&2
+    exit 2
+  fi
+  CUR="$(git symbolic-ref --short -q HEAD || echo "")"
+  if [ "$CUR" != "$CF_BRANCH" ]; then
+    if git show-ref --verify -q "refs/heads/$CF_BRANCH"; then
+      git switch "$CF_BRANCH"
+    else
+      git switch -c "$CF_BRANCH" --track "$CF_REMOTE/$CF_BRANCH"
+    fi
+  fi
+  if [ "$(git rev-parse HEAD)" = "$(git rev-parse "$REMOTE_REF")" ]; then
+    cf_info "すでに最新です（$(git rev-parse --short HEAD)）"
+  elif git merge-base --is-ancestor HEAD "$REMOTE_REF"; then
+    git merge --ff-only "$REMOTE_REF" >/dev/null
+  elif git merge-base --is-ancestor "$REMOTE_REF" HEAD; then
+    cf_warn "手元のコミットがリモートより進んでいます。取り込むものはありません。"
+  else
+    cf_die 3 "手元とリモートの履歴が分かれています（自動ではマージしません）。git log / git status を確認してください。"
+  fi
+else
+  cf_info "--no-pull：取得はせず、今のコミットをビルドします"
+fi
+NEW_HEAD="$(git rev-parse HEAD)"
+if [ "$OLD_HEAD" != "$NEW_HEAD" ]; then
+  cf_info "更新：$(git rev-parse --short "$OLD_HEAD") → $(git rev-parse --short "$NEW_HEAD")"
+  git log --oneline --no-decorate "$OLD_HEAD..$NEW_HEAD" 2>/dev/null | head -n 15 || true
+fi
+
+# ---- npm（package.json / package-lock.json が変わったときだけ npm ci） ---------------
+STAMPS="$CF_STATE_DIR/stamps"; mkdir -p "$STAMPS"
+NPM_KEY="$( { cat web/package.json web/package-lock.json; node -v; } | cf_sha )"
+DID_NPM=0
+if [ ! -d web/node_modules ] || [ "$(cat "$STAMPS/npm" 2>/dev/null || true)" != "$NPM_KEY" ]; then
+  rm -f "$STAMPS/npm"   # 途中で失敗したら、次回また npm ci する
+  (cd web && cf_run "npm ci" npm ci --no-audit --no-fund) || exit 1
+  echo "$NPM_KEY" > "$STAMPS/npm"; DID_NPM=1
+else
+  cf_info "npm：依存関係に変更なし（npm ci は省略）"
+fi
+
+# ---- Rust：WASM（cargo のキャッシュに任せる。変更がなければ一瞬で終わる） ---------------
+WASM_OUT="$(cf_wasm_out)"
+CARGO_TARGET_DIR="$(cf_target_dir wasm)" cf_run "cargo build wasm" \
+  cargo build --manifest-path rust/Cargo.toml -p castlefield-wasm \
+  --target wasm32-unknown-unknown --release --locked || exit 1
+[ -f "$WASM_OUT" ] || cf_die 1 "WASM が出力されていません: $WASM_OUT"
+WASM_DEST="web/public/wasm/castlefield_wasm.wasm"
+mkdir -p "$(dirname "$WASM_DEST")"
+cmp -s "$WASM_OUT" "$WASM_DEST" || cp "$WASM_OUT" "$WASM_DEST"
+
+# ---- Rust：サーバー -------------------------------------------------------------------
+SERVER_BIN="$(cf_server_bin)"
+BIN_BEFORE="$(sha256sum "$SERVER_BIN" 2>/dev/null | cut -d' ' -f1 || true)"
+CARGO_TARGET_DIR="$(cf_target_dir server)" cf_run "cargo build server" \
+  cargo build --manifest-path rust/server/Cargo.toml --release --locked || exit 1
+[ -x "$SERVER_BIN" ] || cf_die 1 "サーバーの実行ファイルがありません: $SERVER_BIN"
+BIN_AFTER="$(sha256sum "$SERVER_BIN" | cut -d' ' -f1)"
+
+# ---- フロントエンド（web / data / assets / WASM / 依存関係のどれかが変わったときだけ） ----
+TREES="$(git rev-parse HEAD:web HEAD:data HEAD:assets 2>/dev/null || true)"
+WEB_KEY="$( { echo "$TREES"; sha256sum "$WASM_DEST"; echo "$NPM_KEY"; } | cf_sha )"
+DID_WEB=0
+if [ "$FORCE_WEB" -eq 1 ] || [ ! -f web/dist/index.html ] || [ "$(cat "$STAMPS/web" 2>/dev/null || true)" != "$WEB_KEY" ]; then
+  rm -f "$STAMPS/web"
+  # 失敗しても今の画面を壊さないよう、古い dist を退避してからビルドする
+  rm -rf web/dist.prev
+  [ -d web/dist ] && mv web/dist web/dist.prev
+  if (cd web && cf_run "web build (tsc + vite)" npm run build); then
+    rm -rf web/dist.prev
+    echo "$WEB_KEY" > "$STAMPS/web"; DID_WEB=1
+  else
+    rm -rf web/dist
+    [ -d web/dist.prev ] && mv web/dist.prev web/dist
+    cf_err "フロントエンドのビルドに失敗しました。以前の画面（dist）はそのまま残してあります。"
+    exit 1
+  fi
+else
+  cf_info "web：変更なし（フロントエンドの再ビルドは省略）"
+fi
+
+# ビルドが書き換えた生成物は、次回の判定に影響しないよう戻しておく
+for f in web/tsconfig.tsbuildinfo; do
+  if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && ! git diff --quiet -- "$f"; then git checkout -- "$f"; fi
+done
+
+cf_ok "更新完了（$(git rev-parse --short HEAD)）：npm ci=$([ $DID_NPM = 1 ] && echo 実行 || echo 省略) / フロント再ビルド=$([ $DID_WEB = 1 ] && echo 実行 || echo 省略) / サーバー=$([ "$BIN_BEFORE" = "$BIN_AFTER" ] && echo 変更なし || echo 更新)"

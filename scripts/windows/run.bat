@@ -1,0 +1,46 @@
+@echo off
+rem CastleField v2: Windows -> WSL launcher. Called from the root .bat files.
+rem   run.bat <script-name>   (CF_ARGS = extra args, CF_HOLD=1 keeps log window open)
+rem Optional env: CF_WSL_DISTRO (distro name, e.g. Ubuntu), CF_NO_PAUSE=1
+setlocal EnableExtensions
+chcp 65001 >nul
+
+where wsl.exe >nul 2>&1
+if errorlevel 1 (
+  echo [castlefield] ERROR: wsl.exe not found. Install WSL2 first: wsl --install -d Ubuntu
+  if not "%CF_NO_PAUSE%"=="1" pause
+  exit /b 2
+)
+
+set "WSLOPT="
+if defined CF_WSL_DISTRO set "WSLOPT=-d %CF_WSL_DISTRO%"
+
+rem Convert this folder to a Linux path. Works for C:\... and \\wsl.localhost\Ubuntu\...
+set "REPO="
+for /f "usebackq delims=" %%P in (`wsl.exe %WSLOPT% wslpath -a -u "%~dp0..\.."`) do set "REPO=%%P"
+if not defined REPO (
+  echo [castlefield] ERROR: could not convert the path to a WSL path: %~dp0
+  echo Is the distro installed and started? Try: wsl -l -v   (set CF_WSL_DISTRO if needed^)
+  if not "%CF_NO_PAUSE%"=="1" pause
+  exit /b 2
+)
+
+wsl.exe %WSLOPT% --cd ~ -e bash "%REPO%/scripts/wsl/%~1.sh" %CF_ARGS%
+set "RC=%ERRORLEVEL%"
+
+if not "%RC%"=="0" (
+  echo.
+  echo [castlefield] FAILED (exit code %RC%^). Read the messages above.
+  if not "%CF_NO_PAUSE%"=="1" pause
+  exit /b %RC%
+)
+
+if "%CF_HOLD%"=="1" (
+  wsl.exe %WSLOPT% --cd ~ -e bash "%REPO%/scripts/wsl/hold.sh"
+  exit /b 0
+)
+
+echo.
+echo [castlefield] Done.
+if not "%CF_NO_PAUSE%"=="1" pause
+exit /b 0
