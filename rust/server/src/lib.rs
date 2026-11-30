@@ -201,6 +201,59 @@ pub struct EconomyProfile {
     /// ガチャの履歴（古い順。直近 GACHA_HISTORY_MAX 件だけ残す）
     #[serde(default)]
     pub gacha_history: Vec<GachaLog>,
+    /// コイン・ポイントの出入り（古い順。直近 LEDGER_MAX 件だけ残す）
+    #[serde(default)]
+    pub ledger: Vec<LedgerEntry>,
+}
+
+/// お財布の出入りの記録に残す件数
+pub const LEDGER_MAX: usize = 50;
+
+/// お財布の出入り1件（旧 Node 版の coin_ledger と同じ中身）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerEntry {
+    /// "coins" か "points"
+    pub currency: String,
+    pub delta: i32,
+    /// gacha / duplicate / shop / exchange / match / ranked / mission / levelReward
+    pub reason: String,
+    pub balance_after: i32,
+    pub at: i64,
+}
+
+impl EconomyProfile {
+    /// コインを増減して、出入りを記録する（delta が0なら記録しない）
+    pub fn add_coins(&mut self, delta: i32, reason: &str, at: i64) {
+        self.coins += delta;
+        self.note("coins", delta, reason, at);
+    }
+
+    /// ポイントを増減して、出入りを記録する（delta が0なら記録しない）
+    pub fn add_points(&mut self, delta: i32, reason: &str, at: i64) {
+        self.points += delta;
+        self.note("points", delta, reason, at);
+    }
+
+    fn note(&mut self, currency: &str, delta: i32, reason: &str, at: i64) {
+        if delta == 0 {
+            return;
+        }
+        let balance_after = if currency == "coins" {
+            self.coins
+        } else {
+            self.points
+        };
+        self.ledger.push(LedgerEntry {
+            currency: currency.into(),
+            delta,
+            reason: reason.into(),
+            balance_after,
+            at,
+        });
+        let over = self.ledger.len().saturating_sub(LEDGER_MAX);
+        self.ledger.drain(..over);
+    }
 }
 
 /// ガチャの履歴に残す件数（旧 Node 版の /api/gacha/history が返す最大と同じ）
@@ -240,6 +293,7 @@ impl Default for EconomyProfile {
             xp: 0,
             level_rewards: Vec::new(),
             gacha_history: Vec::new(),
+            ledger: Vec::new(),
         }
     }
 }
@@ -1588,13 +1642,13 @@ pub(crate) fn gacha_pull(
     if prof.coins < cost {
         return Err("コインが足りません".into());
     }
-    prof.coins -= cost;
+    let now = (state.clock)();
+    prof.add_coins(-cost, "gacha", now);
     let (picks, pity) =
         gacha::roll_many(&state.gacha, &state.gacha_pool, rng, prof.pity_count, count);
     prof.pity_count = pity;
     let mut results = Vec::new();
     let group = prof.gacha_rolls + 1;
-    let now = (state.clock)();
     for picked in picks {
         prof.gacha_rolls += 1;
         let is_new = !prof.owned_skins.contains(&picked.0);
@@ -1608,7 +1662,7 @@ pub(crate) fn gacha_pull(
                 .get(&picked.2)
                 .copied()
                 .unwrap_or(0);
-            prof.points += gained;
+            prof.add_points(gained, "duplicate", now);
         }
         prof.gacha_history.push(GachaLog {
             group,
@@ -1680,7 +1734,7 @@ async fn api_economy_buy(
                 Json(json!({ "ok": false, "reason": "ポイントが足りません" })),
             );
         }
-        prof.points -= pt_price;
+        prof.add_points(-pt_price, "exchange", (state.clock)());
     } else {
         if prof.coins < *base_price {
             return (
@@ -1688,7 +1742,7 @@ async fn api_economy_buy(
                 Json(json!({ "ok": false, "reason": "コインが足りません" })),
             );
         }
-        prof.coins -= *base_price;
+        prof.add_coins(-*base_price, "shop", (state.clock)());
     }
     prof.owned_skins.push(req.item_id);
     if let Err(e) = save_profile(&db, &prof) {

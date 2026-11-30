@@ -341,7 +341,7 @@ pub async fn api_progress_claim(
         );
     }
     let coins: i32 = want.iter().map(|l| cfg.reward_coins(*l)).sum();
-    p.coins += coins;
+    p.add_coins(coins, "levelReward", (state.clock)());
     p.level_rewards.extend(want.iter().copied());
     p.level_rewards.sort_unstable();
     if let Err(e) = crate::save_profile(&db, &p) {

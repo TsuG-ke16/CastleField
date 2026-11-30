@@ -68,6 +68,7 @@
 | #280 | `feature/cloud-decks` | クラウドのデッキ（4枠・モードごと・リビジョンで上書きを防ぐ・端末のデッキの取り込み） |
 | #281 | `feature/ranked-cloud-deck` | ランクマッチでクラウドの使用中のデッキを使う（コスト制の決まりに合えば。合わなければ見本） |
 | #282 | `feature/gacha-history` | ガチャの履歴（直近100件・新しい順・書き出しに入る） |
+| #283 | `feature/wallet-ledger` | お財布の出入りの記録（コイン・ポイント、理由・後の残高。wallet の返事と書き出しに） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。

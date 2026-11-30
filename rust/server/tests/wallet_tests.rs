@@ -326,3 +326,43 @@ async fn gacha_history_lists_pulls_newest_first() {
     .await;
     assert_eq!(h3["history"].as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn wallet_ledger_records_every_coin_and_point_change() {
+    let e = env("ledger");
+    let a = guest(&e).await;
+    let w0 = post(&e, "/api/economy/wallet", a.clone()).await;
+    assert_eq!(w0["ledger"], json!([]));
+    let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
+    assert_eq!(g["ok"], true, "{g}");
+    let w = post(&e, "/api/economy/wallet", a.clone()).await;
+    let ledger = w["ledger"].as_array().unwrap();
+    // いちばん古いのがガチャの支払い（新しい順なので最後）
+    let pay = ledger.last().unwrap();
+    assert_eq!(pay["currency"], "coins");
+    assert_eq!(pay["reason"], "gacha");
+    assert_eq!(
+        pay["delta"].as_i64().unwrap(),
+        -(w0["coins"].as_i64().unwrap() - w["coins"].as_i64().unwrap())
+    );
+    assert_eq!(pay["balanceAfter"], w["coins"]);
+    // 重複のポイントは、合計がポイントの増え方と同じ。最新の残高はいちばん上の記録と同じ
+    let dup: i64 = ledger
+        .iter()
+        .filter(|x| x["reason"] == "duplicate")
+        .map(|x| x["delta"].as_i64().unwrap())
+        .sum();
+    assert_eq!(
+        dup,
+        w["points"].as_i64().unwrap() - w0["points"].as_i64().unwrap()
+    );
+    if let Some(top_pt) = ledger.iter().find(|x| x["currency"] == "points") {
+        assert_eq!(top_pt["balanceAfter"], w["points"]);
+    }
+    // 書き出しにも入る
+    let x = post(&e, "/api/account/export", a.clone()).await;
+    assert_eq!(
+        x["wallet"]["ledger"].as_array().unwrap().len(),
+        ledger.len()
+    );
+}
