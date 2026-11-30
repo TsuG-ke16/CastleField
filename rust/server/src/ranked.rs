@@ -99,6 +99,9 @@ pub struct Account {
     /// 付けているアイコンフレーム（サーバーの所持品にあるものだけ）。ほかの人にも見える
     #[serde(default)]
     pub icon_frame: Option<String>,
+    /// 公開設定（stats・history・decks・ranking → public / friends / private）。書いていないものは data/profile.json の既定
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -156,7 +159,7 @@ pub struct RankRecord {
     pub claimed_seasons: Vec<u32>,
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(
+pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(
     db: &Database,
     table: TableDefinition<&str, &str>,
     key: &str,
@@ -196,7 +199,7 @@ pub(crate) fn index_name(state: &AppState, acc: &Account) {
         .insert(acc.user_id.clone(), acc.name.to_lowercase());
 }
 
-fn write_json<T: Serialize>(
+pub(crate) fn write_json<T: Serialize>(
     db: &Database,
     table: TableDefinition<&str, &str>,
     key: &str,
@@ -560,6 +563,7 @@ pub async fn api_account_guest(
         created_at: (state.clock)(),
         avatar: None,
         icon_frame: None,
+        privacy: None,
     };
     let db = state.db.lock().unwrap();
     if let Err(e) = write_json(&db, ACCOUNTS_TABLE, &acc.user_id, &acc) {
@@ -854,11 +858,14 @@ pub async fn api_ranked_leaderboard(
         .enumerate()
         .map(|(i, (r, e))| {
             let pos = i as u32 + 1;
+            // 公開設定の ranking が「非公開」なら匿名（旧 Node 版と同じ。「フレンドだけ」は表に出す）
+            let acc = accounts.get(&r.user_id);
+            let hide = acc.is_some_and(|a| crate::profile::privacy_of(&state, a).get("ranking").map(String::as_str) == Some("private"));
             json!({
                 "position": pos,
-                "name": if r.name.is_empty() { "ゲスト".to_string() } else { r.name.clone() },
-                "avatar": accounts.get(&r.user_id).and_then(|a| a.avatar.clone()),
-                "iconFrame": accounts.get(&r.user_id).and_then(|a| a.icon_frame.clone()),
+                "name": if hide { "匿名プレイヤー".to_string() } else if r.name.is_empty() { "ゲスト".to_string() } else { r.name.clone() },
+                "avatar": if hide { None } else { acc.and_then(|a| a.avatar.clone()) },
+                "iconFrame": if hide { None } else { acc.and_then(|a| a.icon_frame.clone()) },
                 "rp": e.rp,
                 "matches": e.matches,
                 "wins": e.wins,

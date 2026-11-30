@@ -1229,3 +1229,124 @@ async fn name_search_follows_renames_and_survives_restart() {
     drop(e2);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn profile_shows_only_what_privacy_allows() {
+    let e = env("profileprivacy");
+    let owner = guest(&e, "Owner").await;
+    let friend = guest(&e, "Friend").await;
+    let stranger = guest(&e, "Stranger").await;
+    befriend(&e, &owner, &friend).await;
+    let view = |who: &Value| {
+        post(
+            &e,
+            "/api/profile/view",
+            with(who, json!({ "targetId": owner["userId"] })),
+        )
+    };
+
+    // 既定：戦績は公開、履歴・デッキは非公開（この版のサーバーは記録していないので、いつも null）
+    let v = view(&stranger).await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["profile"]["name"], "Owner");
+    assert_eq!(v["profile"]["stats"]["matches"], 0);
+    assert_eq!(v["profile"]["history"], Value::Null);
+    assert!(
+        v["profile"].get("privacy").is_none(),
+        "他人には公開設定を見せない"
+    );
+    assert!(v["profile"].get("secret").is_none());
+
+    // 本人は全部と公開設定
+    let me = post(&e, "/api/profile/view", with(&owner, json!({}))).await;
+    assert_eq!(me["profile"]["self"], true);
+    assert_eq!(me["profile"]["privacy"]["stats"], "public");
+    assert_eq!(me["profile"]["privacy"]["history"], "private");
+
+    // 戦績を「フレンドだけ」に：フレンドには見え、ほかの人には見えない
+    let s = post(
+        &e,
+        "/api/profile/settings",
+        with(&owner, json!({ "privacy": { "stats": "friends" } })),
+    )
+    .await;
+    assert_eq!(s["ok"], true, "{s}");
+    assert_eq!(s["privacy"]["stats"], "friends");
+    assert_eq!(
+        s["privacy"]["ranking"], "public",
+        "書かなかった項目は変わらない"
+    );
+    assert!(view(&friend).await["profile"]["stats"].is_object());
+    assert_eq!(view(&stranger).await["profile"]["stats"], Value::Null);
+    assert_eq!(view(&friend).await["profile"]["isFriend"], true);
+
+    // 「非公開」なら、フレンドにも見えない（本人には見える）
+    post(
+        &e,
+        "/api/profile/settings",
+        with(&owner, json!({ "privacy": { "stats": "private" } })),
+    )
+    .await;
+    assert_eq!(view(&friend).await["profile"]["stats"], Value::Null);
+    assert!(
+        post(&e, "/api/profile/view", with(&owner, json!({}))).await["profile"]["stats"]
+            .is_object()
+    );
+
+    // 正しくない設定は断る（変わらない）
+    for bad in [
+        json!({ "stats": "everyone" }),
+        json!({ "level": "public" }),
+        json!("public"),
+        json!({ "stats": 1 }),
+    ] {
+        let r = post(
+            &e,
+            "/api/profile/settings",
+            with(&owner, json!({ "privacy": bad })),
+        )
+        .await;
+        assert_eq!(r["ok"], false, "{bad}");
+        assert_eq!(r["reason"], "公開設定が正しくありません");
+    }
+    assert_eq!(
+        post(&e, "/api/profile/view", with(&owner, json!({}))).await["profile"]["privacy"]["stats"],
+        "private"
+    );
+
+    // ブロックしている・されている相手には見せない（どちら向きでも「見つかりません」）
+    f(
+        &e,
+        &owner,
+        "block",
+        json!({ "targetId": stranger["userId"] }),
+    )
+    .await;
+    let blocked = view(&stranger).await;
+    assert_eq!(blocked["ok"], false);
+    assert_eq!(blocked["reason"], "見つかりません");
+    let other_way = post(
+        &e,
+        "/api/profile/view",
+        with(&owner, json!({ "targetId": stranger["userId"] })),
+    )
+    .await;
+    assert_eq!(other_way["reason"], "見つかりません");
+
+    // いない人
+    let none = post(
+        &e,
+        "/api/profile/view",
+        with(&friend, json!({ "targetId": "g_nobody" })),
+    )
+    .await;
+    assert_eq!(none["reason"], "見つかりません");
+    // 本人確認が要る
+    let anon = post(
+        &e,
+        "/api/profile/view",
+        json!({ "userId": owner["userId"], "secret": "wrong", "targetId": owner["userId"] }),
+    )
+    .await;
+    assert_eq!(anon["ok"], false);
+}

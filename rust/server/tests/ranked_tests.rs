@@ -545,3 +545,35 @@ async fn public_profile_frame_must_be_owned_and_is_shown_to_opponent() {
     assert_eq!(r["ok"], true);
     assert!(r["iconFrame"].is_null());
 }
+
+#[tokio::test]
+async fn private_ranking_name_is_anonymous_on_the_leaderboard() {
+    let e = env("boardprivacy");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    for _ in 0..5 {
+        let (_, (tb, _)) = match_two(&e, &a, &b).await;
+        post(
+            &e,
+            "/api/action",
+            &json!({ "token": tb, "method": "surrender", "args": [] }),
+        )
+        .await;
+    }
+    // 「フレンドだけ」は表に出す（旧 Node 版と同じ。匿名にするのは「非公開」だけ）
+    let mut body = a.clone();
+    body["privacy"] = json!({ "ranking": "friends" });
+    assert_eq!(post(&e, "/api/profile/settings", &body).await["ok"], true);
+    let (_, board) = req(&e.app, "GET", "/api/ranked/leaderboard?limit=10", None).await;
+    assert_eq!(board["entries"][0]["name"], "Alice");
+
+    body["privacy"] = json!({ "ranking": "private" });
+    assert_eq!(post(&e, "/api/profile/settings", &body).await["ok"], true);
+    let (_, board) = req(&e.app, "GET", "/api/ranked/leaderboard?limit=10", None).await;
+    let first = &board["entries"][0];
+    assert_eq!(first["name"], "匿名プレイヤー");
+    assert_eq!(first["avatar"], Value::Null);
+    assert_eq!(first["position"], 1, "順位と RP はそのまま");
+    assert!(first["rp"].is_number());
+    assert_eq!(board["entries"][1]["name"], "Bob");
+}
