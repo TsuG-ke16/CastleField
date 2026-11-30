@@ -872,3 +872,33 @@ async fn playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card() 
     assert_eq!(r1["result"]["reason"], r2["result"]["reason"]);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn start_waits_for_the_second_player() {
+    let db = std::env::temp_dir().join(format!("cf_online_start_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("start-alone", "A", None, false),
+    )
+    .await;
+    let r = post(
+        &app,
+        "/api/action",
+        json!({ "token": ja["token"], "method": "start" }),
+    )
+    .await
+    .1;
+    assert_eq!(r["result"]["reason"], "対戦相手を待っています", "{r}");
+    assert_eq!(r["state"]["phase"], "ready");
+    let (_, jb) = post(
+        &app,
+        "/api/join",
+        join_body("start-alone", "B", None, false),
+    )
+    .await;
+    assert_eq!(jb["started"], true, "2人目が入ると始まる");
+    let _ = std::fs::remove_file(&db);
+}

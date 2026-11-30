@@ -1298,6 +1298,10 @@ async fn api_action(
         );
     }
     let result = match req.method.as_str() {
+        // 2人そろっていなければ始めない（相手のいないまま始まり、2人目が入ったときの開始の処理も飛ばされるため）
+        "start" if room.seats.len() < 2 => {
+            json!({ "ok": false, "reason": "対戦相手を待っています" })
+        }
         "start" => {
             let evs = room.game.start();
             room.push_events(evs);
