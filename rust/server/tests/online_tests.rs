@@ -760,3 +760,50 @@ async fn passphrase_and_name_lengths_follow_the_spec() {
     drop(room);
     let _ = std::fs::remove_file(&db);
 }
+
+async fn post_raw(app: &axum::Router, uri: &str, body: String) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let code = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn oversized_or_broken_bodies_get_json_errors() {
+    let db = std::env::temp_dir().join(format!("cf_online_body_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    // 16KB を超える本文は 413
+    let big = json!({ "token": "x", "method": "chat", "args": [{ "text": "あ".repeat(6000) }] })
+        .to_string();
+    assert!(big.len() > 16 * 1024);
+    let (code, r) = post_raw(&app, "/api/action", big).await;
+    assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        r,
+        json!({ "ok": false, "reason": "送る内容が大きすぎます" })
+    );
+    // 壊れた JSON・形の違う本文は 400
+    let (code, r) = post_raw(&app, "/api/action", "{ broken".into()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(r["ok"], false);
+    let (code, r) = post_raw(&app, "/api/join", "{}".into()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "合言葉がない");
+    assert_eq!(r["reason"], "送る内容の形が違います");
+    // API が自分で返す JSON の 400 はそのまま
+    let (code, r) = post(&app, "/api/join", json!({ "passphrase": "  " })).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(r["reason"], "合言葉を入力してください");
+    // デッキの保存は 64KB まで受け取る（鍵が違うので本人確認で断られる＝大きさでは断られない）
+    let deck =
+        json!({ "userId": "nobody", "secret": "x", "pad": "a".repeat(30 * 1024) }).to_string();
+    let (code, _) = post_raw(&app, "/api/decks/put", deck).await;
+    assert_ne!(code, StatusCode::PAYLOAD_TOO_LARGE);
+    let _ = std::fs::remove_file(&db);
+}

@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json};
@@ -783,6 +783,41 @@ pub fn create_state_with_clock(
     }))
 }
 
+/// API の本文の上限（CLAUDE.md STEP 4「大きすぎる本文（16KB 超）は 413」）
+pub const BODY_LIMIT: usize = 16 * 1024;
+/// デッキの保存・取り込みだけは大きめ（4枠ぶんのカードの一覧を送るため）
+pub const DECK_BODY_LIMIT: usize = 64 * 1024;
+
+/// 本文が読めなかったときの返事（axum の文字だけの返事）を `{ ok: false, reason }` にそろえる。
+/// 大きすぎる本文は 413、壊れた JSON・形の違う本文・Content-Type がないものは 400（CLAUDE.md STEP 4）。
+/// API が自分で返した JSON の返事はそのまま
+async fn json_rejections(res: axum::response::Response) -> axum::response::Response {
+    let status = res.status();
+    let is_json = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if is_json {
+        return res;
+    }
+    match status {
+        StatusCode::PAYLOAD_TOO_LARGE => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "reason": "送る内容が大きすぎます" })),
+        )
+            .into_response(),
+        StatusCode::BAD_REQUEST
+        | StatusCode::UNPROCESSABLE_ENTITY
+        | StatusCode::UNSUPPORTED_MEDIA_TYPE => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "reason": "送る内容の形が違います" })),
+        )
+            .into_response(),
+        _ => res,
+    }
+}
+
 pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(healthz))
@@ -813,8 +848,14 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         )
         .route("/api/account/export", post(account::api_account_export))
         .route("/api/decks/get", post(decks::api_decks_get))
-        .route("/api/decks/put", post(decks::api_decks_put))
-        .route("/api/decks/import", post(decks::api_decks_import))
+        .route(
+            "/api/decks/put",
+            post(decks::api_decks_put).layer(DefaultBodyLimit::max(DECK_BODY_LIMIT)),
+        )
+        .route(
+            "/api/decks/import",
+            post(decks::api_decks_import).layer(DefaultBodyLimit::max(DECK_BODY_LIMIT)),
+        )
         .route("/api/account/delete", post(account::api_account_delete))
         .route("/api/progress/claim", post(progress::api_progress_claim))
         .route("/api/missions", post(missions::api_missions))
@@ -854,6 +895,9 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
             "/api/ranked/claimSeason",
             post(ranked::api_ranked_claim_season),
         )
+        // 本文は16KBまで（CLAUDE.md STEP 4）。読めなかった本文への返事も { ok: false, reason } にそろえる
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(axum::middleware::map_response(json_rejections))
         .layer(CorsLayer::permissive())
         .with_state(state);
 
