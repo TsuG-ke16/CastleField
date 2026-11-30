@@ -1350,3 +1350,105 @@ async fn profile_shows_only_what_privacy_allows() {
     .await;
     assert_eq!(anon["ok"], false);
 }
+
+#[tokio::test]
+async fn export_has_no_secrets_and_is_rate_limited() {
+    let e = env("export");
+    let me = guest(&e, "Exporter").await;
+    let pal = guest(&e, "Pal").await;
+    befriend(&e, &me, &pal).await;
+    let x = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(x["ok"], true, "{x}");
+    assert_eq!(x["account"]["name"], "Exporter");
+    assert_eq!(x["social"]["friends"][0]["name"], "Pal");
+    let text = x.to_string();
+    assert!(
+        !text.contains(me["secret"].as_str().unwrap()),
+        "ログイン用の鍵を出さない"
+    );
+    assert!(
+        !text.contains(pal["userId"].as_str().unwrap()),
+        "他人の userId を出さない"
+    );
+    assert!(!text.contains("mmr"), "MMR を出さない");
+    for _ in 0..2 {
+        assert_eq!(
+            post(&e, "/api/account/export", me.clone()).await["ok"],
+            true
+        );
+    }
+    let fourth = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(fourth["ok"], false);
+    e.advance(3_600_001);
+    assert_eq!(
+        post(&e, "/api/account/export", me.clone()).await["ok"],
+        true,
+        "1時間たてばまた書き出せる"
+    );
+}
+
+#[tokio::test]
+async fn delete_removes_the_account_everywhere() {
+    let e = env("delete");
+    let gone = guest(&e, "GoneSoon").await;
+    let pal = guest(&e, "Pal").await;
+    let blocker = guest(&e, "Blocker").await;
+    let waiting = guest(&e, "Waiting").await;
+    befriend(&e, &gone, &pal).await;
+    f(&e, &blocker, "block", json!({ "targetId": gone["userId"] })).await;
+    f(
+        &e,
+        &gone,
+        "request",
+        json!({ "targetId": waiting["userId"] }),
+    )
+    .await;
+    let code = post(&e, "/api/account/transferCode", gone.clone()).await;
+    assert_eq!(code["ok"], true, "{code}");
+
+    // 確認の文字が要る
+    let no = post(&e, "/api/account/delete", gone.clone()).await;
+    assert_eq!(no["ok"], false);
+    assert_eq!(
+        post(
+            &e,
+            "/api/account/delete",
+            with(&gone, json!({ "confirm": "delete" }))
+        )
+        .await["ok"],
+        true
+    );
+
+    // もう本人確認できない
+    assert_eq!(post(&e, "/api/progress", gone.clone()).await["ok"], false);
+    // ほかの人の記録からも外れる
+    assert!(list(&e, &pal).await["friends"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(list(&e, &blocker).await["blocked"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(list(&e, &waiting).await["incoming"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // 名前でも見つからない・プロフィールも見つからない
+    assert!(
+        f(&e, &pal, "search", json!({ "q": "GoneSoon" })).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let pv = post(
+        &e,
+        "/api/profile/view",
+        with(&pal, json!({ "targetId": gone["userId"] })),
+    )
+    .await;
+    assert_eq!(pv["reason"], "見つかりません");
+    // 引き継ぎコードも使えない
+    let r = post(&e, "/api/account/redeem", json!({ "code": code["code"] })).await;
+    assert_eq!(r["ok"], false, "{r}");
+}

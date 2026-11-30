@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod account;
 pub mod friends;
 pub mod gacha;
 pub mod profile;
@@ -41,7 +42,7 @@ use castlefield_core::json::parse_json;
 use castlefield_core::model::{GameStateView, PlayTarget};
 use castlefield_core::rng::Mulberry32;
 
-const PROFILES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("profiles");
+pub(crate) const PROFILES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("profiles");
 const RING_CAP: usize = 200;
 
 fn state_to_value(view: &GameStateView) -> Value {
@@ -676,6 +677,8 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/profile/view", post(profile::api_profile_view))
         .route("/api/profile/settings", post(profile::api_profile_settings))
         .route("/api/progress", post(progress::api_progress))
+        .route("/api/account/export", post(account::api_account_export))
+        .route("/api/account/delete", post(account::api_account_delete))
         .route("/api/progress/claim", post(progress::api_progress_claim))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
