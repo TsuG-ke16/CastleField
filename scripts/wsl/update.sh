@@ -56,9 +56,10 @@ OLD_HEAD="$(git rev-parse HEAD)"
 # 実ファイルが消えたり上書きされたりしないよう、git を動かす前に必ずコピーを取り、
 # 取り込み先がデータベースのファイルに触れるなら止まる。
 if [ -d data-store ] && [ -n "$(ls -A data-store 2>/dev/null)" ]; then
-  DS_BK="$CF_STATE_DIR/backup-data-store/$(date +%Y%m%d-%H%M%S)"
+  DS_BK="$CF_STATE_DIR/backup-data-store/$(date +%Y%m%d-%H%M%S)-$$"
   mkdir -p "$DS_BK" && cp -a data-store/. "$DS_BK/"
-  ls -1dt "$CF_STATE_DIR"/backup-data-store/*/ 2>/dev/null | tail -n +6 | while IFS= read -r d; do rm -rf -- "$d"; done
+  # 古い順は更新日時ではなく名前（日時）で決める（cp -a は元の更新日時を引き継ぐため）
+  ls -1d "$CF_STATE_DIR"/backup-data-store/*/ 2>/dev/null | sort -r | tail -n +6 | while IFS= read -r d; do rm -rf -- "$d"; done
 fi
 guard_db_paths() { # $1 = 取り込み先の ref
   local touched
@@ -140,27 +141,29 @@ CARGO_TARGET_DIR="$(cf_target_dir server)" cf_run "cargo build server" \
 [ -x "$SERVER_BIN" ] || cf_die 1 "サーバーの実行ファイルがありません: $SERVER_BIN"
 BIN_AFTER="$(sha256sum "$SERVER_BIN" | cut -d' ' -f1)"
 
-# 前回の途中で止まって dist がなく dist.prev だけ残っているときは、先に画面を元に戻す
-if [ ! -d web/dist ] && [ -d web/dist.prev ]; then mv web/dist.prev web/dist; cf_warn "前回の中断で退避されていた画面（dist）を元に戻しました"; fi
 # ---- フロントエンド（web / data / assets / WASM / 依存関係のどれかが変わったときだけ） ----
+# 動いているサーバーが配っている web/dist を壊さないよう、リポジトリ内の作業用コピー（.cf-stage/）で
+# ビルドし、成功したときだけ rename で入れ替える（失敗しても・途中で止めても今の画面はそのまま）。
 TREES="$(git rev-parse HEAD:web HEAD:data HEAD:assets 2>/dev/null || true)"
 WEB_KEY="$( { echo "$TREES"; sha256sum "$WASM_DEST"; echo "$NPM_KEY"; } | cf_sha )"
 DID_WEB=0
 if [ "$FORCE_WEB" -eq 1 ] || [ ! -f web/dist/index.html ] || [ "$(cat "$STAMPS/web" 2>/dev/null || true)" != "$WEB_KEY" ]; then
   rm -f "$STAMPS/web"
-  if cf_server_pid >/dev/null 2>&1; then
-    cf_warn "サーバーが動いている間のビルドです。画面（dist）が数十秒だけ見えなくなります。続けて update-and-start.bat で入れ替えてください。"
-  fi
-  # 失敗しても今の画面を壊さないよう、古い dist を退避してからビルドする
-  rm -rf web/dist.prev
-  [ -d web/dist ] && mv web/dist web/dist.prev
-  if (cd web && cf_run "web build (tsc + vite)" npm run build); then
-    rm -rf web/dist.prev
+  STAGE="$CF_REPO/.cf-stage"
+  rm -rf "$STAGE"; mkdir -p "$STAGE/web"
+  tar -C web --exclude=./node_modules --exclude=./dist -cf - . | tar -C "$STAGE/web" -xf -
+  ln -s "$CF_REPO/web/node_modules" "$STAGE/web/node_modules"
+  ln -s "$CF_REPO/data" "$STAGE/data"
+  ln -s "$CF_REPO/assets" "$STAGE/assets"
+  if (cd "$STAGE/web" && cf_run "web build (tsc + vite)" npm run build) && [ -f "$STAGE/web/dist/index.html" ]; then
+    rm -rf web/dist.old
+    [ -d web/dist ] && mv web/dist web/dist.old
+    mv "$STAGE/web/dist" web/dist
+    rm -rf web/dist.old "$STAGE"
     echo "$WEB_KEY" > "$STAMPS/web"; DID_WEB=1
   else
-    rm -rf web/dist
-    [ -d web/dist.prev ] && mv web/dist.prev web/dist
-    cf_err "フロントエンドのビルドに失敗しました。以前の画面（dist）はそのまま残してあります。"
+    rm -rf "$STAGE"
+    cf_err "フロントエンドのビルドに失敗しました。以前の画面（web/dist）はそのまま残してあります。"
     exit 1
   fi
 else
