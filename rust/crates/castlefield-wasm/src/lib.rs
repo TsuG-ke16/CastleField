@@ -453,6 +453,78 @@ pub unsafe extern "C" fn cf_run_cpu_turn(
     })
 }
 
+fn parse_types(raw: &str) -> Option<Vec<String>> {
+    let v = castlefield_core::json::parse_json(raw).ok()?;
+    let arr = v.as_array()?;
+    arr.iter().map(|x| x.as_str().map(String::from)).collect()
+}
+
+/// デバッグ：城HPを変える（JS の debugSetCastleHp）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_castle_hp(
+    handle: i32,
+    pid_ptr: *const u8,
+    pid_len: usize,
+    hp: i32,
+) -> i32 {
+    let Ok(pid) = (unsafe { read_str(pid_ptr, pid_len) }) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| {
+        g.inner
+            .debug_set_castle_hp(&pid, hp as i64)
+            .to_json_string()
+    })
+}
+
+/// デバッグ：手札をカード種類の並び（JSON の配列）で作り直す（JS の debugSetHand）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_hand(
+    handle: i32,
+    pid_ptr: *const u8,
+    pid_len: usize,
+    t_ptr: *const u8,
+    t_len: usize,
+) -> i32 {
+    let (Ok(pid), Ok(raw)) = (unsafe { read_str(pid_ptr, pid_len) }, unsafe {
+        read_str(t_ptr, t_len)
+    }) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| match parse_types(&raw) {
+        Some(types) => g.inner.debug_set_hand(&pid, &types).to_json_string(),
+        None => castlefield_core::model::ActionResult::err("カード種類を配列で渡してください")
+            .to_json_string(),
+    })
+}
+
+/// デバッグ：山札をカード種類の並び（JSON の配列）で作り直す。player は空なら手番の人（JS の debugSetDeck）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_deck(
+    handle: i32,
+    t_ptr: *const u8,
+    t_len: usize,
+    pid_ptr: *const u8,
+    pid_len: usize,
+) -> i32 {
+    let Ok(raw) = (unsafe { read_str(t_ptr, t_len) }) else {
+        return -1;
+    };
+    let pid = if pid_len == 0 {
+        None
+    } else {
+        unsafe { read_str(pid_ptr, pid_len) }.ok()
+    };
+    with_game_mut(handle, |g| match parse_types(&raw) {
+        Some(types) => g
+            .inner
+            .debug_set_deck(&types, pid.as_deref())
+            .to_json_string(),
+        None => castlefield_core::model::ActionResult::err("カード種類を配列で渡してください")
+            .to_json_string(),
+    })
+}
+
 /// CPU の乱数の種を決め直す（JS と1手ずつ比べるテストで、JS の aiRng と同じ種にそろえる）
 #[no_mangle]
 pub extern "C" fn cf_set_cpu_seed(handle: i32, seed: u32) -> i32 {

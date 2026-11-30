@@ -4397,6 +4397,78 @@ impl Game {
         self.update_overdrive();
     }
 
+    // ================= デバッグ用（`?debug=1` のときだけ画面が使う。CLAUDE.md「デバッグ用」・JS の debugSet*） =================
+    // どれもイベントは出さない（呼んだあとは get_state を読み直して描き直す）
+
+    /// 城HPを変える（1〜その城の上限の整数）。背水の陣も合わせる（イベントなし）
+    pub fn debug_set_castle_hp(&mut self, player_id: &str, hp: i64) -> ActionResult {
+        let Some(p) = self.players.get(player_id) else {
+            return ActionResult::err("そのプレイヤーはいません");
+        };
+        if self.phase == "gameOver" {
+            return ActionResult::err("ゲームは終わっています");
+        }
+        let max = p.castle_max_hp;
+        if hp < 1 || hp > max as i64 {
+            return ActionResult::err(format!("HPは1〜{max}の整数にしてください"));
+        }
+        let ratio = self.config.rules.overdrive_hp_ratio.unwrap_or(0.0);
+        let atk = self.config.rules.overdrive_attack.unwrap_or(0);
+        let p = self.players.get_mut(player_id).unwrap();
+        p.castle_hp = hp as i32;
+        if ratio > 0.0 && atk > 0 {
+            let line = ((p.castle_max_hp as f64) * ratio).round() as i32;
+            p.overdrive = p.castle_hp <= line;
+        }
+        ActionResult::ok()
+    }
+
+    /// 知らないカード種類があれば、その理由（JS の findUnknownType）
+    fn find_unknown_type(&self, types: &[String]) -> Option<String> {
+        types
+            .iter()
+            .find(|t| !self.config.cards.contains_key(t.as_str()))
+            .map(|t| format!("\"{t}\" というカードはありません"))
+    }
+
+    /// 手札をカード種類の並びで作り直す（例: ["infantry", "fireball"]）。カードIDは新しく振り、元の手札はゲームから消える
+    pub fn debug_set_hand(&mut self, player_id: &str, types: &[String]) -> ActionResult {
+        if !self.players.contains_key(player_id) {
+            return ActionResult::err("そのプレイヤーはいません");
+        }
+        if self.phase == "discard" {
+            return ActionResult::err("手札を捨てている途中は変えられません");
+        }
+        if let Some(bad) = self.find_unknown_type(types) {
+            return ActionResult::err(bad);
+        }
+        self.players.get_mut(player_id).unwrap().hand.clear();
+        for t in types {
+            self.add_to_hand(player_id, t.clone());
+        }
+        ActionResult::ok()
+    }
+
+    /// 山札をカード種類の並びで作り直す（先頭から順に引かれる）。1人1つの山札なら player_id の山札（省略すると手番の人）、
+    /// 全員共通の山札なら共通の山札。元の山札はゲームから消える
+    pub fn debug_set_deck(&mut self, types: &[String], player_id: Option<&str>) -> ActionResult {
+        if let Some(bad) = self.find_unknown_type(types) {
+            return ActionResult::err(bad);
+        }
+        let owner = player_id
+            .map(String::from)
+            .unwrap_or_else(|| self.current_player_id().to_string());
+        if !self.players.contains_key(&owner) {
+            return ActionResult::err("そのプレイヤーはいません");
+        }
+        if self.config.rules.deck_mode == "shared" {
+            self.shared_deck = types.to_vec();
+        } else {
+            self.players.get_mut(&owner).unwrap().deck = types.to_vec();
+        }
+        ActionResult::ok()
+    }
+
     /// 背水の陣：城HPが「上限 × overdriveHpRatio（四捨五入）」以下（0 より上）なら入り、上がったら抜ける。
     /// 城HPが変わったあとに呼ぶ（JS の updateOverdrive と同じ。前は線が四捨五入されず、回復・毒では確かめていなかった）
     fn update_overdrive(&mut self) {
