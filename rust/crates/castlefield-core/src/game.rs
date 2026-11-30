@@ -3833,7 +3833,9 @@ impl Game {
         };
         let last = road.length.saturating_sub(1);
         let here = s.position;
-        let range = s.range.max(1) as usize;
+        // 砂漠のステージ：射程が短くなる（最低1。JS の shoot）
+        let penalty = self.stage_def().map(|d| d.range_penalty).unwrap_or(0);
+        let range = (s.range - penalty).max(1) as usize;
         let in_range = |q: usize| q >= here && q <= here + range;
         let num = |id: &str| {
             id.trim_start_matches(|c: char| !c.is_ascii_digit())
