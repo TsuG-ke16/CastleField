@@ -942,6 +942,7 @@ pub async fn api_ranked_claim_idle(
     let evs = room.game.drain_events();
     room.push_events(evs);
     crate::settle_ranked(&state, &mut room);
+    crate::progress::record_match(&state, &mut room);
     room.push_sync();
     (
         StatusCode::OK,

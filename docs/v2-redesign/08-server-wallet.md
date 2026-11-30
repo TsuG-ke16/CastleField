@@ -52,6 +52,22 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## プレイヤーレベル（`rust/server/src/progress.rs`。docs/accounts.md「Phase 2：プレイヤーレベル」・`data/progression.json`。旧 Node 版の progress.js を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/progress` | — | `xp`・`level`・`xpIntoLevel`・`xpForNext`・`maxed`・`title`（称号）・`rewards: [{ level, coins }]`（受け取れるレベル報酬）・`coins` |
+| `/api/progress/claim` | `level`（省略すると受け取れるものを全部） | 上と同じに `claimed`（受け取ったレベル）・`coinsGained` |
+
+- 経験値は、**サーバーが勝敗を確定した試合だけ**：合言葉の部屋（`/api/join` に userId・secret を添えて入った席）とランクマッチ。ひとりで遊ぶ・同じ端末はサーバーを通らないので対象外（クライアントの申告を信じない）
+- 1試合 20＋勝ち15。相手の席に本人確認つきの人がいなければ（CPU だけなら）0.5倍（四捨五入）。`turn` が `minTurns`（4）未満で終わった試合は0。同じアカウントが2つ以上の席にいる試合は数えない
+- 試合が決着したとき、操作のあとに1回だけ記録し（`Room.progress_recorded`。「もう1回」で戻す）、その席に `{ type: "progressResult", changes: { 席: { won, xpGained, levelBefore, levelAfter, leveledUp } } }` を送る
+- レベル：次まで 60, 80, 100, …（`base + growth × (レベル − 1)`）。最大100。称号は `titles`
+- レベル報酬：レベル2以上で1レベルにつき1回。コイン（`levelReward.coins`、`milestones` のレベルはその値）はサーバーのお財布に入る。同じレベルは「もう受け取っています」、届いていないレベルは「まだ受け取れません」
+- 経験値・受け取った報酬はお財布の記録（`EconomyProfile.xp`・`level_rewards`）に保存
+- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない。v2 の画面は、レベルを端末の独自の式（勝利×60＋試合×25＋…）で出していて、この API を使っていない（UI 担当。どちらに合わせるかは要確認）
+- テスト：`progress.rs` の単体テスト（レベルの式・`progression.json` を読む）、`tests/online_tests.rs` の `server_decided_matches_give_xp_and_level_rewards`（人どうし・すぐ終わった試合・レベル2と報酬・二重受け取り・CPU 相手・同じアカウント2席）
+
 ## まだやっていないこと
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）

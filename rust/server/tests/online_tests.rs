@@ -218,3 +218,201 @@ async fn cpu_level_is_chosen_on_join() {
     }
     let _ = std::fs::remove_file(&db);
 }
+
+async fn guest(app: &axum::Router, name: &str) -> Value {
+    let (_, g) = post(app, "/api/account/guest", json!({ "name": name })).await;
+    json!({ "userId": g["userId"], "secret": g["secret"] })
+}
+
+fn join_body(pass: &str, name: &str, who: Option<&Value>, cpu: bool) -> Value {
+    let mut b = json!({ "passphrase": pass, "name": name, "cpu": cpu });
+    if let Some(w) = who {
+        b["userId"] = w["userId"].clone();
+        b["secret"] = w["secret"].clone();
+    }
+    b
+}
+
+/// 手番の人がターンを終えるのを n 回くり返し、そのあと loser の席が降参する
+async fn play_and_surrender(
+    app: &axum::Router,
+    tokens: &std::collections::HashMap<String, String>,
+    turns: usize,
+    loser: &str,
+) {
+    for _ in 0..turns {
+        let any = tokens.values().next().unwrap();
+        let (_, st) = post(
+            app,
+            "/api/action",
+            json!({ "token": any, "method": "getState" }),
+        )
+        .await;
+        let cur = st["state"]["currentPlayer"].as_str().unwrap().to_string();
+        let Some(t) = tokens.get(&cur) else { break };
+        let (_, r) = post(
+            app,
+            "/api/action",
+            json!({ "token": t, "method": "endTurn" }),
+        )
+        .await;
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
+    let (_, r) = post(
+        app,
+        "/api/action",
+        json!({ "token": tokens[loser], "method": "surrender" }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+}
+
+async fn xp_of(app: &axum::Router, who: &Value) -> Value {
+    post(app, "/api/progress", who.clone()).await.1
+}
+
+#[tokio::test]
+async fn server_decided_matches_give_xp_and_level_rewards() {
+    let db = std::env::temp_dir().join(format!("cf_online_xp_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+
+    // 人どうし・4手番以上：勝ち 20+15、負け 20
+    let round = |pass: &'static str| {
+        let app = app.clone();
+        let (a, b) = (a.clone(), b.clone());
+        async move {
+            let (_, ja) = post(&app, "/api/join", join_body(pass, "A", Some(&a), false)).await;
+            let (_, jb) = post(&app, "/api/join", join_body(pass, "B", Some(&b), false)).await;
+            let mut tokens = std::collections::HashMap::new();
+            tokens.insert(
+                ja["playerId"].as_str().unwrap().to_string(),
+                ja["token"].as_str().unwrap().to_string(),
+            );
+            tokens.insert(
+                jb["playerId"].as_str().unwrap().to_string(),
+                jb["token"].as_str().unwrap().to_string(),
+            );
+            (tokens, jb["playerId"].as_str().unwrap().to_string())
+        }
+    };
+    let (tokens, seat_b) = round("xp-1").await;
+    play_and_surrender(&app, &tokens, 4, &seat_b).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 35);
+    assert_eq!(xp_of(&app, &b).await["xp"], 20);
+
+    // すぐ終わった試合（turn が minTurns の4に届かない：2回ターンを終えると turn は3）は0
+    let (tokens, seat_b) = round("xp-2").await;
+    play_and_surrender(&app, &tokens, 2, &seat_b).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 35);
+
+    // もう1回勝つと 70 でレベル2。レベル報酬を受け取れる（1回だけ）
+    let (tokens, seat_b) = round("xp-3").await;
+    play_and_surrender(&app, &tokens, 5, &seat_b).await;
+    let p = xp_of(&app, &a).await;
+    assert_eq!(p["xp"], 70);
+    assert_eq!(p["level"], 2);
+    assert_eq!(p["title"], "見習い兵");
+    assert_eq!(p["rewards"], json!([{ "level": 2, "coins": 20 }]));
+    let before = p["coins"].as_i64().unwrap();
+    let c = post(&app, "/api/progress/claim", a.clone()).await.1;
+    assert_eq!(c["ok"], true, "{c}");
+    assert_eq!(c["coinsGained"], 20);
+    assert_eq!(c["coins"].as_i64().unwrap(), before + 20);
+    let again = post(&app, "/api/progress/claim", with_level(&a, 2)).await.1;
+    assert_eq!(again["reason"], "もう受け取っています");
+    let early = post(&app, "/api/progress/claim", with_level(&a, 3)).await.1;
+    assert_eq!(early["reason"], "まだ受け取れません");
+
+    // CPU が相手：0.5倍（負けて 20×0.5＝10）
+    let b_before = xp_of(&app, &b).await["xp"].as_u64().unwrap();
+    assert_eq!(b_before, 40, "負け2回（すぐ終わった試合は0）");
+    let (_, jc) = post(&app, "/api/join", join_body("xp-cpu", "B", Some(&b), true)).await;
+    let mut tokens = std::collections::HashMap::new();
+    tokens.insert(
+        jc["playerId"].as_str().unwrap().to_string(),
+        jc["token"].as_str().unwrap().to_string(),
+    );
+    let seat = jc["playerId"].as_str().unwrap().to_string();
+    // turn が4になるまで進める（CPU の攻撃で防御を聞かれたら受ける）
+    for _ in 0..30 {
+        let (_, st) = post(
+            &app,
+            "/api/action",
+            json!({ "token": tokens[&seat], "method": "getState" }),
+        )
+        .await;
+        let s = &st["state"];
+        if s["phase"] == "gameOver" || s["turn"].as_u64().unwrap() >= 4 {
+            break;
+        }
+        if s["phase"] == "defend" && s["defense"]["defenderId"] == json!(seat) {
+            post(
+                &app,
+                "/api/action",
+                json!({ "token": tokens[&seat], "method": "passDefense" }),
+            )
+            .await;
+        } else if s["currentPlayer"] == json!(seat) && s["phase"] == "main" {
+            post(
+                &app,
+                "/api/action",
+                json!({ "token": tokens[&seat], "method": "endTurn" }),
+            )
+            .await;
+        }
+    }
+    let (_, st) = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "getState" }),
+    )
+    .await;
+    let enough = st["state"]["turn"].as_u64().unwrap() >= 4;
+    post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "surrender" }),
+    )
+    .await;
+    let gained = xp_of(&app, &b).await["xp"].as_u64().unwrap() - b_before;
+    assert!(
+        enough,
+        "CPU 戦が4手番まで進んでいない（テストの作りを見直す）"
+    );
+    assert_eq!(gained, 10, "CPU 相手は 0.5 倍（負けて 20×0.5）");
+
+    // 同じアカウントが2つの席にいる試合は数えない
+    let (_, j1) = post(
+        &app,
+        "/api/join",
+        join_body("xp-self", "A", Some(&a), false),
+    )
+    .await;
+    let (_, j2) = post(
+        &app,
+        "/api/join",
+        join_body("xp-self", "A2", Some(&a), false),
+    )
+    .await;
+    let mut tokens = std::collections::HashMap::new();
+    tokens.insert(
+        j1["playerId"].as_str().unwrap().to_string(),
+        j1["token"].as_str().unwrap().to_string(),
+    );
+    tokens.insert(
+        j2["playerId"].as_str().unwrap().to_string(),
+        j2["token"].as_str().unwrap().to_string(),
+    );
+    play_and_surrender(&app, &tokens, 5, j2["playerId"].as_str().unwrap()).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 70);
+    let _ = std::fs::remove_file(&db);
+}
+
+fn with_level(who: &Value, level: u32) -> Value {
+    let mut v = who.clone();
+    v["level"] = json!(level);
+    v
+}

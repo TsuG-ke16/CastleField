@@ -3,6 +3,7 @@
 pub mod friends;
 pub mod gacha;
 pub mod profile;
+pub mod progress;
 pub mod ranked;
 pub mod util;
 pub mod wallet;
@@ -189,6 +190,12 @@ pub struct EconomyProfile {
     pub match_reward_count: u32,
     #[serde(default)]
     pub claimed_missions: Vec<String>,
+    /// プレイヤーレベルの経験値（サーバーが勝敗を確定した試合だけで増える。progress.rs）
+    #[serde(default)]
+    pub xp: u64,
+    /// 受け取ったレベル報酬のレベル
+    #[serde(default)]
+    pub level_rewards: Vec<u32>,
 }
 
 /// 最初から持っている見た目の品（ショップにはない）
@@ -209,6 +216,8 @@ impl Default for EconomyProfile {
             match_reward_day: 0,
             match_reward_count: 0,
             claimed_missions: Vec::new(),
+            xp: 0,
+            level_rewards: Vec::new(),
         }
     }
 }
@@ -241,6 +250,8 @@ pub struct Room {
     pub connections: HashMap<String, u32>,
     /// 合言葉の部屋で「もう1回」を押した席（人が全員押したら、同じ部屋・同じ席で新しい試合）
     pub rematch_votes: std::collections::BTreeSet<String>,
+    /// この試合の経験値をもう記録したか（progress::record_match。新しい試合で false に戻す）
+    pub progress_recorded: bool,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
 }
@@ -262,6 +273,7 @@ impl Room {
             users: HashMap::new(),
             connections: HashMap::new(),
             rematch_votes: std::collections::BTreeSet::new(),
+            progress_recorded: false,
             last_chat_at: HashMap::new(),
         }
     }
@@ -420,6 +432,8 @@ pub struct AppState {
     pub name_index: Mutex<std::collections::BTreeMap<String, String>>,
     /// data/profile.json の公開設定（既定と使える値）
     pub profile_cfg: profile::ProfileConfig,
+    /// data/progression.json（プレイヤーレベル）
+    pub progress_cfg: progress::ProgressConfig,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -610,6 +624,7 @@ pub fn create_state_with_clock(
     let ranked_cfg = ranked::load_ranked_config(data_dir)?;
     let economy = wallet::load_economy_config(data_dir)?;
     let profile_cfg = profile::load_profile_config(data_dir)?;
+    let progress_cfg = progress::load_progress_config(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
     let shop_json: Value = std::fs::read_to_string(data_dir.join("shop.json"))
         .ok()
@@ -636,6 +651,7 @@ pub fn create_state_with_clock(
         friend_live: Mutex::new(friends::Live::default()),
         name_index: Mutex::new(name_index),
         profile_cfg,
+        progress_cfg,
     }))
 }
 
@@ -659,6 +675,8 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/account/profile", post(ranked::api_account_profile))
         .route("/api/profile/view", post(profile::api_profile_view))
         .route("/api/profile/settings", post(profile::api_profile_settings))
+        .route("/api/progress", post(progress::api_progress))
+        .route("/api/progress/claim", post(progress::api_progress_claim))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
         .route("/api/friends/code", post(friends::api_code))
@@ -1117,6 +1135,7 @@ async fn api_action(
                     Ok(g) => {
                         room.game = g;
                         room.rematch_votes.clear();
+                        room.progress_recorded = false;
                         room.touch((state.clock)());
                         let evs = room.game.start();
                         room.push_events(evs);
@@ -1189,6 +1208,7 @@ async fn api_action(
         room.touch((state.clock)());
     }
     settle_ranked(&state, &mut room);
+    progress::record_match(&state, &mut room);
     room.push_sync();
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
