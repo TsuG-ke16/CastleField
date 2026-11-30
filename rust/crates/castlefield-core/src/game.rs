@@ -760,10 +760,11 @@ impl Game {
                 "purifyFlare" => {
                     let me = &self.players[&pid];
                     let cures = me.castle_poison.is_some()
-                        || me
-                            .soldiers
-                            .iter()
-                            .any(|x| x.statuses.poison.is_some() || x.statuses.frozen > 0);
+                        || me.soldiers.iter().any(|x| {
+                            x.statuses.poison.is_some()
+                                || x.statuses.burn.is_some()
+                                || x.statuses.frozen > 0
+                        });
                     let foes = def.amount.unwrap_or(0) > 0
                         && enemies.iter().any(|e| !self.players[e].soldiers.is_empty());
                     if cures || foes {
@@ -1394,6 +1395,8 @@ impl Game {
             return ActionResult::err("今はターンを終えられません");
         }
         let pid = self.current_player_id().to_string();
+        // 溶岩のステージ：ターンの終わりの灼熱・やけど（手札を捨てる前。JS の endTurn）
+        self.stage_turn_end(&pid);
         let hand_len = self.players[&pid].hand.len();
         let max_hand = self.players[&pid].max_hand;
         if hand_len > max_hand {
@@ -1544,6 +1547,7 @@ impl Game {
                     return;
                 }
             }
+            self.stage_eruption();
             self.tick_monsters();
             if self.phase == "gameOver" {
                 return;
@@ -1647,6 +1651,10 @@ impl Game {
         for s in self.players.get_mut(pid).unwrap().soldiers.iter_mut() {
             if s.statuses.poison.take().is_some() {
                 cleared.push((s.soldier_id.clone(), "poison"));
+            }
+            // やけどは浄化（purifyFlare）だけで治る（解毒薬は毒だけ）
+            if frozen && s.statuses.burn.take().is_some() {
+                cleared.push((s.soldier_id.clone(), "burn"));
             }
             if frozen && s.statuses.frozen > 0 {
                 s.statuses.frozen = 0;
@@ -1802,6 +1810,172 @@ impl Game {
                 (amount as f64 * def.element_multiplier.unwrap_or(1.0)).ceil() as i32
             }
             _ => amount,
+        }
+    }
+
+    /// やけどにする（重ねがけでは増えない：量・残りの回数を大きい方にそろえる。JS の applyBurn）
+    fn apply_burn(&mut self, pid: &str, sid: &str) {
+        let Some((amount, turns)) = self.stage_def().and_then(|d| d.burn) else {
+            return;
+        };
+        let Some(s) = self
+            .players
+            .get_mut(pid)
+            .unwrap()
+            .soldiers
+            .iter_mut()
+            .find(|x| x.soldier_id == sid)
+        else {
+            return;
+        };
+        let old = s.statuses.burn.clone();
+        let turns = turns.max(old.as_ref().and_then(|b| b.turns).unwrap_or(0));
+        let amount = amount.max(old.map(|b| b.amount).unwrap_or(0));
+        s.statuses.burn = Some(PoisonStatus {
+            amount,
+            turns: Some(turns),
+        });
+        self.events.push(GameEvent::StatusApplied {
+            player_id: pid.into(),
+            soldier_id: sid.into(),
+            status: "burn".into(),
+            turns: Some(turns),
+        });
+    }
+
+    /// 進軍の前のやけどのダメージ。倒れたら true（その兵士は動かない）
+    fn tick_burn(&mut self, pid: &str, sid: &str) -> bool {
+        let Some(s) = self
+            .players
+            .get_mut(pid)
+            .unwrap()
+            .soldiers
+            .iter_mut()
+            .find(|x| x.soldier_id == sid)
+        else {
+            return false;
+        };
+        let Some(burn) = s.statuses.burn.as_mut() else {
+            return false;
+        };
+        let amount = burn.amount;
+        let left = burn.turns.unwrap_or(0) - 1;
+        burn.turns = Some(left);
+        s.hp -= amount;
+        let hp = s.hp.max(0);
+        let dead = s.hp <= 0;
+        self.events.push(GameEvent::SoldierDamaged {
+            player_id: pid.into(),
+            soldier_id: sid.into(),
+            amount,
+            hp,
+            cause: "burn".into(),
+            blocked: 0,
+        });
+        if dead {
+            self.remove_if_dead(pid, sid);
+            return true;
+        }
+        if left <= 0 {
+            if let Some(s) = self
+                .players
+                .get_mut(pid)
+                .unwrap()
+                .soldiers
+                .iter_mut()
+                .find(|x| x.soldier_id == sid)
+            {
+                s.statuses.burn = None;
+            }
+            self.events.push(GameEvent::StatusCleared {
+                player_id: pid.into(),
+                soldier_id: sid.into(),
+                status: "burn".into(),
+            });
+        }
+        false
+    }
+
+    /// 溶岩：ターンの終わりに、手番の人の兵士全員に灼熱のダメージ。溶岩マスにいる兵士はやけど（JS の stageTurnEnd）
+    fn stage_turn_end(&mut self, pid: &str) {
+        let Some((heat, lava)) = self.stage_def().map(|d| (d.heat, d.lava_squares.clone())) else {
+            return;
+        };
+        if heat <= 0 && lava.is_empty() {
+            return;
+        }
+        let list: Vec<(String, usize)> = self.players[pid]
+            .soldiers
+            .iter()
+            .map(|s| (s.soldier_id.clone(), s.position))
+            .collect();
+        for (sid, pos) in list {
+            if heat > 0 {
+                self.damage_soldier(pid, &sid, heat, "heat");
+                if !self.players[pid]
+                    .soldiers
+                    .iter()
+                    .any(|x| x.soldier_id == sid)
+                {
+                    continue;
+                }
+            }
+            if lava.contains(&pos) {
+                self.apply_burn(pid, &sid);
+            }
+        }
+    }
+
+    /// 溶岩：周回の始めに、eruption の確率で、どこかの道の1マス（城の前のマス以外）が噴火する（JS の stageEruption）
+    fn stage_eruption(&mut self) {
+        let Some((chance, amount)) = self.stage_def().and_then(|d| d.eruption) else {
+            return;
+        };
+        if self.rng.next_f64() >= chance {
+            return;
+        }
+        let lane_len = self.config.rules.lane_length.max(1);
+        let span = lane_len.saturating_sub(2).max(1);
+        let square = 1 + (self.rng.next_f64() * span as f64).floor() as usize;
+        let ri = self.rng.pick_index(self.roads.len());
+        let road = self.roads[ri].clone();
+        self.events.push(GameEvent::StageEruption {
+            road_id: road.road_id.clone(),
+            square,
+            amount,
+        });
+        let ids: Vec<String> = self
+            .player_order
+            .iter()
+            .filter(|id| !self.players[*id].eliminated)
+            .cloned()
+            .collect();
+        for id in ids {
+            let here: Vec<String> = self.players[&id]
+                .soldiers
+                .iter()
+                .filter(|x| {
+                    x.road_id == road.road_id && {
+                        let sq = if road.players[0] == id {
+                            x.position
+                        } else {
+                            (lane_len - 1).saturating_sub(x.position)
+                        };
+                        sq == square
+                    }
+                })
+                .map(|x| x.soldier_id.clone())
+                .collect();
+            for sid in here {
+                self.damage_soldier(&id, &sid, amount, "eruption");
+                if self.players[&id]
+                    .soldiers
+                    .iter()
+                    .any(|x| x.soldier_id == sid)
+                {
+                    self.apply_burn(&id, &sid);
+                }
+            }
         }
     }
 
@@ -3264,6 +3438,11 @@ impl Game {
                         status: "poison".into(),
                     });
                 }
+            }
+
+            // やけど（盾は効かない。毒と同じく、回数が来たら治る。JS の advanceSoldiers）
+            if self.tick_burn(pid, &sid) {
+                continue;
             }
 
             // Frozen check

@@ -95,7 +95,7 @@ const COMPARED_EVENTS = new Set([
   'monsterAppeared', 'monsterAttackedCastle', 'monsterClashed', 'monsterDamaged', 'monsterDefeated', 'monsterEvolved',
   'defenseRequested', 'defenseEnded', 'spellReflected', 'soldierDecoyed', 'spiritSummoned', 'spiritTriggered', 'spiritEnded',
   'timeChanged', 'weatherChanged', 'weatherLightning', 'attackMissed', 'overdriveChanged', 'discardRequired', 'cardDiscarded',
-  'cardStolen', 'gameOver',
+  'cardStolen', 'stageEruption', 'gameOver',
 ]);
 
 /**
@@ -281,6 +281,19 @@ const STAGE_EFFECT = [
 ];
 for (const [a, b, o] of STAGE_EFFECT) {
   test(`JS と Rust が1手ずつ一致する（ステージの魔法の増加）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
+    const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
+// 溶岩：ターンの終わりの灼熱・溶岩マスのやけど・周回の始めの噴火（stageEruption）・浄化でやけどが治る
+const STAGE_LAVA = [
+  ['infantry+flameSword', 'knight', { stage: 'lava', seed: 1 }], ['archer+infantry', 'mage+knight', { stage: 'lava', seed: 2, world: true }],
+  ['infantry+purifyFlare', 'knight+flameSword', { stage: 'lava', seed: 3, first: 'p2' }], ['heavy+shield', 'infantry+thunder', { stage: 'lava', seed: 4, defend: true }],
+  ['costBalance', 'costAssault', { stage: 'lava', seed: 3, real: true, world: true }], ['costAssault', 'costFortress', { stage: 'lava', seed: 4, real: true, world: true, first: 'p2', defend: true }],
+];
+for (const [a, b, o] of STAGE_LAVA) {
+  test(`JS と Rust が1手ずつ一致する（溶岩）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
     const diff = runPair(a, b, o);
     assert.equal(diff, null, JSON.stringify(diff));
   });
