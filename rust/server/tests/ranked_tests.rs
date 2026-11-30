@@ -94,6 +94,16 @@ async fn post(e: &Env, uri: &str, body: &Value) -> Value {
 
 /// 2人を組み合わせて、(a の席, b の席) の (token, playerId) を返す
 async fn match_two(e: &Env, a: &Value, b: &Value) -> ((String, String), (String, String)) {
+    match_two_opts(e, a, b, true).await
+}
+
+/// `mulligan` が false なら、最初の手札を選ぶ前（phase "mulligan"）のまま返す
+async fn match_two_opts(
+    e: &Env,
+    a: &Value,
+    b: &Value,
+    mulligan: bool,
+) -> ((String, String), (String, String)) {
     let qa = post(e, "/api/ranked/queue", a).await;
     assert_eq!(qa["state"], "queued");
     let mut qb = post(e, "/api/ranked/queue", b).await;
@@ -117,10 +127,23 @@ async fn match_two(e: &Env, a: &Value, b: &Value) -> ((String, String), (String,
     let (x, y) = (seat(&sa), seat(&qb));
     assert_ne!(x.0, y.0);
     assert_ne!(x.1, y.1);
-    assert_eq!(sa["gameState"]["phase"], "main");
+    assert_eq!(sa["gameState"]["phase"], "mulligan");
     // 本人の手札は見え、相手の手札は見えない
     assert!(sa["gameState"]["players"][&x.1]["hand"].is_array());
     assert!(sa["gameState"]["players"][&y.1]["hand"].is_null());
+    if !mulligan {
+        return (x, y);
+    }
+    // 最初の手札：2人とも引き直さずに始める
+    for t in [&x.0, &y.0] {
+        let r = post(
+            e,
+            "/api/action",
+            &json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
     (x, y)
 }
 
@@ -636,4 +659,31 @@ async fn ranked_uses_the_cloud_deck_when_it_follows_the_cost_rules() {
     assert!(
         hand_b.iter().any(|t| !commons.contains(&t.as_str())) || deck_b + hand_b.len() as u64 != 90
     );
+}
+
+#[tokio::test]
+async fn idle_claim_during_mulligan_blames_the_player_who_has_not_chosen() {
+    let e = env("mulidle");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let ((ta, pa), (tb, _pb)) = match_two_opts(&e, &a, &b, false).await;
+    // まだ2人とも選んでいない：自分も選んでいないので申し出られない
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["reason"], "先に最初の手札を選んでください");
+    // A だけ選ぶ。B が選ばないまま時間がたつと、A が勝ちを申し出られる
+    let r = post(
+        &e,
+        "/api/action",
+        &json!({ "token": ta, "method": "mulligan", "args": [[]] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": tb })).await;
+    assert_eq!(r["reason"], "先に最初の手札を選んでください");
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["ok"], false, "まだ待つ時間が足りない: {r}");
+    e.clock.fetch_add(181_000, Ordering::SeqCst);
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["state"]["winner"], pa.as_str());
 }

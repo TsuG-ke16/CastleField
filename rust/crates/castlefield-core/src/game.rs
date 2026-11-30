@@ -395,6 +395,10 @@ impl Game {
         }
         if self.config.rules.mulligan {
             self.phase = "mulligan".into();
+            self.events.push(GameEvent::MulliganStarted {
+                player_ids: self.player_order.clone(),
+                first_player: self.player_order[self.first_idx].clone(),
+            });
             return self.drain_events();
         }
         self.begin_turn(self.first_idx);
@@ -499,6 +503,13 @@ impl Game {
                 0
             },
             first_player: self.player_order[self.first_idx].clone(),
+            mulligan_pending: (self.phase == "mulligan").then(|| {
+                self.player_order
+                    .iter()
+                    .filter(|id| !self.mulligan_done.contains(id))
+                    .cloned()
+                    .collect()
+            }),
             weather: self.weather.clone(),
             monsters: self.monsters.clone(),
             roads: self.roads.clone(),
@@ -1645,22 +1656,37 @@ impl Game {
     }
 
     pub fn mulligan(&mut self, player_id: &str, card_ids: &[String]) -> ActionResult {
+        // マリガンのないルールで始める前に呼ばれたら、そのまま先攻のターン1を始める（画面の互換のため。JS にはない）
         if self.phase == "ready" {
             self.begin_turn(self.first_idx);
             return ActionResult::ok();
         }
+        // 断る文と順番は JS の Game.mulligan と同じ
         if self.phase != "mulligan" {
-            return ActionResult::err("マリガン中ではありません");
+            return ActionResult::err("今は手札を引き直す場面ではありません");
         }
-        if !self.players.contains_key(player_id) {
-            return ActionResult::err("プレイヤーが見つかりません");
+        if !self.players.contains_key(player_id)
+            || self.mulligan_done.iter().any(|p| p == player_id)
+        {
+            return ActionResult::err("手札の引き直しはもう選びました");
         }
-        if self.mulligan_done.iter().any(|p| p == player_id) {
-            return ActionResult::err("すでにマリガンを完了しています");
+        let mut seen = std::collections::HashSet::new();
+        if !card_ids.iter().all(|c| seen.insert(c.as_str())) {
+            return ActionResult::err("同じカードを2回選んでいます");
+        }
+        let hand_has = |cid: &String| {
+            self.players[player_id]
+                .hand
+                .iter()
+                .any(|c| &c.card_id == cid)
+        };
+        if !card_ids.iter().all(hand_has) {
+            return ActionResult::err("そのカードは手札にありません");
         }
 
         let shared = self.config.rules.deck_mode == "shared";
         let mut swapped = 0usize;
+        let mut drawn_ids: Vec<String> = Vec::new();
         if !card_ids.is_empty() {
             let mut returned_types = Vec::new();
             if let Some(p) = self.players.get_mut(player_id) {
@@ -1681,11 +1707,27 @@ impl Game {
                 shuffle_vec(&mut self.shared_deck, &mut self.rng);
             }
             if swapped > 0 {
+                // 引いたカードは cardDrawn ではなく mulliganDone の cardIds で知らせる（JS と同じ）
+                let before = self.events.len();
                 self.draw_cards(player_id, swapped);
+                let mut kept = Vec::new();
+                for ev in self.events.drain(before..) {
+                    match ev {
+                        GameEvent::CardDrawn { card_ids, .. } => drawn_ids.extend(card_ids),
+                        other => kept.push(other),
+                    }
+                }
+                self.events.extend(kept);
             }
         }
 
         self.mulligan_done.push(player_id.to_string());
+        self.events.push(GameEvent::MulliganDone {
+            player_id: player_id.to_string(),
+            count: swapped,
+            returned_ids: card_ids.to_vec(),
+            card_ids: drawn_ids,
+        });
         if self.mulligan_done.len() >= self.player_order.len() {
             self.begin_turn(self.first_idx);
         }

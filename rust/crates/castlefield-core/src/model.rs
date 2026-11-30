@@ -412,6 +412,8 @@ pub struct GameStateView {
     pub night_rounds_left: i32,
     /// 先攻（JS の firstPlayer）
     pub first_player: String,
+    /// マリガンでまだ選んでいない人（phase が "mulligan" のときだけ。JS の mulligan: { pending }）
+    pub mulligan_pending: Option<Vec<String>>,
     pub weather: Option<WeatherView>,
     pub monsters: Vec<Monster>,
     pub roads: Vec<Road>,
@@ -476,6 +478,18 @@ impl GameStateView {
                 JsonValue::Number(self.night_rounds_left as f64),
             ),
             ("firstPlayer", JsonValue::String(self.first_player.clone())),
+            (
+                "mulligan",
+                self.mulligan_pending
+                    .as_ref()
+                    .map(|p| {
+                        obj(vec![(
+                            "pending",
+                            JsonValue::Array(p.iter().cloned().map(JsonValue::String).collect()),
+                        )])
+                    })
+                    .unwrap_or(JsonValue::Null),
+            ),
             (
                 "weather",
                 self.weather

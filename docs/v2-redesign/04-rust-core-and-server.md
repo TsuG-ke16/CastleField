@@ -263,3 +263,17 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 ## 1人だけの部屋では `start` を断る
 
 前は、合言葉の部屋に1人だけのとき `/api/action` の `start` を送ると、相手のいないまま試合が始まり、2人目が入ったときの開始の処理（盤面を全員に送る・装備を知らせる）も飛ばされていた（今の画面は `start` を送らない）。2人そろっていなければ「対戦相手を待っています」で断る。テスト：`tests/online_tests.rs` の `start_waits_for_the_second_player`
+
+## オンラインのマリガン（CLAUDE.md「コイントス・後攻の補正・マリガン」：オンラインは `method` に `mulligan`）
+
+前は、Rust のサーバーが `rules.mulligan` を切っていて、`mulligan` の操作もなかった（画面の `onlineAdapter.ts` は送る作りになっていた）。Rust のコアのマリガンも、JS の Game.js（仕様）と違って `mulliganStarted` / `mulliganDone` を出さず、`getState().mulligan` もなかった。
+
+- **コア**（`game.rs`）：JS と同じに
+  - `start()` で `mulliganStarted`（`playerIds`・`firstPlayer`）、引き直したら `mulliganDone`（`playerId`・`count`・`returnedIds`・`cardIds`＝引いたカード）。引き直しで引いたカードは `cardDrawn` では知らせない
+  - `getState().mulligan`：`{ pending: まだ選んでいない人 }`（`phase` が `"mulligan"` のときだけ。ほかは `null`）
+  - 断る文：「今は手札を引き直す場面ではありません」「手札の引き直しはもう選びました」「同じカードを2回選んでいます」「そのカードは手札にありません」。マリガンのないルールで `"ready"` のときに呼ぶとターン1を始める動きは、画面の互換のため残した（JS にはない）
+  - `web/public/wasm/castlefield_wasm.wasm` も作り直した（ひとりで遊ぶ。今までもマリガンはできていた。イベントが増えただけ）
+- **サーバー**：`rules.json` の `mulligan`（今は `true`）をそのまま使う。`/api/action` の `mulligan`：自分の席だけ、自分の番でなくても送れる。`args` は `[cardIds]`（CLAUDE.md）か画面の `[playerId, cardIds]`（`playerId` は見ない）。`mulliganDone` は本人以外に `{ playerId, count }` だけ（前からの `filter_event_for`）
+  - CPU の席は、マリガンの場面になったらすぐ選ぶ（兵士のない手札なら全部戻す。`ai::mulligan_choice`）
+  - ランクマッチもマリガンから始まる。「勝ちを申し出る」（`claimIdle`）は、マリガンのあいだは「まだ選んでいない人」を待たせている側として扱い、自分がまだなら「先に最初の手札を選んでください」
+- テスト：`rust/tests/js_vs_rust_parity.test.mjs`（イベント・`pending`・断る文が JS と同じ）、`tests/integration_tests.rs`（引き直し・相手には枚数だけ・2回目は断る・画面の形の引数・もう1回の試合もマリガンから）、`tests/ranked_tests.rs` の `idle_claim_during_mulligan_blames_the_player_who_has_not_chosen`。試合を進めるほかのテストは、最初に全員が引き直さない手順を足した

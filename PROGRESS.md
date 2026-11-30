@@ -80,6 +80,7 @@
 | #292 | `fix/body-limit` | 本文は16KBまで（デッキは64KB）で413、壊れた本文は400。どちらも `{ ok: false, reason }` |
 | #293 | `fix/hide-opponent-hand-ids` | 相手の手札のカード ID を出そうとしたときも「そのカードは手札にありません」（文の違いで相手の手札を探れた） |
 | #294 | `fix/start-needs-two` | 1人だけの部屋では `start` を断る（相手のいないまま始まっていた） |
+| #295 | `feature/online-mulligan` | オンラインのマリガン（コアの mulliganStarted/mulliganDone・getState().mulligan を JS に合わせた・サーバーの `mulligan`・CPU・ランクの勝ちの申し出） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
@@ -152,4 +153,5 @@
 - 対戦のコイン（progression.json の matchCoins）：サーバーが確定した試合でコインを出す仕様だが、v2 の画面は合言葉対戦のあとも `/api/economy/matchReward`（端末の申告・1日10回まで）でコインを受け取っている。サーバー側にも入れると二重払いになるので作っていない。サーバーで払う（画面の申告をやめる）か、今のままにするか決めてほしい
 - ミッションの画面：サーバーの期間つきミッション（#287）と、v2 の画面の「1回きりのミッション」（`data/v2/economy.json`）のどちらを見せるか（画面は UI 担当）
 - 対戦履歴・使用デッキをサーバーに記録するか：今は画面の端末だけ。プロフィールの公開設定 history・decks を効かせるには、サーバーに記録が要る
+- オンラインのマリガン（#295）：画面は、自分が選んだあと相手を待つあいだもマリガンの帯を出したまま（押すと「もう選びました」）。`getState().mulligan.pending` で「相手を待っています」を出すのは UI 担当
 - オンラインの CPU の強さを画面で選ぶ：サーバーは #271 で受け取れる。画面（`onlineClient.ts`）の変更は UI 担当

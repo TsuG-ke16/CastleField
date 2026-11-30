@@ -240,6 +240,15 @@ async fn play_and_surrender(
     turns: usize,
     loser: &str,
 ) {
+    // マリガン：全員が引き直さずに始める（マリガンがない・済んだときは断られるだけ）
+    for t in tokens.values() {
+        post(
+            app,
+            "/api/action",
+            json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+    }
     for _ in 0..turns {
         let any = tokens.values().next().unwrap();
         let (_, st) = post(
@@ -336,6 +345,12 @@ async fn server_decided_matches_give_xp_and_level_rewards() {
         jc["token"].as_str().unwrap().to_string(),
     );
     let seat = jc["playerId"].as_str().unwrap().to_string();
+    post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "mulligan", "args": [[]] }),
+    )
+    .await;
     // turn が4になるまで進める（CPU の攻撃で防御を聞かれたら受ける）
     for _ in 0..30 {
         let (_, st) = post(

@@ -66,6 +66,15 @@ async fn health_room_action_and_economy_persistence_work() {
     assert_eq!(join["playerId"], "p1");
     let token = join["token"].as_str().unwrap().to_string();
 
+    // 最初の手札：CPU はもう選んでいる。人は引き直さずに始める
+    let (_, m) = json_req(
+        &app,
+        "POST",
+        "/api/action",
+        Some(json!({ "token": token, "method": "mulligan", "args": [[]] })),
+    )
+    .await;
+    assert_eq!(m["result"]["ok"], true, "{m}");
     // 先攻はコイントスで決まる。CPU が先攻なら、CPU の攻撃を防御しないで受けてから自分の番を終える
     let mut act = json!(null);
     for _ in 0..20 {
