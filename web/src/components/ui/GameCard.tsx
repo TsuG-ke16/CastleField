@@ -98,6 +98,8 @@ export function GameCard({
         <img
           src={imgSrc}
           alt={card.name}
+          loading="lazy"
+          decoding="async"
           className={styles.artImg}
           onError={() => {
             if (!imgFailed) {
