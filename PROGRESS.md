@@ -76,6 +76,7 @@
 | #288 | `feature/home-missions` | ホームのまとめに、受け取れるミッションの数（`missionsClaimable`） |
 | #289 | `fix/room-cleanup` | 部屋の後片付け（30分で消す・始まる前／決着後は30秒で作り直す・1000部屋まで・消した部屋の鍵も消す） |
 | #290 | `fix/join-validation` | 合言葉は1〜32文字（制御文字なし）。表示名は16文字で切る（画面の入力欄が18文字のため断らない） |
+| #291 | `fix/stamp-validation` | スタンプは `data/stamps.json` にあるものだけ・0.6秒ごと（知らない ID で文字を連投できた） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
