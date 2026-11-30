@@ -32,14 +32,16 @@ else
   cat > "$d/castlefield-server" <<'P'
 #!/usr/bin/env python3
 import http.server, os, json
+BAD = False
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = os.environ.get("FAKE_UNHEALTHY") != "1"
+        ok = os.environ.get("FAKE_UNHEALTHY") != "1" and not BAD
         b = json.dumps({"ok": ok}).encode()
         self.send_response(200 if ok else 503); self.end_headers(); self.wfile.write(b)
     def log_message(self,*a): pass
 http.server.HTTPServer(("0.0.0.0", int(os.environ["PORT"])), H).serve_forever()
 P
+  [ "${FAKE_BUILD_UNHEALTHY:-}" = 1 ] && sed -i 's/^BAD = False/BAD = True/' "$d/castlefield-server"
   chmod +x "$d/castlefield-server"
 fi
 S
@@ -193,6 +195,18 @@ echo $SLP > "$HOME/.local/state/castlefield/server.pid"
 RUN stop >"$T/o15" 2>&1
 check "sleep が生きている" kill -0 $SLP
 kill $SLP 2>/dev/null; rm -f "$HOME/.local/state/castlefield/server.pid"
+
+echo "== 16. 新しい版が起動しない → 更新前の版に戻って復旧する"
+git reset -q --hard origin/main 2>/dev/null; git fetch -q origin; git reset -q --hard origin/main
+RUN update-and-start >/dev/null 2>&1                      # まず正常な版を起動
+( cd "$T/other" && git pull -q origin main && echo e > web/src/app.txt && git commit -qam bad-release && git push -q origin main )
+FAKE_BUILD_UNHEALTHY=1 CF_HEALTH_TIMEOUT=4 RUN update-and-start >"$T/o16" 2>&1; rc=$?
+check "終了コードは 0 でない（失敗を知らせる）" test $rc -ne 0
+check "それでも healthz は ok（前の版で復旧）" bash -c "curl -fsS http://127.0.0.1:$PORT/healthz | grep -q true"
+check "復旧メッセージが出る" grep -q '更新前の版で復旧しました' "$T/o16"
+check "画面は更新前のまま（built-d）" grep -q built-d web/dist/index.html
+RUN update >/dev/null 2>&1; check "次の update で新しい画面が作り直される" grep -q built-e web/dist/index.html
+RUN stop >/dev/null 2>&1
 
 echo; echo "結果: $PASS 件OK / $FAIL 件NG"
 [ "$FAIL" -eq 0 ]
