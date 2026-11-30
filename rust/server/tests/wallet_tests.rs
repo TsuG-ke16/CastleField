@@ -399,3 +399,97 @@ async fn home_summary_collects_level_coins_deck_and_rank() {
         "鍵は出さない"
     );
 }
+
+#[tokio::test]
+async fn collection_equip_follows_slots_targets_and_ownership() {
+    let e = env("equip");
+    let a = guest(&e).await;
+    let eq = |slot: Value, item: Value| with(&a, json!({ "slot": slot, "itemId": item }));
+    // 持っていない品は付けられない
+    let r = post(
+        &e,
+        "/api/collection/equip",
+        eq(json!("castle"), json!("castle_crimson")),
+    )
+    .await;
+    assert_eq!(r["reason"], "持っていないアイテムです");
+    for item in ["castle_crimson", "skin_infantry"] {
+        let b = post(&e, "/api/economy/buy", with(&a, json!({ "itemId": item }))).await;
+        assert_eq!(b["ok"], true, "{b}");
+    }
+    let r = post(
+        &e,
+        "/api/collection/equip",
+        eq(json!("castle"), json!("castle_crimson")),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["equipped"]["castle"], "castle_crimson");
+    // キャラのスキンは「charSkin:対象」で、対象が合うときだけ
+    assert_eq!(
+        post(
+            &e,
+            "/api/collection/equip",
+            eq(json!("charSkin"), json!("skin_infantry"))
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        post(
+            &e,
+            "/api/collection/equip",
+            eq(json!("charSkin:knight"), json!("skin_infantry"))
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        post(
+            &e,
+            "/api/collection/equip",
+            eq(json!("charSkin:infantry"), json!("skin_infantry"))
+        )
+        .await["ok"],
+        true
+    );
+    // 枠と品の種類が違う・知らない枠は断る
+    assert_eq!(
+        post(
+            &e,
+            "/api/collection/equip",
+            eq(json!("cardBack"), json!("castle_crimson"))
+        )
+        .await["reason"],
+        "そこには装備できません"
+    );
+    assert_eq!(
+        post(
+            &e,
+            "/api/collection/equip",
+            eq(json!("hat"), json!("castle_crimson"))
+        )
+        .await["reason"],
+        "そこには装備できません"
+    );
+    // 一覧に出る。null で外せる
+    let c = post(&e, "/api/collection", a.clone()).await;
+    assert_eq!(
+        c["equipped"],
+        json!({ "castle": "castle_crimson", "charSkin:infantry": "skin_infantry" })
+    );
+    assert!(c["owned"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("castle_crimson")));
+    let r = post(
+        &e,
+        "/api/collection/equip",
+        eq(json!("castle"), Value::Null),
+    )
+    .await;
+    assert_eq!(
+        r["equipped"],
+        json!({ "charSkin:infantry": "skin_infantry" })
+    );
+}
