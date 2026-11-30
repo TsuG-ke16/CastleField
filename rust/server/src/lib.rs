@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod collection;
 pub mod decks;
 pub mod friends;
 pub mod gacha;
@@ -11,7 +12,7 @@ pub mod ranked;
 pub mod util;
 pub mod wallet;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,6 +200,9 @@ pub struct EconomyProfile {
     /// 受け取ったレベル報酬のレベル
     #[serde(default)]
     pub level_rewards: Vec<u32>,
+    /// 装備（枠 → 品の id。キャラ・魔法のスキンは「枠:対象」。collection.rs）
+    #[serde(default)]
+    pub equipped: BTreeMap<String, String>,
     /// ガチャの履歴（古い順。直近 GACHA_HISTORY_MAX 件だけ残す）
     #[serde(default)]
     pub gacha_history: Vec<GachaLog>,
@@ -295,6 +299,7 @@ impl Default for EconomyProfile {
             level_rewards: Vec::new(),
             gacha_history: Vec::new(),
             ledger: Vec::new(),
+            equipped: BTreeMap::new(),
         }
     }
 }
@@ -496,6 +501,8 @@ pub struct AppState {
     pub gacha: gacha::GachaConfig,
     /// ガチャの景品（shop.json の品を gacha.json の world・includePriced で絞ったもの）
     pub gacha_pool: Vec<ShopItem>,
+    /// shop.json の中身（装備の枠・品の slot・target・world を見る）
+    pub shop_json: Value,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -720,6 +727,7 @@ pub fn create_state_with_clock(
         shop_items,
         gacha,
         gacha_pool,
+        shop_json,
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -763,6 +771,11 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/profile/settings", post(profile::api_profile_settings))
         .route("/api/progress", post(progress::api_progress))
         .route("/api/home", post(home::api_home))
+        .route("/api/collection", post(collection::api_collection))
+        .route(
+            "/api/collection/equip",
+            post(collection::api_collection_equip),
+        )
         .route("/api/account/export", post(account::api_account_export))
         .route("/api/decks/get", post(decks::api_decks_get))
         .route("/api/decks/put", post(decks::api_decks_put))

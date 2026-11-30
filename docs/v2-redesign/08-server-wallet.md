@@ -52,6 +52,14 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## 所持品と装備（`rust/server/src/collection.rs`。docs/accounts.md の `/api/collection`・`/api/collection/equip`）
+
+- `POST /api/collection`：`owned`（持っている品）・`equipped`（枠 → 品。持っていない・なくなった品は外して返す）
+- `POST /api/collection/equip`（`slot`・`itemId`。`itemId` が null なら外す）：枠は shop.json の `slots`。キャラ・魔法のスキンは対象ごとに1つ（`charSkin:<対象>`・`spellSkin:<対象>`）。品の `slot`・`target` が枠と同じで、`world` がショップの世界か `all` で、持っている品だけ（Node 版と同じ文：「そこには装備できません」「持っていないアイテムです」）
+- `iconFrame` の枠は、アカウントのアイコンフレーム（フレンド・ランキング・プロフィールに出るもの）と同じにする
+- **まだ**：対戦中に相手の装備を見せる（仕様の cosmeticsOf）。v2 の画面は装備を端末に持っている（UI 担当）
+- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`
+
 ## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
 
 - `POST /api/home`：`user`（名前・アバター・フレーム）・`title`・`level`（`level`・`xp`・`xpIntoLevel`・`xpForNext`・`maxed`）・`coins`・`points`・`deck`（使用中のデッキの `{ slot, name }` か null）・`stats`（`matches`・`wins`）・`rewardsAvailable`（受け取れるレベル報酬の数）・`rank`（認定戦の前は null）・`season`（`season`・`startsAt`・`endsAt`）
