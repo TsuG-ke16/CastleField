@@ -57,7 +57,7 @@
 - `POST /api/collection`：`owned`（持っている品）・`equipped`（枠 → 品。持っていない・なくなった品は外して返す）
 - `POST /api/collection/equip`（`slot`・`itemId`。`itemId` が null なら外す）：枠は shop.json の `slots`。キャラ・魔法のスキンは対象ごとに1つ（`charSkin:<対象>`・`spellSkin:<対象>`）。品の `slot`・`target` が枠と同じで、`world` がショップの世界か `all` で、持っている品だけ（Node 版と同じ文：「そこには装備できません」「持っていないアイテムです」）
 - `iconFrame` の枠は、アカウントのアイコンフレーム（フレンド・ランキング・プロフィールに出るもの）と同じにする
-- **まだ**：対戦中に相手の装備を見せる（仕様の cosmeticsOf）。v2 の画面は装備を端末に持っている（UI 担当）
+- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。v2 の画面がこれを読んで相手の城・兵士の見た目を変えるのは UI 担当（今の画面は装備を端末に持っている）
 - テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`
 
 ## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）

@@ -141,3 +141,41 @@ pub async fn api_collection_equip(
         Json(json!({ "ok": true, "equipped": equipped_of(&state, &p) })),
     )
 }
+
+/// 対戦の相手にも見せる装備（旧 Node 版の cosmeticsOf：アイコン・アイコンフレーム・称号は除く。見た目だけの品）
+pub(crate) fn cosmetics_of(state: &AppState, user_id: &str) -> BTreeMap<String, String> {
+    let p = {
+        let db = state.db.lock().unwrap();
+        crate::load_profile(&db, user_id)
+    };
+    let mut e = equipped_of(state, &p);
+    for k in ["icon", "iconFrame", "title"] {
+        e.remove(k);
+    }
+    e
+}
+
+/// 部屋の、本人確認つきの席の装備（席 → { 枠: 品 }）。試合が始まったときに全員に流す（seatCosmetics）
+pub(crate) fn room_cosmetics(state: &AppState, room: &crate::Room) -> serde_json::Value {
+    let mut users: BTreeMap<String, String> = room
+        .users
+        .iter()
+        .map(|(s, u)| (s.clone(), u.clone()))
+        .collect();
+    if let Some(m) = &room.ranked {
+        for (s, u) in &m.users {
+            users.insert(s.clone(), u.clone());
+        }
+    }
+    let out: serde_json::Map<String, serde_json::Value> = users
+        .iter()
+        .map(|(seat, uid)| (seat.clone(), json!(cosmetics_of(state, uid))))
+        .collect();
+    serde_json::Value::Object(out)
+}
+
+/// 試合が始まったとき：席の装備を全員に流す
+pub(crate) fn push_room_cosmetics(state: &AppState, room: &mut crate::Room) {
+    let seats = room_cosmetics(state, room);
+    room.push_raw(json!({ "type": "seatCosmetics", "seats": seats }));
+}

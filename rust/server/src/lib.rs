@@ -1023,6 +1023,7 @@ async fn api_join(
             room.touch((state.clock)());
             let evs = room.game.start();
             room.push_events(evs);
+            collection::push_room_cosmetics(&state, &mut room);
             // コイントスで CPU が先攻なら、すぐ動かす（動かさないと、人の番が来ずに止まる）
             room.run_cpus();
             // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
@@ -1115,6 +1116,7 @@ async fn api_action(
         "start" => {
             let evs = room.game.start();
             room.push_events(evs);
+            collection::push_room_cosmetics(&state, &mut room);
             json!({ "ok": true })
         }
         "playCard" => {
@@ -1244,6 +1246,7 @@ async fn api_action(
                         room.touch((state.clock)());
                         let evs = room.game.start();
                         room.push_events(evs);
+                        collection::push_room_cosmetics(&state, &mut room);
                         room.run_cpus();
                         room.push_sync();
                         json!({ "ok": true, "started": true })
