@@ -61,7 +61,8 @@
 | #272 | `docs/progress-and-stale-notes` | 進捗メモと古い記述の整理 |
 | #273 | `feature/friends-name-index` | フレンドの名前検索をメモリの索引に（5000件の打ち切りをなくした） |
 | #274 | `feature/profile-privacy` | プロフィールを見る API と公開設定（public / friends / private）。ランキングの匿名 |
-| （このPR） | `feature/gacha-pool-filters` | サーバーのガチャの景品を includePriced・world で絞る |
+| #275 | `feature/gacha-pool-filters` | サーバーのガチャの景品を includePriced・world で絞る |
+| #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
 
@@ -106,6 +107,9 @@
 - ガチャ：サーバーは `includePriced`・`world` を見るようになった。端末のガチャ（`gachaRules.ts`）は UI 担当
 
 ## 判断したこと（そのあと）
+
+- CI にゲームロジックのテストがなかったので `logic.yml` を足した（#276。main から独立）。積み上げの PR で配るファイルを変えたものは、マージのあとに precache の確認で落ちることがある。そのときはその PR で `node js/ui/build-precache.js` を実行する（積み上げの一番上 #275 では作り直した）
+- Rust と JS の一致は、CPU 同士の500試合（いろいろな山札・作戦・ステージ・共通の山札・見本デッキ）でも確かめた（ずれなし）
 
 - プロフィールの API の名前は `/api/profile/view`・`/api/profile/settings`（POST）にした：仕様（docs/accounts.md）の `GET /api/profile/user/{userId}`・`POST /api/profile/settings` は旧 Node 版のクッキーのログイン向けで、Rust 版は本人確認を本文の userId・secret で送るため（ほかの Rust の API と同じ形）
 - ランキングの匿名は「非公開」のときだけにした（「フレンドだけ」は出す）：旧 Node 版の ranking.js がそうなっているため
