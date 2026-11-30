@@ -21,17 +21,38 @@ impl Drop for Env {
 }
 
 fn env(name: &str) -> Env {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
     let db = std::env::temp_dir().join(format!("cf_wallet_{name}_{}.redb", std::process::id()));
     let _ = std::fs::remove_file(&db);
-    let clock = Arc::new(AtomicI64::new(1_793_491_200_000 + 10 * 86_400_000 + 3_600_000));
+    let clock = Arc::new(AtomicI64::new(
+        1_793_491_200_000 + 10 * 86_400_000 + 3_600_000,
+    ));
     let c2 = clock.clone();
-    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || c2.load(Ordering::SeqCst))).unwrap();
-    Env { app: build_router(state, None), clock, db }
+    let state = create_state_with_clock(
+        &root.join("data"),
+        &db,
+        Arc::new(move || c2.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    Env {
+        app: build_router(state, None),
+        clock,
+        db,
+    }
 }
 
 async fn post(e: &Env, uri: &str, body: Value) -> Value {
-    let r = Request::builder().method("POST").uri(uri).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let r = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
     let resp = e.app.clone().oneshot(r).await.unwrap();
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -64,13 +85,27 @@ async fn migrate_moves_only_shop_cosmetics_once_and_never_coins() {
     )
     .await;
     assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(r["added"], json!(["unit_crimson"]), "ランク報酬・知らない品は移さない");
+    assert_eq!(
+        r["added"],
+        json!(["unit_crimson"]),
+        "ランク報酬・知らない品は移さない"
+    );
     assert_eq!(r["coins"], 2400, "コインは移さない");
     assert_eq!(r["migrated"], true);
-    let r = post(&e, "/api/economy/migrate", with(&a, json!({ "ownedSkins": ["unit_gold"] }))).await;
+    let r = post(
+        &e,
+        "/api/economy/migrate",
+        with(&a, json!({ "ownedSkins": ["unit_gold"] })),
+    )
+    .await;
     assert_eq!(r["ok"], false, "2回目は移せない");
     // 認証なしは断る
-    let r = post(&e, "/api/economy/wallet", json!({ "userId": a["userId"], "secret": "x" })).await;
+    let r = post(
+        &e,
+        "/api/economy/wallet",
+        json!({ "userId": a["userId"], "secret": "x" }),
+    )
+    .await;
     assert_eq!(r["ok"], false);
 }
 
@@ -80,18 +115,33 @@ async fn match_rewards_have_a_daily_limit() {
     let a = guest(&e).await;
     let mut last = Value::Null;
     for i in 0..10 {
-        last = post(&e, "/api/economy/matchReward", with(&a, json!({ "won": i % 2 == 0 }))).await;
+        last = post(
+            &e,
+            "/api/economy/matchReward",
+            with(&a, json!({ "won": i % 2 == 0 })),
+        )
+        .await;
         assert!(last["granted"].as_i64().unwrap() > 0, "{i}: {last}");
     }
     assert_eq!(last["coins"], 2400 + 5 * 150 + 5 * 40);
     assert_eq!(last["matchRewardsLeft"], 0);
-    let r = post(&e, "/api/economy/matchReward", with(&a, json!({ "won": true }))).await;
+    let r = post(
+        &e,
+        "/api/economy/matchReward",
+        with(&a, json!({ "won": true })),
+    )
+    .await;
     assert_eq!(r["granted"], 0, "上限を超えたら増えない");
     assert_eq!(r["coins"], last["coins"]);
     assert_eq!(r["matches"], 11, "試合数は数える");
     // 次の日は戻る
     e.clock.fetch_add(86_400_000, Ordering::SeqCst);
-    let r = post(&e, "/api/economy/matchReward", with(&a, json!({ "won": true }))).await;
+    let r = post(
+        &e,
+        "/api/economy/matchReward",
+        with(&a, json!({ "won": true })),
+    )
+    .await;
     assert_eq!(r["granted"], 150);
     assert_eq!(r["matchRewardsLeft"], 9);
 }
@@ -109,7 +159,12 @@ async fn missions_check_server_counts_and_pay_once() {
     let r = post(&e, "/api/economy/mission", m("win_three")).await;
     assert_eq!(r["ok"], false, "まだ勝っていない: {r}");
     for _ in 0..3 {
-        post(&e, "/api/economy/matchReward", with(&a, json!({ "won": true }))).await;
+        post(
+            &e,
+            "/api/economy/matchReward",
+            with(&a, json!({ "won": true })),
+        )
+        .await;
     }
     let r = post(&e, "/api/economy/mission", m("win_three")).await;
     assert_eq!(r["ok"], true, "{r}");
@@ -163,11 +218,19 @@ async fn transfer_code_moves_account_once_and_retires_old_secret() {
     let r = post(&e, "/api/account/redeem", json!({ "code": c["code"] })).await;
     assert_eq!(r["ok"], false);
     let r = post(&e, "/api/economy/wallet", b.clone()).await;
-    assert_eq!(r["ok"], true, "期限切れのコードを使われても、今の鍵はそのまま");
+    assert_eq!(
+        r["ok"], true,
+        "期限切れのコードを使われても、今の鍵はそのまま"
+    );
 }
 
 fn gacha_json() -> Value {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
     serde_json::from_str(&std::fs::read_to_string(root.join("data/gacha.json")).unwrap()).unwrap()
 }
 
@@ -184,8 +247,18 @@ async fn gacha_price_and_shortage_follow_gacha_json() {
     let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 1 }))).await;
     assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single);
     let g = post(&e, "/api/economy/gacha", with(&a, json!({ "count": 10 }))).await;
-    assert_eq!(g["wallet"]["coins"].as_i64().unwrap(), coins0 - single - ten);
-    assert!(g["results"].as_array().unwrap().iter().any(|r| ["rare", "epic", "legendary"].contains(&r["rarity"].as_str().unwrap())), "10連は rare 以上が1枚以上");
+    assert_eq!(
+        g["wallet"]["coins"].as_i64().unwrap(),
+        coins0 - single - ten
+    );
+    assert!(
+        g["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| ["rare", "epic", "legendary"].contains(&r["rarity"].as_str().unwrap())),
+        "10連は rare 以上が1枚以上"
+    );
 
     // （重複ポイントのレアリティ別の確認は lib.rs の gacha_state_tests::duplicate_always_pays_points_by_rarity。確率に左右されない形）
 

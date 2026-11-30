@@ -5,15 +5,13 @@ use castlefield_server::{build_router, create_state};
 
 #[tokio::main]
 async fn main() {
-    let repo_root = env::var("CF_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if PathBuf::from("data/cards.json").exists() {
-                PathBuf::from(".")
-            } else {
-                PathBuf::from("../..")
-            }
-        });
+    let repo_root = env::var("CF_ROOT").map(PathBuf::from).unwrap_or_else(|_| {
+        if PathBuf::from("data/cards.json").exists() {
+            PathBuf::from(".")
+        } else {
+            PathBuf::from("../..")
+        }
+    });
     let data_dir = env::var("CF_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| repo_root.join("data"));
@@ -30,6 +28,8 @@ async fn main() {
 
     let addr = format!("0.0.0.0:{port}");
     println!("castlefield-server listening on http://{addr}");
-    let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind failed");
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .expect("bind failed");
     axum::serve(listener, app).await.expect("server error");
 }

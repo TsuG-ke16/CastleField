@@ -82,10 +82,18 @@ pub struct RateLimits {
 
 impl RateLimits {
     /// 直近 window_ms に max 回より少なければ1回ぶん記録して true。多ければ記録せず false
-    fn hit(&mut self, user: &str, kind: &'static str, max: usize, window_ms: i64, now: i64) -> bool {
+    fn hit(
+        &mut self,
+        user: &str,
+        kind: &'static str,
+        max: usize,
+        window_ms: i64,
+        now: i64,
+    ) -> bool {
         // 古い記録がたまり続けないよう、ときどき空の記録を消す
         if self.hits.len() > 10_000 {
-            self.hits.retain(|_, q| q.back().is_some_and(|&t| now - t < 3_600_000));
+            self.hits
+                .retain(|_, q| q.back().is_some_and(|&t| now - t < 3_600_000));
         }
         let q = self.hits.entry((user.to_string(), kind)).or_default();
         while q.front().is_some_and(|&t| now - t >= window_ms) {
@@ -142,7 +150,16 @@ struct FriendRecord {
 
 impl Default for FriendRecord {
     fn default() -> Self {
-        FriendRecord { accept_requests: true, searchable: true, accept_invites: true, show_online: true, friends: vec![], incoming: vec![], outgoing: vec![], blocked: vec![] }
+        FriendRecord {
+            accept_requests: true,
+            searchable: true,
+            accept_invites: true,
+            show_online: true,
+            friends: vec![],
+            incoming: vec![],
+            outgoing: vec![],
+            blocked: vec![],
+        }
     }
 }
 
@@ -196,16 +213,21 @@ trait Store {
     fn load(&self, id: &str) -> Result<FriendRecord, Fail> {
         match self.friend_raw(id)? {
             None => Ok(FriendRecord::default()),
-            Some(s) => serde_json::from_str(&s).map_err(|e| Fail::Storage(format!("フレンドの記録が壊れています: {e}"))),
+            Some(s) => serde_json::from_str(&s)
+                .map_err(|e| Fail::Storage(format!("フレンドの記録が壊れています: {e}"))),
         }
     }
     fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
-        Ok(self.account_raw(id)?.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(self
+            .account_raw(id)?
+            .and_then(|s| serde_json::from_str(&s).ok()))
     }
     /// 一覧・検索に出す相手の見た目 { userId, name, avatar, iconFrame }
     fn person(&self, id: &str) -> Result<Value, Fail> {
         Ok(match self.account(id)? {
-            Some(a) => json!({ "userId": id, "name": a.name, "avatar": a.avatar, "iconFrame": a.icon_frame }),
+            Some(a) => {
+                json!({ "userId": id, "name": a.name, "avatar": a.avatar, "iconFrame": a.icon_frame })
+            }
             None => json!({ "userId": id, "name": "（不明）", "avatar": null, "iconFrame": null }),
         })
     }
@@ -219,13 +241,25 @@ trait Store {
 
 impl Store for Ctx<'_> {
     fn friend_raw(&self, id: &str) -> Result<Option<String>, Fail> {
-        Ok(self.friends.get(id).map_err(se)?.map(|v| v.value().to_string()))
+        Ok(self
+            .friends
+            .get(id)
+            .map_err(se)?
+            .map(|v| v.value().to_string()))
     }
     fn account_raw(&self, id: &str) -> Result<Option<String>, Fail> {
-        Ok(self.accounts.get(id).map_err(se)?.map(|v| v.value().to_string()))
+        Ok(self
+            .accounts
+            .get(id)
+            .map_err(se)?
+            .map(|v| v.value().to_string()))
     }
     fn code_user_raw(&self, code: &str) -> Result<Option<String>, Fail> {
-        Ok(self.codes.get(code).map_err(se)?.map(|v| v.value().to_string()))
+        Ok(self
+            .codes
+            .get(code)
+            .map_err(se)?
+            .map(|v| v.value().to_string()))
     }
 }
 
@@ -236,7 +270,10 @@ struct Reader {
     accounts: ReadOnlyTable<&'static str, &'static str>,
 }
 
-fn get_raw(t: &Option<ReadOnlyTable<&'static str, &'static str>>, id: &str) -> Result<Option<String>, Fail> {
+fn get_raw(
+    t: &Option<ReadOnlyTable<&'static str, &'static str>>,
+    id: &str,
+) -> Result<Option<String>, Fail> {
     match t {
         None => Ok(None),
         Some(t) => Ok(t.get(id).map_err(se)?.map(|v| v.value().to_string())),
@@ -248,7 +285,11 @@ impl Store for Reader {
         get_raw(&self.friends, id)
     }
     fn account_raw(&self, id: &str) -> Result<Option<String>, Fail> {
-        Ok(self.accounts.get(id).map_err(se)?.map(|v| v.value().to_string()))
+        Ok(self
+            .accounts
+            .get(id)
+            .map_err(se)?
+            .map(|v| v.value().to_string()))
     }
     fn code_user_raw(&self, code: &str) -> Result<Option<String>, Fail> {
         get_raw(&self.codes, code)
@@ -283,7 +324,10 @@ impl Ctx<'_> {
             drop_id(&mut r.incoming, other);
             drop_id(&mut r.outgoing, other);
             if !has(&r.friends, other) {
-                r.friends.push(Entry { user_id: other.to_string(), at: self.now });
+                r.friends.push(Entry {
+                    user_id: other.to_string(),
+                    at: self.now,
+                });
             }
         }
         self.save(a, &ra)?;
@@ -330,12 +374,19 @@ fn finish(out: Result<Value, Fail>) -> Resp {
             (StatusCode::OK, Json(v))
         }
         Err(Fail::Logical(r)) => (StatusCode::OK, Json(json!({ "ok": false, "reason": r }))),
-        Err(Fail::Storage(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
+        Err(Fail::Storage(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "reason": e })),
+        ),
     }
 }
 
 /// 読むだけの API。読み取りトランザクションで読み、commit しない
-fn run_read(state: &AppState, req: &Req, f: impl FnOnce(&Reader, &str) -> Result<Value, Fail>) -> Resp {
+fn run_read(
+    state: &AppState,
+    req: &Req,
+    f: impl FnOnce(&Reader, &str) -> Result<Value, Fail>,
+) -> Resp {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let acc = match ranked::authenticate(state, &req.user_id, &req.secret) {
         Ok(a) => a,
@@ -352,7 +403,11 @@ fn run_read(state: &AppState, req: &Req, f: impl FnOnce(&Reader, &str) -> Result
             Err(TableError::TableDoesNotExist(_)) => Ok(None),
             Err(e) => Err(se(e)),
         };
-        let r = Reader { friends: opt(FRIENDS_TABLE)?, codes: opt(CODES_TABLE)?, accounts: txn.open_table(ACCOUNTS_TABLE).map_err(se)? };
+        let r = Reader {
+            friends: opt(FRIENDS_TABLE)?,
+            codes: opt(CODES_TABLE)?,
+            accounts: txn.open_table(ACCOUNTS_TABLE).map_err(se)?,
+        };
         f(&r, &acc.user_id)
     })();
     finish(out)
@@ -385,8 +440,19 @@ pub struct Req {
 
 impl Req {
     fn check(&self) -> Result<(), Fail> {
-        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN)
-            || self.invite_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
+        if self
+            .target_id
+            .as_deref()
+            .is_some_and(|t| t.chars().count() > MAX_ID_LEN)
+            || self
+                .invite_id
+                .as_deref()
+                .is_some_and(|t| t.chars().count() > MAX_ID_LEN)
+            || self
+                .code
+                .as_deref()
+                .is_some_and(|c| c.chars().count() > MAX_CODE_LEN)
+        {
             return no("入力が長すぎます");
         }
         Ok(())
@@ -400,26 +466,52 @@ fn target(req: &Req) -> Result<&str, Fail> {
     }
 }
 
-pub async fn api_code(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
-    run(&state, &req, |c, me| Ok(json!({ "code": c.ensure_code(me)? })))
+pub async fn api_code(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        Ok(json!({ "code": c.ensure_code(me)? }))
+    })
 }
 
-pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_search(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run_read(&state, &req, |c, me| {
         // 数える前に先頭64文字で切る（長い入力で重くならないように）
-        let q: String = req.q.as_deref().unwrap_or("").chars().take(64).map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>().trim().to_string();
+        let q: String = req
+            .q
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(64)
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect::<String>()
+            .trim()
+            .to_string();
         let n = q.chars().count();
         if n == 0 || n > 16 {
             return no("1〜16文字で入れてください");
         }
-        if !state.friend_limits.lock().unwrap().hit(me, "search", SEARCH_PER_MINUTE, 60_000, (state.clock)()) {
+        if !state.friend_limits.lock().unwrap().hit(
+            me,
+            "search",
+            SEARCH_PER_MINUTE,
+            60_000,
+            (state.clock)(),
+        ) {
             return no("検索が多すぎます。少し待ってください");
         }
         let mine = c.load(me)?;
         let mut results: Vec<Value> = Vec::new();
         let push = |c: &Reader, id: &str, results: &mut Vec<Value>| -> Result<(), Fail> {
             // 外すのは自分がブロックした相手だけ（ブロックされた側の検索には出る。申請で断る）
-            if id == me || has(&mine.blocked, id) || results.iter().any(|r| r["userId"] == json!(id)) {
+            if id == me
+                || has(&mine.blocked, id)
+                || results.iter().any(|r| r["userId"] == json!(id))
+            {
                 return Ok(());
             }
             let request = if has(&mine.outgoing, id) {
@@ -457,9 +549,15 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
     })
 }
 
-pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_request(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
-        let other: String = match (req.target_id.as_deref().filter(|t| !t.is_empty()), req.code.as_deref()) {
+        let other: String = match (
+            req.target_id.as_deref().filter(|t| !t.is_empty()),
+            req.code.as_deref(),
+        ) {
             (Some(t), _) => t.to_string(),
             (None, Some(code)) => match c.user_of_code(&ranked::normalize_code(code))? {
                 Some(u) => u,
@@ -504,22 +602,39 @@ pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req
         if theirs.friends.len() >= MAX_FRIENDS || theirs.incoming.len() >= MAX_INCOMING {
             return no(NOT_SENT);
         }
-        if !state.friend_limits.lock().unwrap().hit(me, "request", REQUESTS_PER_HOUR, 3_600_000, c.now) {
+        if !state.friend_limits.lock().unwrap().hit(
+            me,
+            "request",
+            REQUESTS_PER_HOUR,
+            3_600_000,
+            c.now,
+        ) {
             return no("申請が多すぎます。しばらくしてから送ってください");
         }
         let (mut mine, mut theirs) = (mine, theirs);
-        mine.outgoing.push(Entry { user_id: other.clone(), at: c.now });
-        theirs.incoming.push(Entry { user_id: me.to_string(), at: c.now });
+        mine.outgoing.push(Entry {
+            user_id: other.clone(),
+            at: c.now,
+        });
+        theirs.incoming.push(Entry {
+            user_id: me.to_string(),
+            at: c.now,
+        });
         c.save(me, &mine)?;
         c.save(&other, &theirs)?;
         Ok(json!({ "state": "pending" }))
     })
 }
 
-pub async fn api_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_respond(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let from = target(&req)?;
-        let Some(accept) = req.accept else { return no("承認か拒否かを指定してください") };
+        let Some(accept) = req.accept else {
+            return no("承認か拒否かを指定してください");
+        };
         let mut mine = c.load(me)?;
         if !has(&mine.incoming, from) {
             return no("その申請はもうありません");
@@ -544,7 +659,10 @@ pub async fn api_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req
     })
 }
 
-pub async fn api_cancel(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_cancel(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let to = target(&req)?;
         let mut mine = c.load(me)?;
@@ -559,7 +677,10 @@ pub async fn api_cancel(State(state): State<Arc<AppState>>, Json(req): Json<Req>
     })
 }
 
-pub async fn api_remove(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_remove(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let other = target(&req)?;
         let mut mine = c.load(me)?;
@@ -585,7 +706,13 @@ fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, 
 }
 
 /// フレンドのオンライン状態：in_match（対戦中）/ online / offline / hidden（相手が見せない設定）
-fn with_status(c: &impl Store, live: &Live, busy: &std::collections::HashSet<String>, mut list: Vec<Value>, now: i64) -> Result<Vec<Value>, Fail> {
+fn with_status(
+    c: &impl Store,
+    live: &Live,
+    busy: &std::collections::HashSet<String>,
+    mut list: Vec<Value>,
+    now: i64,
+) -> Result<Vec<Value>, Fail> {
     for v in list.iter_mut() {
         let id = v["userId"].as_str().unwrap_or("").to_string();
         let status = if !c.load(&id)?.show_online {
@@ -602,7 +729,10 @@ fn with_status(c: &impl Store, live: &Live, busy: &std::collections::HashSet<Str
     Ok(list)
 }
 
-pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_list(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     // 部屋の鍵は db の鍵より先に、別に取る（鍵の順番をそろえて、止まらないように）
     let busy = crate::busy_users(&state);
     run_read(&state, &req, |c, me| {
@@ -623,7 +753,10 @@ pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) 
     })
 }
 
-pub async fn api_block(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_block(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let other = target(&req)?;
         if other == me {
@@ -646,14 +779,20 @@ pub async fn api_block(State(state): State<Arc<AppState>>, Json(req): Json<Req>)
             drop_id(&mut r.incoming, o);
             drop_id(&mut r.outgoing, o);
         }
-        mine.blocked.push(Entry { user_id: other.to_string(), at: c.now });
+        mine.blocked.push(Entry {
+            user_id: other.to_string(),
+            at: c.now,
+        });
         c.save(me, &mine)?;
         c.save(other, &theirs)?;
         Ok(json!({}))
     })
 }
 
-pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_unblock(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let other = target(&req)?;
         let mut mine = c.load(me)?;
@@ -666,13 +805,20 @@ pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req
 }
 
 /// 申請を受けるか・名前検索に出るかの設定。`settings` を省略すると今の設定を返すだけ
-pub async fn api_settings(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_settings(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run(&state, &req, |c, me| {
         let mut r = c.load(me)?;
         if let Some(v) = &req.settings {
-            let Some(obj) = v.as_object() else { return no("設定が正しくありません") };
+            let Some(obj) = v.as_object() else {
+                return no("設定が正しくありません");
+            };
             for (k, x) in obj {
-                let Some(b) = x.as_bool() else { return no("設定が正しくありません") };
+                let Some(b) = x.as_bool() else {
+                    return no("設定が正しくありません");
+                };
                 match k.as_str() {
                     "acceptRequests" => r.accept_requests = b,
                     "searchable" => r.searchable = b,
@@ -689,7 +835,10 @@ pub async fn api_settings(State(state): State<Arc<AppState>>, Json(req): Json<Re
 
 /// フレンドを対戦に招く。サーバーが合言葉を決めて返す（招いた人と、承認した人にだけ渡す）。
 /// 招いた人は、その合言葉でふつうの部屋（/api/join）に入って待つ
-pub async fn api_invite(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_invite(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run_read(&state, &req, |c, me| {
         let to = target(&req)?.to_string();
         let mine = c.load(me)?;
@@ -698,7 +847,12 @@ pub async fn api_invite(State(state): State<Arc<AppState>>, Json(req): Json<Req>
             return no("このフレンドは招待できません");
         }
         let now = (state.clock)();
-        if !state.friend_limits.lock().unwrap().hit(me, "invite", INVITES_PER_MINUTE, 60_000, now) {
+        if !state
+            .friend_limits
+            .lock()
+            .unwrap()
+            .hit(me, "invite", INVITES_PER_MINUTE, 60_000, now)
+        {
             return no("招待が多すぎます。少し待ってください");
         }
         let mut live = state.friend_live.lock().unwrap();
@@ -720,7 +874,10 @@ pub async fn api_invite(State(state): State<Arc<AppState>>, Json(req): Json<Req>
 }
 
 /// 自分に届いている招待（新しい順）。呼ぶとオンラインになる（画面はときどき読む）
-pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_invites(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run_read(&state, &req, |c, me| {
         let now = (state.clock)();
         let mine = c.load(me)?;
@@ -728,7 +885,11 @@ pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req
             let mut live = state.friend_live.lock().unwrap();
             live.sweep(now);
             live.touch(me, now);
-            live.invites.iter().filter(|i| i.to == me).cloned().collect()
+            live.invites
+                .iter()
+                .filter(|i| i.to == me)
+                .cloned()
+                .collect()
         };
         let mut out = Vec::new();
         // フレンドでなくなった（解除・ブロック）相手からの招待は出さない
@@ -745,10 +906,17 @@ pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req
 }
 
 /// 招待に返事する。承認すると合言葉を返す（その合言葉で /api/join に入る）
-pub async fn api_invite_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+pub async fn api_invite_respond(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<Req>,
+) -> impl IntoResponse {
     run_read(&state, &req, |c, me| {
-        let Some(id) = req.invite_id.as_deref().filter(|s| !s.is_empty()) else { return no("招待を指定してください") };
-        let Some(accept) = req.accept else { return no("参加するか断るかを指定してください") };
+        let Some(id) = req.invite_id.as_deref().filter(|s| !s.is_empty()) else {
+            return no("招待を指定してください");
+        };
+        let Some(accept) = req.accept else {
+            return no("参加するか断るかを指定してください");
+        };
         let now = (state.clock)();
         let inv = {
             let mut live = state.friend_live.lock().unwrap();
