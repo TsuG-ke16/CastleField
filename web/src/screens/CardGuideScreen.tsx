@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { cardTypeToImagePath, loadCardStories, loadModeBundle } from '../engine/dataLoader';
 import type { ModeBundle } from '../engine/dataLoader';
 import type { CardDef, ModeId } from '../engine/types';
 import {
   KIND_LABEL,
+  type ElementTable,
   cardDescription,
   cardShort,
   elementName,
@@ -84,7 +85,13 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
   const [detail, setDetail] = useState<string | null>(null);
 
   useEffect(() => {
-    void loadCardStories().then(setStories);
+    let alive = true;
+    void loadCardStories().then((m) => {
+      if (alive) setStories(m);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -115,8 +122,9 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
 
   const families = useMemo(() => (mode === 'kingdom' ? soldierFamilies(cards) : []), [cards, mode]);
 
+  const deferredQuery = useDeferredValue(query);
   const matches = useMemo(() => {
-    const q = searchText(query.trim());
+    const q = searchText(deferredQuery.trim());
     const familyTypes = families.find((f) => f.root === familyFilter)?.types;
     return Object.entries(cards).filter(([type, card]) => {
       if (useRarities && rarityFilter && card.rarity !== rarityFilter) return false;
@@ -126,7 +134,7 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
       if (q && !searchText(card.name).includes(q)) return false;
       return true;
     });
-  }, [cards, families, query, rarityFilter, kindFilter, familyFilter, factionFilter, useRarities]);
+  }, [cards, families, deferredQuery, rarityFilter, kindFilter, familyFilter, factionFilter, useRarities]);
 
   const groups = useMemo(() => {
     if (useRarities) {
@@ -154,7 +162,16 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     setDetail(type);
     if (pageRef.current) pageRef.current.scrollTop = 0;
   };
-  const closeDetail = () => setDetail(null);
+  const backLabel = tab === 'monsters' ? '← 魔物一覧へ' : tab === 'rates' ? '← 排出率へ' : '← カード一覧へ';
+  const closeDetail = () => {
+    const type = detail;
+    setDetail(null);
+    // 一覧は消していないので、開いたカードにフォーカスを戻す
+    requestAnimationFrame(() => {
+      const el = pageRef.current?.querySelector<HTMLElement>(`[data-guide-type="${type}"] [role="button"]`);
+      el?.focus({ preventScroll: true });
+    });
+  };
 
   const resetFilters = () => {
     setQuery('');
@@ -187,11 +204,7 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     );
   }
 
-  // ---------- カードの詳細 ----------
-  if (detail) {
-    const def = cards[detail] ?? (data.cards as Record<string, GuideCardDef>)[detail];
-    if (def) return renderDetail(def, detail);
-  }
+  const detailDef = detail ? cards[detail] ?? (data.cards as Record<string, GuideCardDef>)[detail] : undefined;
 
   function renderDetail(def: GuideCardDef, type: string) {
     const detailCards = cards[type] ? cards : (data!.cards as Record<string, GuideCardDef>);
@@ -202,12 +215,11 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     const family = isKingdom ? soldierFamilies(detailCards).find((f) => f.types.includes(type)) : undefined;
     const story = stories[type];
     const element = def.element ?? (def as GuideCardDef & { innateElement?: string }).innateElement;
-    const rate = rates[type];
+    const rate = isKingdom ? baseRates[type] : undefined;
     const paths = isKingdom && !def.monster ? fusionPaths(type, detailCards) : [];
     const multiplier = Number(detailRules.soldierCastleDamageMultiplier ?? 1);
     return (
-      <section className={styles.page} ref={pageRef} aria-label={`${def.name}のくわしい説明`}>
-        {header(def.name, closeDetail, '← 一覧へ')}
+      <div className={styles.body} aria-label={`${def.name}のくわしい説明`}>
 
         <ParchmentSheet className={styles.detailSheet}>
           <div className={styles.detailHero}>
@@ -235,14 +247,16 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
                 MPコスト：{mp}。
                 {def.effect === 'gainMp'
                   ? `MPを${def.amount}回復。上限${detailRules.maxMp ?? '-'}、超過分は失われます。`
-                  : detailRules.maxMp
-                    ? 'MPは自然回復しません。'
-                    : ''}
+                  : Number(detailRules.mpPerTurn) > 0
+                    ? `自分のターンの始めにMP+${detailRules.mpPerTurn}。`
+                    : detailRules.maxMp
+                      ? 'MPは自然回復しません。'
+                      : ''}
               </p>
             </div>
           </div>
 
-          <p className={styles.effect}>{cardDescription(def, detailRules)}</p>
+          <p className={styles.effect}>{cardDescription(def, detailRules, { monsters: isKingdom, elements: isKingdom ? null : (bundle?.elements as { elements?: ElementTable } | undefined)?.elements })}</p>
 
           {story && (
             <details className={styles.story} open>
@@ -293,7 +307,7 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
             </>
           )}
         </ParchmentSheet>
-      </section>
+      </div>
     );
   }
 
@@ -306,7 +320,7 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     return (
       <div className={styles.monsterList}>
         <p className={styles.note}>
-          放置するほど城への攻撃が重くなる。とどめを刺すとカード！ 表示は出現時の基準値で、広場では人数に応じてHPが増えます。
+          魔物は通常モードの内容です（クラシック・4陣営には魔物の図鑑はありません）。放置するほど城への攻撃が重くなる。とどめを刺すとカード！ 表示は出現時の基準値で、広場では人数に応じてHPが増えます。
         </p>
         {Object.entries(monsters).map(([type, def]) => {
           const piece = Object.keys(cardPool).find((key) => cardPool[key].monster === type);
@@ -348,17 +362,14 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
                   )}
                   {growthEvery > 0 && stages.length > 0 && (
                     <p className={styles.small}>
-                      出現から{growthEvery}周ごとに成長。HP・攻撃・城への攻撃が{String(growthMultiplier)}倍（端数調整あり）。{stages.join(' → ')}。
+                      出現から{growthEvery}周ごとに成長。HP・攻撃・城への攻撃が{String(growthMultiplier)}倍（端数調整あり）。{stages.join(' → ')}。最高レア到達後も能力は成長。
                     </p>
                   )}
                   {piece && (
                     <button
                       type="button"
                       className={styles.chip}
-                      onClick={() => {
-                        if (mode !== 'kingdom') changeMode('kingdom');
-                        openDetail(piece);
-                      }}
+                      onClick={() => openDetail(piece)}
                     >
                       仲間になった姿を見る
                     </button>
@@ -376,7 +387,7 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
   const renderRates = () => (
     <div className={styles.rateList}>
       <p className={styles.note}>
-        表示は通常モードの基本のドロー確率です。入手券は指定レアリティ、合成は決まったカードを獲得します。加護・運命の祈りの効果は試合中のみ。
+        表示は通常モードの基本のドロー確率です（クラシック・4陣営は排出で手に入れません）。入手券は指定レアリティ、合成は決まったカードを獲得します。加護・運命の祈りの効果は試合中のみ。
       </p>
       {Object.entries(rarities).map(([id, def]) => {
         const members = Object.entries(data.cards as Record<string, GuideCardDef>).filter(([, c]) => c.rarity === id);
@@ -513,11 +524,11 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
             </h2>
             <div className={styles.grid}>
               {g.members.map(([type, def]) => (
-                <div key={type} className={styles.tile}>
-                  <GameCard typeKey={type} card={def} onClick={() => openDetail(type)} />
+                <div key={type} className={styles.tile} data-guide-type={type}>
+                  <GameCard typeKey={type} card={def} lazy onClick={() => openDetail(type)} />
                   <div className={`${styles.short} tabular`}>
-                    {cardShort(def).map(([mark, text]) => (
-                      <span key={mark}>
+                    {cardShort(def).map(([mark, text], i) => (
+                      <span key={`${i}-${mark}`}>
                         {mark}
                         {text}
                       </span>
@@ -537,24 +548,27 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <section className={styles.page} ref={pageRef} aria-label="カード・魔物図鑑">
-      {header('カード・魔物図鑑', onBack, '← メニュー')}
-      <div className={styles.tabRow} role="tablist" aria-label="図鑑の種類">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
+      {detail && detailDef ? header(detailDef.name, closeDetail, backLabel) : header('カード・魔物図鑑', onBack, '← メニュー')}
+      <div className={styles.body} hidden={Boolean(detail && detailDef)}>
+        <div className={styles.tabRow} role="tablist" aria-label="図鑑の種類">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {tab === 'cards' && renderCards()}
+        {tab === 'monsters' && renderMonsters()}
+        {tab === 'rates' && renderRates()}
       </div>
-      {tab === 'cards' && renderCards()}
-      {tab === 'monsters' && renderMonsters()}
-      {tab === 'rates' && renderRates()}
+      {detail && detailDef && renderDetail(detailDef, detail)}
     </section>
   );
 }
