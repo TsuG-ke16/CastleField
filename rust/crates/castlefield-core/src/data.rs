@@ -439,6 +439,8 @@ pub struct StageDef {
     pub night_chance: Option<f64>,
     pub night_rounds_bonus: i32,
     pub weather_weights: OrderedMap<f64>,
+    /// カードの効果（effect）ごとに、数値（amount。凍結は turns）に足す量（溶岩・氷・遺跡。JS の stageEffectBonus）
+    pub effect_bonus: OrderedMap<i32>,
 }
 
 impl StageDef {
@@ -451,6 +453,14 @@ impl StageDef {
                 }
             }
         }
+        let mut effect_bonus = OrderedMap::new();
+        if let Some(m) = v.get("effectBonus").and_then(|x| x.as_object()) {
+            for (k, b) in m.iter() {
+                if let Some(n) = b.as_f64() {
+                    effect_bonus.insert(k.clone(), n as i32);
+                }
+            }
+        }
         Ok(Self {
             name: opt_str(v, "name").ok_or("StageDef missing name")?,
             weight: opt_f64(v, "weight"),
@@ -460,6 +470,7 @@ impl StageDef {
             night_chance: opt_f64(v, "nightChance"),
             night_rounds_bonus: opt_i32(v, "nightRoundsBonus").unwrap_or(0),
             weather_weights,
+            effect_bonus,
         })
     }
 }
