@@ -405,6 +405,8 @@ pub struct AppState {
     pub base_config: GameConfig,
     pub shop_items: Vec<ShopItem>,
     pub gacha: gacha::GachaConfig,
+    /// ガチャの景品（shop.json の品を gacha.json の world・includePriced で絞ったもの）
+    pub gacha_pool: Vec<ShopItem>,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -609,11 +611,17 @@ pub fn create_state_with_clock(
     let economy = wallet::load_economy_config(data_dir)?;
     let profile_cfg = profile::load_profile_config(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
+    let shop_json: Value = std::fs::read_to_string(data_dir.join("shop.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    let gacha_pool = gacha::gacha_pool(&gacha, &shop_items, &shop_json);
     Ok(Arc::new(AppState {
         started_at: Instant::now(),
         base_config,
         shop_items,
         gacha,
+        gacha_pool,
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -1513,7 +1521,7 @@ pub(crate) fn gacha_pull(
     count: u32,
     rng: &mut Mulberry32,
 ) -> Result<Vec<Value>, String> {
-    if state.shop_items.is_empty() {
+    if state.gacha_pool.is_empty() {
         return Err("ガチャの景品がありません".into());
     }
     let cost = if count == 10 {
@@ -1526,7 +1534,7 @@ pub(crate) fn gacha_pull(
     }
     prof.coins -= cost;
     let (picks, pity) =
-        gacha::roll_many(&state.gacha, &state.shop_items, rng, prof.pity_count, count);
+        gacha::roll_many(&state.gacha, &state.gacha_pool, rng, prof.pity_count, count);
     prof.pity_count = pity;
     let mut results = Vec::new();
     for picked in picks {
@@ -1644,6 +1652,16 @@ mod gacha_state_tests {
     }
 
     #[test]
+    fn gacha_pool_with_real_data_is_every_shop_item() {
+        // 今の data/gacha.json（includePriced: true・world: kingdom）と shop.json（全品 kingdom）では、景品は今までどおり全品
+        let (st, dbp) = state("pool");
+        assert!(!st.gacha_pool.is_empty());
+        assert_eq!(st.gacha_pool, st.shop_items);
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
+
+    #[test]
     fn pity_39_gives_epic_and_resets_and_persists_across_requests() {
         let (st, dbp) = state("pity");
         let mut prof = EconomyProfile {
@@ -1701,7 +1719,7 @@ mod gacha_state_tests {
     #[test]
     fn empty_shop_is_refused_without_charging() {
         let (mut st, dbp) = state("empty");
-        Arc::get_mut(&mut st).unwrap().shop_items.clear();
+        Arc::get_mut(&mut st).unwrap().gacha_pool.clear();
         let mut prof = EconomyProfile {
             user_id: "u3".into(),
             coins: 1000,

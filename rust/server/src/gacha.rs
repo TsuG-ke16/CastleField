@@ -26,6 +26,10 @@ pub struct GachaConfig {
     pub duplicate_points: HashMap<String, i32>,
     /// ポイントで景品を交換するときの値段（レアリティごと。docs/accounts.md の「交換」）
     pub exchange_cost: HashMap<String, i32>,
+    /// 景品にする品の世界（shop.json の world がこれか "all" の品だけ）。書かなければ絞らない
+    pub world: Option<String>,
+    /// 値段のある品も景品にするか（false ならガチャ限定 gacha: true の品だけ。旧 Node 版の pool と同じ）
+    pub include_priced: bool,
 }
 
 impl Default for GachaConfig {
@@ -60,6 +64,8 @@ impl Default for GachaConfig {
             ten_guarantee: "rare".into(),
             duplicate_points: dup.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
             exchange_cost: exch.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            world: Some("kingdom".into()),
+            include_priced: true,
         }
     }
 }
@@ -174,7 +180,36 @@ pub fn parse_gacha_config(v: &Value) -> Result<GachaConfig, String> {
         ten_guarantee,
         duplicate_points,
         exchange_cost,
+        world: b.get("world").and_then(|x| x.as_str()).map(String::from),
+        include_priced: b
+            .get("includePriced")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
     })
+}
+
+/// ガチャの景品の一覧（旧 Node 版の economy.js の pool と同じ決まり）：
+/// ガチャ限定（gacha: true）か、includePriced なら値段のある品も。そのうち world がバナーの世界か "all" の品だけ。
+/// items は shop.json から読んだ品（ランク報酬は除いてある）。shop は shop.json の中身（gacha・world を見る）
+pub fn gacha_pool(cfg: &GachaConfig, items: &[ShopItem], shop: &Value) -> Vec<ShopItem> {
+    let raw = shop.get("items");
+    items
+        .iter()
+        .filter(|(id, ..)| {
+            let it = raw.and_then(|m| m.get(id.as_str()));
+            let is_gacha = it
+                .and_then(|x| x.get("gacha"))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let world = it.and_then(|x| x.get("world")).and_then(|x| x.as_str());
+            (is_gacha || cfg.include_priced)
+                && match &cfg.world {
+                    None => true,
+                    Some(w) => world == Some(w.as_str()) || world == Some("all"),
+                }
+        })
+        .cloned()
+        .collect()
 }
 
 /// 乱数の種。標準ライブラリの RandomState（OS の乱数で初期化される）から取る。依存は増やさない
@@ -279,6 +314,36 @@ pub fn roll_many<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str) -> ShopItem {
+        (id.to_string(), id.to_string(), "common".to_string(), 100)
+    }
+
+    #[test]
+    fn pool_follows_include_priced_and_world() {
+        let shop = serde_json::json!({ "items": {
+            "a": { "gacha": true, "world": "kingdom" },
+            "b": { "price": 100, "world": "kingdom" },
+            "c": { "gacha": true, "world": "japan" },
+            "d": { "price": 100, "world": "all" },
+        } });
+        let items: Vec<ShopItem> = ["a", "b", "c", "d"].iter().map(|x| item(x)).collect();
+        let ids = |cfg: &GachaConfig| -> Vec<String> {
+            gacha_pool(cfg, &items, &shop)
+                .into_iter()
+                .map(|i| i.0)
+                .collect()
+        };
+        let mut cfg = GachaConfig::default();
+        // 値段のある品も・王国と "all" だけ
+        assert_eq!(ids(&cfg), vec!["a", "b", "d"]);
+        // ガチャ限定だけ
+        cfg.include_priced = false;
+        assert_eq!(ids(&cfg), vec!["a"]);
+        // 世界を書かなければ絞らない
+        cfg.world = None;
+        assert_eq!(ids(&cfg), vec!["a", "c"]);
+    }
 
     fn items() -> Vec<ShopItem> {
         let mut v = Vec::new();
