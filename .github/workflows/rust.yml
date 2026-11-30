@@ -44,6 +44,7 @@ jobs:
           node --test rust/tests/wasm_parity.test.mjs
           node --test rust/tests/js_vs_rust_parity.test.mjs
           node --test rust/tests/js_vs_rust_stepwise.test.mjs
+          node --test rust/tests/js_vs_rust_cpu.test.mjs
 
       - name: Run castlefield-server tests
         run: cargo test --manifest-path rust/server/Cargo.toml
