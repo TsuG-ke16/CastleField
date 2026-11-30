@@ -105,7 +105,7 @@ pub fn credit_ranked(state: &AppState, db: &Database, user_id: &str, won: bool) 
     let mut p = load_profile(db, user_id);
     let r = &state.economy.ranked_reward;
     let amount = if won { r.win } else { r.loss };
-    p.coins += amount;
+    p.add_coins(amount, "ranked", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(won);
     if let Err(e) = save_profile(db, &p) {
@@ -135,6 +135,8 @@ pub async fn api_wallet(
     let p = load_profile(&db, &acc.user_id);
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
+    // 直近の出入り（新しい順に30件。docs/accounts.md の GET /api/wallet）
+    v["ledger"] = json!(p.ledger.iter().rev().take(30).collect::<Vec<_>>());
     (StatusCode::OK, Json(v))
 }
 
@@ -270,7 +272,7 @@ pub async fn api_match_reward(
     } else {
         0
     };
-    p.coins += granted;
+    p.add_coins(granted, "match", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(req.won);
     if let Err(e) = save_profile(&db, &p) {
@@ -339,7 +341,7 @@ pub async fn api_mission(
             );
         }
     }
-    p.coins += m.reward;
+    p.add_coins(m.reward, "mission", (state.clock)());
     p.claimed_missions.push(m.id.clone());
     if let Err(e) = save_profile(&db, &p) {
         return (

@@ -102,6 +102,7 @@ pub async fn api_account_export(
             "coins": wallet.coins, "points": wallet.points, "ownedSkins": wallet.owned_skins, "matches": wallet.matches, "wins": wallet.wins,
             "gachaRolls": wallet.gacha_rolls, "pityCount": wallet.pity_count, "claimedMissions": wallet.claimed_missions,
             "gachaHistory": wallet.gacha_history,
+            "ledger": wallet.ledger,
         },
         "progress": { "xp": wallet.xp, "level": lv.level, "levelRewards": wallet.level_rewards },
         "ranked": ranked_out,

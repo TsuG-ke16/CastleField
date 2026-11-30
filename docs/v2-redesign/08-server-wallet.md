@@ -52,6 +52,13 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## お財布の出入り
+
+- `/api/economy/wallet` の返事に `ledger: [{ currency, delta, reason, balanceAfter, at }]`（新しい順に30件）を足した（docs/accounts.md の `GET /api/wallet`「残高と、直近の出入りの記録」）
+- `currency` は `coins` / `points`。`reason` は `gacha`（ガチャの支払い）・`duplicate`（重複のポイント）・`shop`（コインで買った）・`exchange`（ポイントで交換）・`match`（CPU 対戦などの報酬）・`ranked`（ランクマッチの報酬）・`mission`・`levelReward`
+- コイン・ポイントを動かすところは、すべて `EconomyProfile::add_coins` / `add_points` を通す（直接 `coins +=` しない）。直近50件をお財布の記録に残し、書き出しに入る
+- テスト：`wallet_tests.rs` の `wallet_ledger_records_every_coin_and_point_change`
+
 ## ガチャの履歴
 
 - `POST /api/economy/gachaHistory`（`limit`：1〜100、省略すると30）：`history: [{ group, itemId, name, rarity, duplicate, pointsGained, at }]`（新しい順。旧 Node 版の `/api/gacha/history` と同じ中身）。`group` は同じ1回・10連で引いたものに同じ番号（その人の何回目のガチャから始まったか）
