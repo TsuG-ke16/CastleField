@@ -162,3 +162,144 @@ fn fast_simulation_completes_200_games_without_panics() {
     assert!(summary.p1_wins + summary.p2_wins > 180);
     assert!(summary.avg_turns > 3.0);
 }
+
+// ---- デバッグ用の操作（debug_set_*） ----
+
+fn started_game(seed: u32, shared: bool) -> Game {
+    let mut cfg = load_real_config(seed);
+    cfg.rules.deck_mode = if shared { "shared".into() } else { "cost".into() };
+    let mut g = Game::new(cfg).unwrap();
+    g.start();
+    g.drain_events();
+    g
+}
+
+fn types(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn debug_set_castle_hp_validates_range_and_updates_state() {
+    let mut g = started_game(5, true);
+    let max = g.get_state(None).players["p2"].castle_max_hp;
+    assert!(g.debug_set_castle_hp("p2", 1.0).ok);
+    assert_eq!(g.get_state(None).players["p2"].castle_hp, 1);
+    assert!(g.debug_set_castle_hp("p2", max as f64).ok);
+    assert_eq!(g.get_state(None).players["p2"].castle_hp, max);
+    for bad in [0.0f64, -3.0, max as f64 + 1.0, 2.5, f64::NAN] {
+        let r = g.debug_set_castle_hp("p2", bad);
+        assert!(!r.ok, "{bad} は拒否されるはず");
+        assert!(r.reason.unwrap().contains(&format!("1〜{max}")));
+    }
+    assert_eq!(g.get_state(None).players["p2"].castle_hp, max);
+    assert!(!g.debug_set_castle_hp("p9", 5.0).ok);
+    assert!(g.drain_events().is_empty(), "イベントは出さない");
+}
+
+#[test]
+fn debug_set_castle_hp_rejected_after_game_over() {
+    let mut g = started_game(5, true);
+    g.surrender("p1");
+    let r = g.debug_set_castle_hp("p1", 5.0);
+    assert!(!r.ok);
+    assert_eq!(r.reason.as_deref(), Some("ゲームは終わっています"));
+}
+
+#[test]
+fn debug_set_hand_replaces_hand_with_fresh_ids() {
+    let mut g = started_game(5, true);
+    let before: Vec<String> = g.get_state(Some("p1")).players["p1"]
+        .hand
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|c| c.card_id.clone())
+        .collect();
+    let r = g.debug_set_hand("p1", &types(&["infantry", "fireball", "infantry"]));
+    assert!(r.ok, "{:?}", r.reason);
+    let st = g.get_state(Some("p1"));
+    let hand = st.players["p1"].hand.as_ref().unwrap();
+    let kinds: Vec<&str> = hand.iter().map(|c| c.card_type.as_str()).collect();
+    assert_eq!(kinds, vec!["infantry", "fireball", "infantry"]);
+    assert_eq!(st.players["p1"].hand_count, 3);
+    let mut ids: Vec<&String> = hand.iter().map(|c| &c.card_id).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    assert!(hand.iter().all(|c| !before.contains(&c.card_id)));
+    assert!(g.debug_set_hand("p1", &[]).ok);
+    assert_eq!(g.get_state(Some("p1")).players["p1"].hand_count, 0);
+    assert!(g.drain_events().is_empty());
+}
+
+#[test]
+fn debug_set_hand_rejects_unknown_card_and_discard_phase() {
+    let mut g = started_game(5, true);
+    let r = g.debug_set_hand("p1", &types(&["infantry", "nope"]));
+    assert!(!r.ok);
+    assert!(r.reason.unwrap().contains("nope"));
+    assert!(!g.debug_set_hand("p9", &types(&["infantry"])).ok);
+    let many = vec!["infantry"; 12];
+    assert!(g.debug_set_hand("p1", &types(&many)).ok);
+    assert!(!g.end_turn().ok);
+    assert_eq!(g.phase(), "discard");
+    let r = g.debug_set_hand("p1", &types(&["infantry"]));
+    assert!(!r.ok);
+    assert_eq!(r.reason.as_deref(), Some("手札を捨てている途中は変えられません"));
+}
+
+#[test]
+fn debug_set_deck_draws_in_given_order() {
+    // 1人1つの山札：自分の番に先頭から引く
+    let mut g = started_game(9, false);
+    assert!(g.debug_set_hand("p1", &[]).ok);
+    let r = g.debug_set_deck(&types(&["knight", "infantry", "fireball"]), Some("p1"));
+    assert!(r.ok, "{:?}", r.reason);
+    assert_eq!(g.get_state(Some("p1")).deck_count, Some(3));
+    assert!(g.end_turn().ok);
+    assert!(g.end_turn().ok);
+    let st = g.get_state(Some("p1"));
+    let kinds: Vec<String> = st.players["p1"].hand.as_ref().unwrap().iter().map(|c| c.card_type.clone()).collect();
+    assert_eq!(&kinds[..2], &["knight".to_string(), "infantry".to_string()]);
+
+    // 共通の山札：次に引く人（p2）が先頭から引く
+    let mut g = started_game(9, true);
+    assert!(g.debug_set_deck(&types(&["knight", "infantry", "fireball"]), None).ok);
+    assert_eq!(g.get_state(Some("p1")).deck_count, Some(3));
+    assert!(g.end_turn().ok);
+    let st = g.get_state(Some("p2"));
+    let kinds: Vec<String> = st.players["p2"].hand.as_ref().unwrap().iter().map(|c| c.card_type.clone()).collect();
+    assert!(kinds.contains(&"knight".to_string()), "{kinds:?}");
+}
+
+#[test]
+fn debug_set_deck_rejects_unknown_and_defaults_to_current_player() {
+    let mut g = started_game(9, false);
+    assert!(!g.debug_set_deck(&types(&["zzz"]), None).ok);
+    assert!(!g.debug_set_deck(&types(&["infantry"]), Some("p7")).ok);
+    assert!(g.debug_set_deck(&types(&["infantry"]), None).ok);
+    assert_eq!(g.get_state(Some("p1")).deck_count, Some(1));
+}
+
+#[test]
+fn failed_debug_calls_do_not_change_the_game() {
+    let run = |poke: bool| {
+        let mut g = Game::new(load_real_config(31)).unwrap();
+        let mut rng = Mulberry32::new(77);
+        g.start();
+        if poke {
+            let _ = g.debug_set_castle_hp("p1", 0.0);
+            let _ = g.debug_set_hand("p1", &types(&["nope"]));
+            let _ = g.debug_set_deck(&types(&["nope"]), None);
+        }
+        for _ in 0..20 {
+            if g.phase() == "gameOver" {
+                break;
+            }
+            let pid = g.current_player_id().to_string();
+            run_cpu_turn(&mut g, &pid, CpuStrategy::Smart, &mut rng);
+        }
+        g.get_state(None).to_json_string()
+    };
+    assert_eq!(run(false), run(true));
+}

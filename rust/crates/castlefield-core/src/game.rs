@@ -1165,6 +1165,78 @@ impl Game {
         ActionResult::ok()
     }
 
+    // ---- デバッグ用（?debug=1 の画面からだけ呼ぶ。JS版 Game.js の debugSet* と同じ挙動） ----
+    // どれもイベントは出さない。呼んだあとは get_state を読み直す。呼ばない限りゲームに影響しない。
+
+    /// 城HPを変える（1〜その城の上限の整数）。背水の陣の状態も合わせる。
+    pub fn debug_set_castle_hp(&mut self, player_id: &str, hp: f64) -> ActionResult {
+        if !self.players.contains_key(player_id) {
+            return ActionResult::err("そのプレイヤーはいません");
+        }
+        if self.phase == "gameOver" {
+            return ActionResult::err("ゲームは終わっています");
+        }
+        let max = self.players[player_id].castle_max_hp;
+        if !hp.is_finite() || hp.fract() != 0.0 || hp < 1.0 || hp > max as f64 {
+            return ActionResult::err(format!("HPは1〜{max}の整数にしてください"));
+        }
+        let ratio = self.config.rules.overdrive_hp_ratio.unwrap_or(0.0);
+        let p = self.players.get_mut(player_id).unwrap();
+        p.castle_hp = hp as i32;
+        p.overdrive = ratio > 0.0 && hp <= (max as f64) * ratio;
+        ActionResult::ok()
+    }
+
+    /// 手札をカード種類の並びで作り直す。カードIDは新しく振る（元の手札はゲームから消える）。
+    pub fn debug_set_hand(&mut self, player_id: &str, types: &[String]) -> ActionResult {
+        if !self.players.contains_key(player_id) {
+            return ActionResult::err("そのプレイヤーはいません");
+        }
+        if self.phase == "discard" {
+            return ActionResult::err("手札を捨てている途中は変えられません");
+        }
+        if let Some(bad) = self.find_unknown_type(types) {
+            return ActionResult::err(bad);
+        }
+        let mut hand = Vec::with_capacity(types.len());
+        for t in types {
+            self.next_card_seq += 1;
+            hand.push(HandCard {
+                card_id: format!("c{:02}", self.next_card_seq),
+                card_type: t.clone(),
+            });
+        }
+        self.players.get_mut(player_id).unwrap().hand = hand;
+        ActionResult::ok()
+    }
+
+    /// 山札をカード種類の並びで作り直す。配列の先頭から順に引かれる。
+    /// 共通の山札のときは共通の山札、1人1つのときは player_id（省略すると手番の人）の山札。
+    pub fn debug_set_deck(&mut self, types: &[String], player_id: Option<&str>) -> ActionResult {
+        if let Some(bad) = self.find_unknown_type(types) {
+            return ActionResult::err(bad);
+        }
+        let owner = player_id.unwrap_or_else(|| self.current_player_id()).to_string();
+        if !self.players.contains_key(&owner) {
+            return ActionResult::err("そのプレイヤーはいません");
+        }
+        // 山札は末尾から引く（draw_from_piles は pop）ので、逆順に積む
+        let deck: Vec<String> = types.iter().rev().cloned().collect();
+        if self.config.rules.deck_mode == "shared" {
+            self.shared_deck = deck;
+        } else {
+            self.players.get_mut(&owner).unwrap().deck = deck;
+        }
+        ActionResult::ok()
+    }
+
+    fn find_unknown_type(&self, types: &[String]) -> Option<String> {
+        types
+            .iter()
+            .find(|t| !self.config.cards.contains_key(t.as_str()))
+            .map(|t| format!("\"{t}\" というカードはありません"))
+    }
+
     // ---- Internal helpers ----
 
     fn advance_to_next_player(&mut self) {

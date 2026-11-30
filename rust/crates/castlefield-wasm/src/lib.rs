@@ -400,6 +400,55 @@ pub unsafe extern "C" fn cf_surrender(handle: i32, pid_ptr: *const u8, pid_len: 
     with_game_mut(handle, |g| g.inner.surrender(&pid).to_json_string())
 }
 
+// ---- デバッグ用（?debug=1 の画面だけが呼ぶ。イベントは出さない） ----
+
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_castle_hp(handle: i32, pid_ptr: *const u8, pid_len: usize, hp: f64) -> i32 {
+    let Ok(pid) = (unsafe { read_str(pid_ptr, pid_len) }) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| g.inner.debug_set_castle_hp(&pid, hp).to_json_string())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_hand(
+    handle: i32,
+    pid_ptr: *const u8,
+    pid_len: usize,
+    types_ptr: *const u8,
+    types_len: usize,
+) -> i32 {
+    let Ok(pid) = (unsafe { read_str(pid_ptr, pid_len) }) else {
+        return -1;
+    };
+    let Ok(types_str) = (unsafe { read_str(types_ptr, types_len) }) else {
+        return -1;
+    };
+    let types = parse_string_list(&types_str);
+    with_game_mut(handle, |g| g.inner.debug_set_hand(&pid, &types).to_json_string())
+}
+
+/// `pid_len` が 0 のときは手番の人（1人1つの山札のときの対象）。
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_deck(
+    handle: i32,
+    types_ptr: *const u8,
+    types_len: usize,
+    pid_ptr: *const u8,
+    pid_len: usize,
+) -> i32 {
+    let Ok(types_str) = (unsafe { read_str(types_ptr, types_len) }) else {
+        return -1;
+    };
+    let pid = match unsafe { read_str(pid_ptr, pid_len) } {
+        Ok(s) if !s.is_empty() => Some(s),
+        Ok(_) => None,
+        Err(code) => return code,
+    };
+    let types = parse_string_list(&types_str);
+    with_game_mut(handle, |g| g.inner.debug_set_deck(&types, pid.as_deref()).to_json_string())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn cf_run_cpu_turn(
     handle: i32,
