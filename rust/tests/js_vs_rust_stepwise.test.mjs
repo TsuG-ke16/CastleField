@@ -143,6 +143,12 @@ function runPair(a, b, { maxSteps = 4000, defend = false, ...opts } = {}) {
       if (ja.phase === 'gameOver') return null;
       if (ja.phase === 'defend') {
         const hand = ja.players[viewer].hand;
+        // 防御を聞かれたとき、手札の全カードで、出せるか（canDefend）と理由の文も比べる
+        for (let i = 0; i < hand.length; i++) {
+          const jc = js.canDefend(hand[i].cardId);
+          const rc = call((x, cp, cl, tp, tl) => e.cf_can_defend(x, cp, cl, tp, tl), h, rb.players[viewer].hand[i].cardId, '');
+          if (jc.ok !== (rc.ok || !!rc.needsTarget) || (!jc.ok && jc.reason !== rc.reason)) return { step, canDefend: { type: hand[i].type, js: jc, rust: rc } };
+        }
         let used = false;
         for (let i = 0; defend && i < hand.length && !used; i++) {
           const t = js.getDefenseTargets(hand[i].cardId);
@@ -165,6 +171,23 @@ function runPair(a, b, { maxSteps = 4000, defend = false, ...opts } = {}) {
         js.discard(ja.players[cur].hand.slice(0, n).map((c) => c.cardId));
         call((x, q, k) => e.cf_discard(x, q, k), h, JSON.stringify(rb.players[cur].hand.slice(0, n).map((c) => c.cardId)));
         continue;
+      }
+      // 強化を買えるか（canBuyUpgrade）と、手札の2枚ずつで合成できるか（canFuse）も、理由の文まで比べる
+      for (const u of Object.keys(cfg.upgrades)) {
+        const jc = js.canBuyUpgrade(u);
+        const rc = call((x, q, n) => e.cf_can_buy_upgrade(x, q, n), h, u);
+        if (jc.ok !== rc.ok || (!jc.ok && jc.reason !== rc.reason)) return { step, canBuyUpgrade: { upgrade: u, js: jc, rust: rc } };
+      }
+      {
+        const hd = ja.players[cur].hand;
+        const rh = rb.players[cur].hand;
+        for (let i = 0; i < hd.length; i++) {
+          for (let j = i + 1; j < hd.length; j++) {
+            const jc = js.canFuse(hd[i].cardId, hd[j].cardId);
+            const rc = call((x, a1, a2, b1, b2) => e.cf_can_fuse(x, a1, a2, b1, b2), h, rh[i].cardId, rh[j].cardId);
+            if (jc.ok !== rc.ok || (!jc.ok && jc.reason !== rc.reason)) return { step, canFuse: { types: [hd[i].type, hd[j].type], js: jc, rust: rc } };
+          }
+        }
       }
       // 手札の全カードで、出せるか（canPlayCard）と、出せるときの対象（getTargets）も比べる（出しても何も起きないカードを Rust でも出せないように）
       for (let i = 0; i < ja.players[cur].hand.length; i++) {
