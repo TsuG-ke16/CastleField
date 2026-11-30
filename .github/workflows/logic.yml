@@ -17,8 +17,9 @@ jobs:
           # package.json がなくても .js を ES Modules として読めるのは 22.7 から（CLAUDE.md「技術」）
           node-version: "22"
 
-      - name: Game logic tests (node --test)
-        run: node --test
+      # tests/ だけ（web/tests は web/node_modules が要るので web.yml、rust/tests は wasm を作る rust.yml で回している）
+      - name: Game logic tests (node --test tests/)
+        run: node --test "tests/**/*.test.js"
 
       - name: PWA precache list is up to date (node js/ui/build-precache.js)
         run: |
