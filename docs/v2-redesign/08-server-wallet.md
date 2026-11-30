@@ -136,3 +136,17 @@
   - 端末のお財布でも、画面から渡された値段を使わず、同じ決まりで決め直す
   - `gacha.json` の `exchangeCost` が欠けている・1未満のときは、サーバーは起動を止める（ほかの項目と同じ）
   - テスト：`web/tests/gacha_rules.test.mjs`、`rust/server/src/lib.rs` の `points_exchange_uses_exchange_cost_by_rarity`
+
+## 期間つきのミッション（`/api/missions`・`/api/missions/claim`。docs/accounts.md「Phase 6：ミッション」）
+
+旧 Node 版の `server/accounts/missions.js` を `rust/server/src/missions.rs` に移した。数値は `data/missions.json`（読めない・id が重なる・`metric` が知らないもの・`target` が0のときは起動を止める）。
+
+- **デイリー**（プールから日付で決まる `pickDaily` 個。全員同じ）・**ウィークリー**（月曜 0:00 で切り替わり）・**シーズン**（`seasons.json` のシーズン）。区切りは日本時間。期間の鍵はデイリー `2026-11-30`、ウィークリー `w2026-11-30`（その週の月曜）、シーズン `s1`
+- **進み具合はサーバーが数える**：経験値（`progress::record_match`）を数える席と同じ（本人確認つき・別のアカウントが相手にいる・同じアカウントが2席でない）。すぐ終わった試合も数える（旧版と同じ）。数えるもの：`matches`・`wins`・`rankedMatches`・`rankedWins`、その試合でサーバーが見た `cardsFused`（`fuses`）・`monsterDefeated`（`monsters`）。画面が達成を申告する口はない。ひとりで遊ぶ・同じ端末はサーバーを通らないので数えない
+- `POST /api/missions`（`{ userId, secret }`）→ `{ ok, daily, weekly, season }`。それぞれ `{ key, resetsAt, missions: [{ id, name, metric, target, coins, progress, completed, claimed }] }`
+- `POST /api/missions/claim`（`{ userId, secret, missionId }`）：今の期間の、達成済みで未受け取りのものだけ。コインと「受け取った」は同じ保存で入る（お財布の出入りの理由は `mission`）。断る文：「そのミッションはありません」「そのミッションは、いまはありません」「まだ達成していません」「もう受け取っています」
+- 試合が終わったときの `progressResult` の各席に `missionsCompleted`（その試合で新しく達成したミッションの ID）を足した
+- 記録はお財布（`mission_progress`）。終わったデイリー・ウィークリーの記録は、次に書くときに消す（シーズンは残す）。データの書き出しにも入る
+- デイリーの選び方は旧版（sha256 の並び）と違い FNV-1a の並び（どちらも日付と ID だけで決まる）
+- v2 の画面の「1回きりのミッション」（`data/v2/economy.json`・`/api/economy/mission`）とは別。画面に出すのは UI 担当
+- テスト：`missions.rs` の中（日付・読み込み・検証・イベントの数え方）、`tests/online_tests.rs` の `server_counts_period_missions_and_pays_once`

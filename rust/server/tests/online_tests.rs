@@ -486,3 +486,112 @@ async fn equipped_cosmetics_are_sent_to_the_room_when_the_match_starts() {
     drop(room);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn server_counts_period_missions_and_pays_once() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::Arc;
+    let db = std::env::temp_dir().join(format!("cf_online_missions_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    // 2026-11-30（月曜）12:00 JST
+    let clock = Arc::new(AtomicI64::new(1_796_007_600_000));
+    let c = clock.clone();
+    let state = castlefield_server::create_state_with_clock(
+        &repo_root().join("data"),
+        &db,
+        Arc::new(move || c.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    let app = build_router(state, None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["ok"], true, "{m}");
+    assert_eq!(m["daily"]["key"], "2026-11-30");
+    assert_eq!(m["weekly"]["key"], "w2026-11-30");
+    assert_eq!(m["daily"]["missions"].as_array().unwrap().len(), 3);
+    let w_play = |v: &Value| {
+        v["weekly"]["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "w_play")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(w_play(&m)["progress"], 0);
+
+    // 達成していないものは受け取れない・画面からの申告の口はない
+    let with = |who: &Value, id: &str| {
+        let mut v = who.clone();
+        v["missionId"] = json!(id);
+        v
+    };
+    let r = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r["reason"], "まだ達成していません");
+    let r = post(&app, "/api/missions/claim", with(&a, "nope")).await.1;
+    assert_eq!(r["reason"], "そのミッションはありません");
+
+    // 合言葉の部屋で5試合（A が勝つ）。すぐ終わった試合でも数える
+    for i in 0..5 {
+        let pass = format!("mi-{i}");
+        let (_, ja) = post(&app, "/api/join", join_body(&pass, "A", Some(&a), false)).await;
+        let (_, jb) = post(&app, "/api/join", join_body(&pass, "B", Some(&b), false)).await;
+        let mut tokens = std::collections::HashMap::new();
+        for j in [&ja, &jb] {
+            tokens.insert(
+                j["playerId"].as_str().unwrap().to_string(),
+                j["token"].as_str().unwrap().to_string(),
+            );
+        }
+        play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    }
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(w_play(&m)["progress"], 5);
+    assert_eq!(w_play(&m)["completed"], true);
+    let w_win = m["weekly"]["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "w_win")
+        .cloned()
+        .unwrap();
+    assert_eq!(w_win["progress"], 3, "目標で止まる");
+    let mb = post(&app, "/api/missions", b.clone()).await.1;
+    assert_eq!(w_play(&mb)["progress"], 5);
+    let b_win = mb["weekly"]["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "w_win")
+        .cloned()
+        .unwrap();
+    assert_eq!(b_win["progress"], 0, "負けた人の勝利は数えない");
+
+    // 受け取りは1回だけ
+    let r = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["granted"], 120);
+    let r2 = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r2["reason"], "もう受け取っています");
+
+    // 次の日：デイリーの鍵が変わり、ウィークリーはそのまま
+    clock.fetch_add(24 * 3600 * 1000, Ordering::SeqCst);
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["daily"]["key"], "2026-12-01");
+    assert_eq!(m["weekly"]["key"], "w2026-11-30");
+    assert_eq!(w_play(&m)["claimed"], true);
+    // 次の週：ウィークリーは0から
+    clock.fetch_add(7 * 24 * 3600 * 1000, Ordering::SeqCst);
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["weekly"]["key"], "w2026-12-07");
+    assert_eq!(w_play(&m)["progress"], 0);
+    let _ = std::fs::remove_file(&db);
+}

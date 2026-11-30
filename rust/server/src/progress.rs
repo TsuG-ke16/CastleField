@@ -238,20 +238,29 @@ pub fn record_match(state: &AppState, room: &mut Room) {
             .round()
             .max(0.0) as u64
         };
-        let (before, after) = {
+        // ミッション（missions.rs）：経験値と同じ席を数える（すぐ終わった試合でも数える。旧 Node 版と同じ）
+        let delta = crate::missions::MatchDelta {
+            won,
+            ranked: room.ranked.is_some(),
+            stats: room.match_stats.get(seat).copied().unwrap_or_default(),
+        };
+        let (before, after, completed) = {
             let db = state.db.lock().unwrap();
             let mut p = crate::load_profile(&db, uid);
             let before = cfg.level_info(p.xp).level;
             p.xp += xp;
             let after = cfg.level_info(p.xp).level;
-            if xp > 0 && crate::save_profile(&db, &p).is_err() {
+            let missions_before = p.mission_progress.clone();
+            let completed = crate::missions::apply_match(state, &mut p, &delta, (state.clock)());
+            let changed = xp > 0 || p.mission_progress != missions_before;
+            if changed && crate::save_profile(&db, &p).is_err() {
                 continue;
             }
-            (before, after)
+            (before, after, completed)
         };
         changes.insert(
             seat.clone(),
-            json!({ "won": won, "xpGained": xp, "levelBefore": before, "levelAfter": after, "leveledUp": after > before }),
+            json!({ "won": won, "xpGained": xp, "levelBefore": before, "levelAfter": after, "leveledUp": after > before, "missionsCompleted": completed }),
         );
     }
     if !changes.is_empty() {
