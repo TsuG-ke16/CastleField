@@ -917,3 +917,79 @@ async fn start_waits_for_the_second_player() {
     assert_eq!(jb["started"], true, "2人目が入ると始まる");
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn leaving_a_room_is_final_and_the_passphrase_gives_a_new_room() {
+    let db = std::env::temp_dir().join(format!("cf_online_leave_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let act = |tok: &Value, method: &str| json!({ "token": tok, "method": method });
+
+    // 始まる前に出ると、席ごと消える（次に入った人がその席に座る）
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("leave-ready", "A", None, false),
+    )
+    .await;
+    let r = post(&app, "/api/action", act(&ja["token"], "leave"))
+        .await
+        .1;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let (code, _) = post(&app, "/api/action", act(&ja["token"], "getState")).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "出た人の鍵はもう使えない");
+    let (_, jb) = post(
+        &app,
+        "/api/join",
+        join_body("leave-ready", "B", None, false),
+    )
+    .await;
+    assert_eq!(jb["playerId"], "p1");
+    assert_eq!(jb["started"], false);
+
+    // 決着したあとに出る：相手に知らされ、「もう1回」はできない。同じ合言葉で入るとすぐ新しい部屋
+    let (_, ja) = post(&app, "/api/join", join_body("leave-done", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("leave-done", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    let r = post(&app, "/api/action", act(&ja["token"], "leave"))
+        .await
+        .1;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    {
+        let room = state
+            .rooms
+            .read()
+            .unwrap()
+            .get("leave-done")
+            .cloned()
+            .unwrap();
+        let room = room.lock().unwrap();
+        let left = room
+            .ring
+            .iter()
+            .filter_map(|m| m.event.clone())
+            .find(|e| e["type"] == "seatLeft")
+            .expect("seatLeft が流れていない");
+        assert_eq!(left["playerId"], ja["playerId"]);
+    }
+    let r = post(&app, "/api/action", act(&jb["token"], "rematch"))
+        .await
+        .1;
+    assert_eq!(
+        r["result"]["reason"],
+        "部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）"
+    );
+    let (_, jc) = post(&app, "/api/join", join_body("leave-done", "C", None, false)).await;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert_eq!(jc["started"], false, "新しい部屋");
+    let _ = std::fs::remove_file(&db);
+}
