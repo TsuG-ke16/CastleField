@@ -318,6 +318,25 @@ pub fn view(state: &AppState, p: &EconomyProfile, t: i64) -> Value {
     Value::Object(out)
 }
 
+/// 今の期間で、達成していてまだ受け取っていないミッションの数（ホームの札に使う）
+pub fn claimable_count(state: &AppState, p: &EconomyProfile, t: i64) -> usize {
+    active(state, t)
+        .iter()
+        .map(|(_, period, list)| {
+            list.iter()
+                .filter(|m| {
+                    p.mission_progress.iter().any(|e| {
+                        e.id == m.id
+                            && e.period == period.key
+                            && e.completed_at.is_some()
+                            && e.claimed_at.is_none()
+                    })
+                })
+                .count()
+        })
+        .sum()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MissionsReq {

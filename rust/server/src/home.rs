@@ -51,6 +51,7 @@ pub async fn api_home(
             "deck": deck,
             "stats": { "matches": p.matches, "wins": p.wins },
             "rewardsAvailable": rewards,
+            "missionsClaimable": crate::missions::claimable_count(&state, &p, (state.clock)()),
             "rank": rank.get("rank").cloned().unwrap_or(Value::Null),
             "season": { "season": rank["season"], "startsAt": rank["seasonStartsAt"], "endsAt": rank["seasonEndsAt"] },
         })),

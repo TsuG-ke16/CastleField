@@ -73,6 +73,7 @@
 | #285 | `feature/collection-equip` | 所持品と装備（枠・対象ごと・持っている品だけ。アイコンフレームはアカウントと同じ） |
 | #286 | `feature/opponent-cosmetics` | 試合の始めに席ごとの装備（`seatCosmetics`）を部屋に流す。画面で相手の見た目を変えるのは UI 担当 |
 | #287 | `feature/server-missions` | 期間つきのミッション（デイリー・ウィークリー・シーズン。サーバーが試合とイベントから数える。`/api/missions`・`/api/missions/claim`） |
+| #288 | `feature/home-missions` | ホームのまとめに、受け取れるミッションの数（`missionsClaimable`） |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。

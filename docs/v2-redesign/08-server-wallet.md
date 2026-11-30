@@ -62,7 +62,7 @@
 
 ## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
 
-- `POST /api/home`：`user`（名前・アバター・フレーム）・`title`・`level`（`level`・`xp`・`xpIntoLevel`・`xpForNext`・`maxed`）・`coins`・`points`・`deck`（使用中のデッキの `{ slot, name }` か null）・`stats`（`matches`・`wins`）・`rewardsAvailable`（受け取れるレベル報酬の数）・`rank`（認定戦の前は null）・`season`（`season`・`startsAt`・`endsAt`）
+- `POST /api/home`：`user`（名前・アバター・フレーム）・`title`・`level`（`level`・`xp`・`xpIntoLevel`・`xpForNext`・`maxed`）・`coins`・`points`・`deck`（使用中のデッキの `{ slot, name }` か null）・`stats`（`matches`・`wins`）・`rewardsAvailable`（受け取れるレベル報酬の数）・`missionsClaimable`（今の期間で達成していて受け取っていないミッションの数。`/api/missions`）・`rank`（認定戦の前は null）・`season`（`season`・`startsAt`・`endsAt`）
 - 画面がホームを開くたびに、レベル・お財布・デッキ・ランクを別々に読まなくてすむように
 - テスト：`wallet_tests.rs` の `home_summary_collects_level_coins_deck_and_rank`
 
