@@ -71,6 +71,7 @@
 | #283 | `feature/wallet-ledger` | お財布の出入りの記録（コイン・ポイント、理由・後の残高。wallet の返事と書き出しに） |
 | #284 | `feature/home-summary` | ホーム用のまとめ（レベル・コイン・使用中のデッキ・戦績・受け取れる報酬・ランク・シーズン） |
 | #285 | `feature/collection-equip` | 所持品と装備（枠・対象ごと・持っている品だけ。アイコンフレームはアカウントと同じ） |
+| #286 | `feature/opponent-cosmetics` | 試合の始めに席ごとの装備（`seatCosmetics`）を部屋に流す。画面で相手の見た目を変えるのは UI 担当 |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。

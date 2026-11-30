@@ -416,3 +416,73 @@ fn with_level(who: &Value, level: u32) -> Value {
     v["level"] = json!(level);
     v
 }
+
+#[tokio::test]
+async fn equipped_cosmetics_are_sent_to_the_room_when_the_match_starts() {
+    let db = std::env::temp_dir().join(format!("cf_online_cosm_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+    let with = |who: &Value, extra: Value| {
+        let mut v = who.clone();
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    assert_eq!(
+        post(
+            &app,
+            "/api/economy/buy",
+            with(&a, json!({ "itemId": "castle_crimson" }))
+        )
+        .await
+        .1["ok"],
+        true
+    );
+    assert_eq!(
+        post(
+            &app,
+            "/api/collection/equip",
+            with(&a, json!({ "slot": "castle", "itemId": "castle_crimson" }))
+        )
+        .await
+        .1["ok"],
+        true
+    );
+
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("cosm-room", "A", Some(&a), false),
+    )
+    .await;
+    post(
+        &app,
+        "/api/join",
+        join_body("cosm-room", "B", Some(&b), false),
+    )
+    .await;
+    let seat_a = ja["playerId"].as_str().unwrap().to_string();
+    let room = state
+        .rooms
+        .read()
+        .unwrap()
+        .get("cosm-room")
+        .cloned()
+        .unwrap();
+    let room = room.lock().unwrap();
+    let msg = room
+        .ring
+        .iter()
+        .filter_map(|m| m.event.clone())
+        .find(|ev| ev["type"] == "seatCosmetics")
+        .expect("seatCosmetics が流れていない");
+    assert_eq!(msg["seats"][&seat_a], json!({ "castle": "castle_crimson" }));
+    let seat_b = if seat_a == "p1" { "p2" } else { "p1" };
+    assert_eq!(msg["seats"][seat_b], json!({}), "何も付けていない人は空");
+    drop(room);
+    let _ = std::fs::remove_file(&db);
+}
