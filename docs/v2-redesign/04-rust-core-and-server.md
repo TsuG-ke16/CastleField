@@ -277,3 +277,13 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
   - CPU の席は、マリガンの場面になったらすぐ選ぶ（兵士のない手札なら全部戻す。`ai::mulligan_choice`）
   - ランクマッチもマリガンから始まる。「勝ちを申し出る」（`claimIdle`）は、マリガンのあいだは「まだ選んでいない人」を待たせている側として扱い、自分がまだなら「先に最初の手札を選んでください」
 - テスト：`rust/tests/js_vs_rust_parity.test.mjs`（イベント・`pending`・断る文が JS と同じ）、`tests/integration_tests.rs`（引き直し・相手には枚数だけ・2回目は断る・画面の形の引数・もう1回の試合もマリガンから）、`tests/ranked_tests.rs` の `idle_claim_during_mulligan_blames_the_player_who_has_not_chosen`。試合を進めるほかのテストは、最初に全員が引き直さない手順を足した
+
+## 部屋を出る（`leave`。CLAUDE.md STEP 4「自分から部屋を出る」。旧 Node 版 `server/rooms.js` の leave を移した）
+
+- `/api/action` の `leave`：自分の番でなくても送れる。**もう戻れない**（その席の鍵を消す。以後の操作は 403）
+- 始まる前：席ごと消える（次に入った人がその席に座る）
+- 始まったあと：席に「出た」印（`Room::left`）を付け、部屋に `{ type: "seatLeft", playerId }` を流す。出た人がいる部屋では「もう1回」ができず（「部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）」）、**同じ合言葉で入るとすぐ新しい部屋になる**（30秒待たない）
+- ランクマッチで試合中に出るのは**降参と同じ**（負け。切断・退出で負けを逃れられないように。旧版と同じ）
+- 合言葉の部屋で試合中に出ても、自動では決着しない（旧版と同じ。残った人は「やめる」で出られる）
+- 画面が「タイトルへ戻る」で `leave` を送るのは UI 担当（今は送っていない。送らなくても、部屋は後片付けで消える）
+- テスト：`tests/online_tests.rs` の `leaving_a_room_is_final_and_the_passphrase_gives_a_new_room`、`tests/ranked_tests.rs` の `leaving_a_ranked_match_counts_as_surrender`

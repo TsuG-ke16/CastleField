@@ -343,6 +343,8 @@ pub struct Room {
     pub match_stats: HashMap<String, missions::MatchStats>,
     /// 最後に人の気配があった時刻（入った・操作した・WebSocket がつながった／切れた。ミリ秒）。部屋の後片付けに使う
     pub last_seen_at: i64,
+    /// 試合のあとに自分から部屋を出た席（`leave`。もう戻れない。いると「もう1回」はできず、同じ合言葉で入ると新しい部屋になる）
+    pub left: std::collections::BTreeSet<String>,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
 }
@@ -367,6 +369,7 @@ impl Room {
             progress_recorded: false,
             match_stats: HashMap::new(),
             last_seen_at: 0,
+            left: std::collections::BTreeSet::new(),
             last_chat_at: HashMap::new(),
         }
     }
@@ -1062,8 +1065,9 @@ pub fn sweep_rooms(
             }
             joining == Some(key.as_str())
                 && room.ranked.is_none()
-                && idle >= ROOM_RECREATE_MS
-                && matches!(room.game.phase(), "ready" | "gameOver")
+                && (!room.left.is_empty()
+                    || (idle >= ROOM_RECREATE_MS
+                        && matches!(room.game.phase(), "ready" | "gameOver")))
         })
         .map(|(k, _)| k.clone())
         .collect();
@@ -1419,6 +1423,25 @@ async fn api_action(
                 _ => json!({ "ok": false, "reason": "引き直すカードのIDを配列で渡してください" }),
             }
         }
+        // 部屋を出る（CLAUDE.md STEP 4 の leave）。もう戻れない（席の鍵を消す）。ランクマッチで試合中に出るのは降参と同じ
+        "leave" => {
+            if room.ranked.is_some() && room.game.phase() != "gameOver" {
+                let _ = room.game.surrender(&seat_id);
+                let evs = room.game.drain_events();
+                room.push_events(evs);
+            }
+            if room.game.phase() == "ready" {
+                // 始まる前：席ごと消える（次に入った人がこの席に座る）
+                room.seats.remove(&seat_id);
+            } else {
+                room.left.insert(seat_id.clone());
+                room.rematch_votes.remove(&seat_id);
+                room.push_raw(json!({ "type": "seatLeft", "playerId": seat_id }));
+            }
+            room.users.remove(&seat_id);
+            state.tokens.write().unwrap().remove(&req.token);
+            json!({ "ok": true })
+        }
         "surrender" => {
             let r = room.game.surrender(&seat_id);
             let evs = room.game.drain_events();
@@ -1427,6 +1450,9 @@ async fn api_action(
         }
         // もう1回：試合が終わったあと、人の席が全員押したら、同じ部屋・同じ席・同じ設定で新しい試合を始める
         // （CLAUDE.md の STEP 4 の rematch。CPU は押さない。ランクマッチは待合室で次の相手を探す）
+        "rematch" if !room.left.is_empty() => {
+            json!({ "ok": false, "reason": "部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）" })
+        }
         "rematch" => {
             if room.ranked.is_some() {
                 return (

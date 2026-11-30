@@ -687,3 +687,26 @@ async fn idle_claim_during_mulligan_blames_the_player_who_has_not_chosen() {
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["state"]["winner"], pa.as_str());
 }
+
+#[tokio::test]
+async fn leaving_a_ranked_match_counts_as_surrender() {
+    let e = env("rleave");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let ((ta, _pa), (tb, pb)) = match_two(&e, &a, &b).await;
+    let r = post(
+        &e,
+        "/api/action",
+        &json!({ "token": ta, "method": "leave" }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let st = post(
+        &e,
+        "/api/action",
+        &json!({ "token": tb, "method": "getState" }),
+    )
+    .await;
+    assert_eq!(st["state"]["phase"], "gameOver");
+    assert_eq!(st["state"]["winner"], pb.as_str(), "出た人の負け");
+}

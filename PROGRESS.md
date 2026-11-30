@@ -81,6 +81,7 @@
 | #293 | `fix/hide-opponent-hand-ids` | 相手の手札のカード ID を出そうとしたときも「そのカードは手札にありません」（文の違いで相手の手札を探れた） |
 | #294 | `fix/start-needs-two` | 1人だけの部屋では `start` を断る（相手のいないまま始まっていた） |
 | #295 | `feature/online-mulligan` | オンラインのマリガン（コアの mulliganStarted/mulliganDone・getState().mulligan を JS に合わせた・サーバーの `mulligan`・CPU・ランクの勝ちの申し出） |
+| #296 | `feature/online-leave` | 部屋を出る（`leave`）：戻れない・相手に `seatLeft`・もう1回は不可・同じ合言葉で新しい部屋・ランクは降参と同じ |
 | #276 | `fix/precache-and-logic-ci`（main から） | CI にロジックのテスト（node --test）と precache.js の確認を足した。main の precache.js が古くなっていたのを直した |
 
 マージの順は #259 → #260 → #261 → … → #271。前の PR がマージされたら、次の PR のベースを main に変える。
