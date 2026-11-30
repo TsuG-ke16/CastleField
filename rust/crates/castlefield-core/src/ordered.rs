@@ -14,7 +14,10 @@ pub struct OrderedMap<V> {
 
 impl<V> Default for OrderedMap<V> {
     fn default() -> Self {
-        Self { entries: Vec::new(), index: HashMap::new() }
+        Self {
+            entries: Vec::new(),
+            index: HashMap::new(),
+        }
     }
 }
 
@@ -92,7 +95,10 @@ where
 
 impl<'a, V> IntoIterator for &'a OrderedMap<V> {
     type Item = (&'a String, &'a V);
-    type IntoIter = std::iter::Map<std::slice::Iter<'a, (String, V)>, fn(&'a (String, V)) -> (&'a String, &'a V)>;
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (String, V)>,
+        fn(&'a (String, V)) -> (&'a String, &'a V),
+    >;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter().map(|(k, v)| (k, v))
     }
@@ -119,7 +125,10 @@ mod tests {
         m.insert("goblin".to_string(), 2);
         m.insert("bat".to_string(), 3);
         assert_eq!(m.insert("goblin".to_string(), 9), Some(2));
-        assert_eq!(m.keys().map(String::as_str).collect::<Vec<_>>(), ["slime", "goblin", "bat"]);
+        assert_eq!(
+            m.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["slime", "goblin", "bat"]
+        );
         assert_eq!(m["goblin"], 9);
         assert_eq!(m.get("dragon"), None);
         assert!(m.contains_key("bat"));

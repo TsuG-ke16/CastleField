@@ -10,12 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # コミットした web/public/wasm/castlefield_wasm.wasm と同じバイト列になるよう、ツールチェーンを固定する
+      # （rustc の版が変わると wasm のバイト列も変わる。上げるときは、同じ版でビルドし直した wasm を同じPRに入れる）
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.97.0
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+          cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Run castlefield-core native tests
         run: cargo test --manifest-path rust/Cargo.toml --workspace
@@ -25,6 +34,10 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p castlefield-wasm --target wasm32-unknown-unknown --release
           mkdir -p web/public/wasm
           cp rust/target/wasm32-unknown-unknown/release/castlefield_wasm.wasm web/public/wasm/castlefield_wasm.wasm
+
+      # コミットした wasm が rust/ のソースから作り直したものと同じか（古い wasm のまま画面・テストが動かないように）
+      - name: Verify committed WASM is up to date
+        run: git diff --exit-code --stat web/public/wasm/castlefield_wasm.wasm
 
       - name: Verify compiled WASM and JS vs Rust parity suites
         run: |

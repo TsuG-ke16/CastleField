@@ -37,6 +37,26 @@ fn hides_opponent_card_ids() {
     assert_eq!(filter_event_for(&other, "p2").unwrap(), other);
 }
 
+/// 忍者（stealth 付き）のイベントは、同じ陣地の人にしか送らない（js/game/visibility.js と同じ）
+#[test]
+fn hides_ninja_events_from_other_seats() {
+    let ev = json!({ "type": "soldierMoved", "playerId": "p1", "soldierId": "s01", "roadId": "p1-p2#1", "from": 0, "to": 3, "stealth": "p1" });
+    assert_eq!(filter_event_for(&ev, "p2"), None);
+    assert_eq!(filter_event_for(&ev, "p1").unwrap(), ev);
+    // Game が出す本物のイベント：暗殺者を出すと soldierDeployed に stealth が付く
+    let ev = castlefield_core::events::GameEvent::Stealth {
+        stealth: "p2".into(),
+        event: Box::new(castlefield_core::events::GameEvent::SoldierDestroyed { player_id: "p2".into(), soldier_id: "s03".into(), reason: "killed".into() }),
+    };
+    let v: Value = serde_json::from_str(&ev.to_json().to_json_string()).unwrap();
+    assert_eq!(v["stealth"], "p2");
+    assert_eq!(filter_event_for(&v, "p1"), None);
+    assert!(filter_event_for(&v, "p2").is_some());
+    // 城へのダメージ・カードを出したことは見える
+    let castle = json!({ "type": "castleDamaged", "playerId": "p1", "amount": 8, "blocked": 0, "hp": 52, "sourceKind": "soldier" });
+    assert!(filter_event_for(&castle, "p2").is_some());
+}
+
 #[tokio::test]
 async fn tokens_are_unguessable_and_defense_is_defender_only() {
     let db = std::env::temp_dir().join(format!("cf_online_{}.redb", std::process::id()));
