@@ -57,15 +57,17 @@ function deckCards(spec) {
 // real：data/decks.json の見本デッキ（コスト制）をそのまま使う（a・b はデッキのID）
 // world：魔物・夜・天候を rules.json のとおりに出す（false なら確率を0にして出さない）
 // first：先攻（'p1' / 'p2'）
-function config(a, b, { seed = 11, real = false, world = false, first = 'p1', stage = 'meadow' } = {}) {
+// shared：全員共通の山札（deckMode "shared"）。rarities を渡すので、排出率で rules.deckSize 枚を引き当てる（a・b は使わない）。
+//   noRarities も付けると、rarities を渡さず count 枚ずつの山札になる
+function config(a, b, { seed = 11, real = false, world = false, first = 'p1', stage = 'meadow', shared = false, noRarities = false } = {}) {
   const decks = real ? read('decks.json') : { ...read('decks.json'), dA: { name: 'a', cards: deckCards(a), costDeck: false }, dB: { name: 'b', cards: deckCards(b), costDeck: false } };
   const off = world ? {} : { monsterSpawnChance: 0, weatherChangeChance: 0, nightChance: 0 };
   return {
     cards: read('cards.json'),
-    rules: { ...read('rules.json'), deckMode: real ? 'cost' : 'own', mulligan: false, ...off },
+    rules: { ...read('rules.json'), deckMode: shared ? 'shared' : real ? 'cost' : 'own', mulligan: false, ...off },
     monsters: read('monsters.json'), upgrades: read('upgrades.json'), castles: read('castles.json'), decks,
-    rarities: read('rarities.json'), stages: read('stages.json'), weather: read('weather.json'),
-    setup: { stage, firstPlayer: first, castles: ['standard', 'standard'], decks: real ? [a, b] : ['dA', 'dB'] },
+    rarities: noRarities ? undefined : read('rarities.json'), stages: read('stages.json'), weather: read('weather.json'),
+    setup: { stage, firstPlayer: first, castles: ['standard', 'standard'], ...(shared ? {} : { decks: real ? [a, b] : ['dA', 'dB'] }) },
     seed,
   };
 }
@@ -388,6 +390,18 @@ const BUY_PAIRS = [
 for (const [a, b, o] of BUY_PAIRS) {
   test(`JS と Rust が1手ずつ一致する（強化を買う）：${a} vs ${b}（${JSON.stringify(o)}）`, () => {
     const diff = runPair(a, b, o);
+    assert.equal(diff, null, JSON.stringify(diff));
+  });
+}
+
+// 全員共通の山札（shared）：排出率で引き当てた山札（rarities あり）と、count 枚ずつの山札（noRarities）。強化・防御・魔物もまぜる
+const SHARED = [
+  { seed: 1, world: true }, { seed: 2, noRarities: true, defend: true }, { seed: 3, first: 'p2', buy: true }, { seed: 4, noRarities: true, world: true, first: 'p2' },
+  { seed: 7, defend: true, world: true }, { seed: 9, noRarities: true, buy: true },
+];
+for (const o of SHARED) {
+  test(`JS と Rust が1手ずつ一致する（全員共通の山札）：${JSON.stringify(o)}`, () => {
+    const diff = runPair('infantry', 'knight', { shared: true, ...o });
     assert.equal(diff, null, JSON.stringify(diff));
   });
 }
