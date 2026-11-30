@@ -1245,6 +1245,16 @@ fn action_to_value(r: castlefield_core::model::ActionResult) -> Value {
     serde_json::from_str(&r.to_json_string()).unwrap_or(json!({ "ok": false }))
 }
 
+/// 手番の人が相手の手札のカードを出そうとしたとき、コアは「あなたの番ではありません」と答える（ひとりで遊ぶ・同じ端末向け。JS の Game.js と同じ）。
+/// オンラインでは、文の違いから相手の手札が分からないように「そのカードは手札にありません」にそろえる（CLAUDE.md STEP 4）。
+/// 手番でない人の操作は、コアを呼ぶ前に断っているので、ここに来るのは手番の人だけ
+fn hide_other_hands(mut v: Value) -> Value {
+    if v["ok"] == false && v["reason"] == "あなたの番ではありません" {
+        v["reason"] = json!("そのカードは手札にありません");
+    }
+    v
+}
+
 fn parse_target_opt(v: Option<&Value>) -> Option<PlayTarget> {
     v.and_then(|x| PlayTarget::from_json_str(&x.to_string()))
 }
@@ -1306,7 +1316,7 @@ async fn api_action(
             let r = room.game.play_card(cid, tgt.as_ref());
             let evs = room.game.drain_events();
             room.push_events(evs);
-            action_to_value(r)
+            hide_other_hands(action_to_value(r))
         }
         "defend" => {
             let cid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");

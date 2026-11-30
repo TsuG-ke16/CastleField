@@ -807,3 +807,68 @@ async fn oversized_or_broken_bodies_get_json_errors() {
     assert_ne!(code, StatusCode::PAYLOAD_TOO_LARGE);
     let _ = std::fs::remove_file(&db);
 }
+
+#[tokio::test]
+async fn playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card() {
+    let db = std::env::temp_dir().join(format!("cf_online_hide_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let (_, ja) = post(&app, "/api/join", join_body("hide-ids", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("hide-ids", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    // マリガンがあれば、2人とも戻さずに始める
+    for t in tokens.values() {
+        post(
+            &app,
+            "/api/action",
+            json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+    }
+    let st = post(
+        &app,
+        "/api/action",
+        json!({ "token": ja["token"], "method": "getState" }),
+    )
+    .await
+    .1;
+    let cur = st["state"]["currentPlayer"].as_str().unwrap().to_string();
+    let other = if cur == "p1" { "p2" } else { "p1" };
+    let other_view = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[other], "method": "getState" }),
+    )
+    .await
+    .1;
+    let their_card = other_view["state"]["players"][other]["hand"][0]["cardId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r1 = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&cur], "method": "playCard", "args": [their_card] }),
+    )
+    .await
+    .1;
+    let r2 = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&cur], "method": "playCard", "args": ["c999"] }),
+    )
+    .await
+    .1;
+    assert_eq!(
+        r1["result"]["reason"], "そのカードは手札にありません",
+        "{r1}"
+    );
+    assert_eq!(r1["result"]["reason"], r2["result"]["reason"]);
+    let _ = std::fs::remove_file(&db);
+}

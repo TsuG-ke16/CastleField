@@ -251,3 +251,11 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - 超えたら 413 `{ ok: false, reason: "送る内容が大きすぎます" }`。壊れた JSON・要る項目がない・Content-Type がないものは 400 `{ ok: false, reason: "送る内容の形が違います" }`（前は 422・415 もあった）
 - API が自分で返した JSON の返事（「合言葉を入力してください」など）はそのまま（`json_rejections` は JSON でない返事だけを置きかえる）。画面・データの配信には効かない
 - テスト：`tests/online_tests.rs` の `oversized_or_broken_bodies_get_json_errors`
+
+## 相手の手札のカード ID を出そうとしたときの文（CLAUDE.md STEP 4「相手の手札にあるかどうかにかかわらず『そのカードは手札にありません』」）
+
+前は、手番の人が相手の手札のカード ID を `playCard` で送ると、コアの答え「あなたの番ではありません」がそのまま返り、ない ID の「そのカードは手札にありません」と文が分かれていた。捨て札などで見えたカード ID が、いま相手の手札にあるかを探れた。
+
+- サーバーで「そのカードは手札にありません」にそろえる（`hide_other_hands`）。コアの文は、ひとりで遊ぶ・同じ端末（JS の Game.js と同じ）のために変えない
+- 合成・捨てる・防御は、もともと自分の手札だけを見て同じ文を返す
+- テスト：`tests/online_tests.rs` の `playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card`（直す前は落ちることを確かめた）
