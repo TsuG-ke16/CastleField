@@ -123,7 +123,7 @@ export function loadIdentity(serverUrl?: string): RankedIdentity | null {
   }
 }
 
-function saveIdentity(id: RankedIdentity | null): void {
+export function saveIdentity(id: RankedIdentity | null): void {
   try {
     if (id) localStorage.setItem(ID_KEY, JSON.stringify(id));
     else localStorage.removeItem(ID_KEY);

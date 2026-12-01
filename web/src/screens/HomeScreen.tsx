@@ -6,6 +6,7 @@ import { cardTypeToImagePath } from '../engine/dataLoader';
 import { checkServerHealth } from '../engine/onlineClient';
 import { loadIdentity, rankedApi, rankLabel } from '../engine/rankedClient';
 import { RankedLobby } from './RankedLobby';
+import { FriendsScreen } from './FriendsScreen';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon, type PaintedIconName } from '../components/ui/PaintedIcon';
 import { ParchmentSheet } from '../components/ui/Surfaces';
@@ -73,6 +74,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [sheet, setSheet] = useState<'none' | 'deck' | 'match' | 'faction'>('none');
   const [serverStatus, setServerStatus] = useState<string | null>(null);
   const [deckWarning, setDeckWarning] = useState<string | null>(null);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const lobbyOpen = rankedLobbyRequested;
   const setLobbyOpen = setRankedLobbyRequested;
 
@@ -203,15 +205,23 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
         </div>
 
-        <button
-          type="button"
-          className={styles.seasonChip}
-          onClick={() => setLobbyOpen(true)}
-        >
-          <PaintedIcon name={rankedSummary?.placed ? 'rank' : 'rank-unranked'} size={20} />
-          <span>シーズン{rankedSummary?.season ?? 1} ・ {rankLabel(rankedSummary)}</span>
-          <PaintedIcon name="arrow" size={14} />
-        </button>
+        <div className={styles.chipStack}>
+          <button
+            type="button"
+            className={styles.seasonChip}
+            onClick={() => setLobbyOpen(true)}
+          >
+            <PaintedIcon name={rankedSummary?.placed ? 'rank' : 'rank-unranked'} size={20} />
+            <span>シーズン{rankedSummary?.season ?? 1} ・ {rankLabel(rankedSummary)}</span>
+            <PaintedIcon name="arrow" size={14} />
+          </button>
+
+          <button type="button" className={styles.seasonChip} onClick={() => setFriendsOpen(true)}>
+            <PaintedIcon name="friend" size={20} />
+            <span>フレンド</span>
+            <PaintedIcon name="arrow" size={14} />
+          </button>
+        </div>
       </div>
 
       <div className={styles.thumbConsole}>
@@ -317,6 +327,8 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           {playMode === 'ranked' ? 'ランクマッチへ' : '出陣する！'}
         </GameButton>
       </div>
+
+      <AnimatePresence>{friendsOpen && <FriendsScreen onClose={() => setFriendsOpen(false)} />}</AnimatePresence>
 
       <AnimatePresence>{lobbyOpen && <RankedLobby onClose={() => setLobbyOpen(false)} />}</AnimatePresence>
 
