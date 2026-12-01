@@ -9,6 +9,8 @@
   align-items: flex-end;
   justify-content: center;
   padding: 12px;
+  /* 上はホームの上バー（約62px）の下から、下はタブバーの上まで */
+  padding-top: calc(70px + var(--cf-safe-top, 0px));
   padding-bottom: calc(84px + var(--cf-safe-bottom, 0px));
 }
 
@@ -21,8 +23,24 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: calc(100dvh - 24px);
+  /* backdrop の上余白(70px+安全領域)・下余白(84px+安全領域)を引いた、実際に使える高さ */
+  max-height: calc(100dvh - 154px - var(--cf-safe-top, 0px) - var(--cf-safe-bottom, 0px));
+  overflow: hidden;
+}
+
+/* ヘッダーとタブは固定し、この中だけがスクロールする */
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.header,
+.tabs {
+  flex-shrink: 0;
 }
 
 .header {
