@@ -16,7 +16,12 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-async fn json_req(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+async fn json_req(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(method)
         .uri(uri)
@@ -61,22 +66,70 @@ async fn health_room_action_and_economy_persistence_work() {
     assert_eq!(join["playerId"], "p1");
     let token = join["token"].as_str().unwrap().to_string();
 
-    let (st, act) = json_req(
+    // 最初の手札：CPU はもう選んでいる。人は引き直さずに始める
+    let (_, m) = json_req(
         &app,
         "POST",
         "/api/action",
-        Some(json!({ "token": token, "method": "endTurn", "args": [] })),
+        Some(json!({ "token": token, "method": "mulligan", "args": [[]] })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(m["result"]["ok"], true, "{m}");
+    // 先攻はコイントスで決まる。CPU が先攻なら、CPU の攻撃を防御しないで受けてから自分の番を終える
+    let mut act = json!(null);
+    for _ in 0..20 {
+        let (_, g) = json_req(
+            &app,
+            "POST",
+            "/api/action",
+            Some(json!({ "token": token, "method": "getState", "args": [] })),
+        )
+        .await;
+        let method = if g["state"]["phase"] == "defend" {
+            "passDefense"
+        } else {
+            "endTurn"
+        };
+        let (st, a) = json_req(
+            &app,
+            "POST",
+            "/api/action",
+            Some(json!({ "token": token, "method": method, "args": [] })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        act = a;
+        if method == "endTurn" && act["result"]["ok"] == true {
+            break;
+        }
+    }
+    assert_eq!(act["result"]["ok"], true, "{act}");
     assert!(act["state"]["turn"].as_u64().unwrap() >= 3);
 
     // ガチャ・ショップは本人確認が要る（user を名乗るだけでは動かない）
-    let (st, bad) = json_req(&app, "POST", "/api/economy/gacha", Some(json!({ "user": "tester1", "count": 10 }))).await;
+    let (st, bad) = json_req(
+        &app,
+        "POST",
+        "/api/economy/gacha",
+        Some(json!({ "user": "tester1", "count": 10 })),
+    )
+    .await;
     assert_ne!(st, StatusCode::OK, "{bad}");
-    let (_, g) = json_req(&app, "POST", "/api/account/guest", Some(json!({ "name": "Tester" }))).await;
+    let (_, g) = json_req(
+        &app,
+        "POST",
+        "/api/account/guest",
+        Some(json!({ "name": "Tester" })),
+    )
+    .await;
     let (uid, secret) = (g["userId"].clone(), g["secret"].clone());
-    let (st, wrong) = json_req(&app, "POST", "/api/economy/buy", Some(json!({ "userId": uid, "secret": "x", "itemId": "unit_crimson" }))).await;
+    let (st, wrong) = json_req(
+        &app,
+        "POST",
+        "/api/economy/buy",
+        Some(json!({ "userId": uid, "secret": "x", "itemId": "unit_crimson" })),
+    )
+    .await;
     assert_eq!(st, StatusCode::FORBIDDEN, "{wrong}");
 
     let (st, gacha) = json_req(
@@ -92,13 +145,17 @@ async fn health_room_action_and_economy_persistence_work() {
     assert_eq!(gacha["profile"]["coins"], 1500);
 
     // ガチャで引いていない、値段のある品を買う（ガチャの乱数しだいで同じ品を引くことがあるため）
-    let shop: Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/shop.json")).unwrap()).unwrap();
+    let shop: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("data/shop.json")).unwrap())
+            .unwrap();
     let owned = gacha["profile"]["ownedSkins"].as_array().unwrap().clone();
     let (item, price) = shop["items"]
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(id, it)| it["price"].as_i64().is_some_and(|p| p <= 1500) && !owned.contains(&json!(id)))
+        .filter(|(id, it)| {
+            it["price"].as_i64().is_some_and(|p| p <= 1500) && !owned.contains(&json!(id))
+        })
         .map(|(id, it)| (id.clone(), it["price"].as_i64().unwrap()))
         .next()
         .unwrap();
@@ -113,7 +170,13 @@ async fn health_room_action_and_economy_persistence_work() {
     assert_eq!(buy["ok"], true, "{buy}");
     assert_eq!(buy["profile"]["coins"], 1500 - price);
 
-    let (st, prof) = json_req(&app, "POST", "/api/economy/profile", Some(json!({ "userId": uid, "secret": secret }))).await;
+    let (st, prof) = json_req(
+        &app,
+        "POST",
+        "/api/economy/profile",
+        Some(json!({ "userId": uid, "secret": secret })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(prof["profile"]["coins"], 1500 - price);
 

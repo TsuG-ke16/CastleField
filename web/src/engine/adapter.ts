@@ -1,6 +1,15 @@
 import type { ActionResult, GameEvent, GameState, PlayTarget } from './types';
 
+/** デバッグモード（?debug=1）で使う操作。JS のエンジンだけが持つ（Rust のコアにはない） */
+export interface DebugControls {
+  setCastleHp(playerId: string, hp: number): ActionResult;
+  setHand(playerId: string, types: string[]): ActionResult;
+  setDeck(types: string[], playerId?: string): ActionResult;
+}
+
 export interface GameEngineAdapter {
+  /** デバッグ用の操作（ない adapter もある） */
+  debug?: DebugControls;
   start(): void;
   getState(viewerId: string | null): GameState;
   canPlayCard(cardId: string, target?: PlayTarget): ActionResult;

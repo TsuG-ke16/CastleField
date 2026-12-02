@@ -51,17 +51,28 @@ pub struct EconomyConfig {
 pub fn load_economy_config(data_dir: &Path) -> Result<EconomyConfig, String> {
     let path = data_dir.join("v2").join("economy.json");
     let text = fs::read_to_string(&path).map_err(|e| format!("v2/economy.json: {e}"))?;
-    let cfg: EconomyConfig = serde_json::from_str(&text).map_err(|e| format!("v2/economy.json: {e}"))?;
+    let cfg: EconomyConfig =
+        serde_json::from_str(&text).map_err(|e| format!("v2/economy.json: {e}"))?;
     let known = ["always", "matches", "wins", "gachaRolls", "skins", "skills"];
     for m in &cfg.missions {
         if !known.contains(&m.kind.as_str()) {
-            return Err(format!("v2/economy.json: ミッション {} の kind「{}」は使えません", m.id, m.kind));
+            return Err(format!(
+                "v2/economy.json: ミッション {} の kind「{}」は使えません",
+                m.id, m.kind
+            ));
         }
         if m.reward < 0 || m.goal == 0 {
-            return Err(format!("v2/economy.json: ミッション {} の goal は1以上、reward は0以上にしてください", m.id));
+            return Err(format!(
+                "v2/economy.json: ミッション {} の goal は1以上、reward は0以上にしてください",
+                m.id
+            ));
         }
     }
-    if cfg.match_reward.win < 0 || cfg.match_reward.loss < 0 || cfg.ranked_reward.win < 0 || cfg.ranked_reward.loss < 0 {
+    if cfg.match_reward.win < 0
+        || cfg.match_reward.loss < 0
+        || cfg.ranked_reward.win < 0
+        || cfg.ranked_reward.loss < 0
+    {
         return Err("v2/economy.json: 報酬は0以上にしてください".into());
     }
     Ok(cfg)
@@ -70,7 +81,11 @@ pub fn load_economy_config(data_dir: &Path) -> Result<EconomyConfig, String> {
 /// 画面に返すお財布（userId 以外）
 pub fn wallet_value(state: &AppState, p: &EconomyProfile) -> Value {
     let today = (state.clock)().div_euclid(DAY_MS);
-    let used = if p.match_reward_day == today { p.match_reward_count } else { 0 };
+    let used = if p.match_reward_day == today {
+        p.match_reward_count
+    } else {
+        0
+    };
     json!({
         "coins": p.coins,
         "points": p.points,
@@ -90,7 +105,7 @@ pub fn credit_ranked(state: &AppState, db: &Database, user_id: &str, won: bool) 
     let mut p = load_profile(db, user_id);
     let r = &state.economy.ranked_reward;
     let amount = if won { r.win } else { r.loss };
-    p.coins += amount;
+    p.add_coins(amount, "ranked", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(won);
     if let Err(e) = save_profile(db, &p) {
@@ -107,7 +122,10 @@ pub struct AuthOnly {
     secret: String,
 }
 
-pub async fn api_wallet(State(state): State<Arc<AppState>>, Json(req): Json<AuthOnly>) -> impl IntoResponse {
+pub async fn api_wallet(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<AuthOnly>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
@@ -117,7 +135,56 @@ pub async fn api_wallet(State(state): State<Arc<AppState>>, Json(req): Json<Auth
     let p = load_profile(&db, &acc.user_id);
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
+    // 直近の出入り（新しい順に30件。docs/accounts.md の GET /api/wallet）
+    v["ledger"] = json!(p.ledger.iter().rev().take(30).collect::<Vec<_>>());
     (StatusCode::OK, Json(v))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReq {
+    user_id: String,
+    secret: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// ガチャの履歴（新しい順。limit は1〜100、省略すると30。旧 Node 版の /api/gacha/history と同じ中身）
+pub async fn api_gacha_history(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<HistoryReq>,
+) -> impl IntoResponse {
+    state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let p = {
+        let db = state.db.lock().unwrap();
+        load_profile(&db, &acc.user_id)
+    };
+    let limit = req.limit.unwrap_or(30).clamp(1, crate::GACHA_HISTORY_MAX);
+    let name_of = |id: &str| {
+        state
+            .shop_items
+            .iter()
+            .find(|i| i.0 == id)
+            .map(|i| i.1.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let list: Vec<Value> = p
+        .gacha_history
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|g| {
+            json!({
+                "group": g.group, "itemId": g.item_id, "name": name_of(&g.item_id), "rarity": g.rarity,
+                "duplicate": g.duplicate, "pointsGained": g.points_gained, "at": g.at,
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({ "ok": true, "history": list })))
 }
 
 #[derive(Deserialize)]
@@ -131,7 +198,10 @@ pub struct MigrateReq {
 
 /// 端末の所持品をサーバーに移す（1回だけ）。ショップにある品だけ受け取り、ランク報酬は受け取らない（シーズン報酬だけでもらえる）。
 /// コイン・交換pt は移さない（サーバーの値のまま）
-pub async fn api_migrate(State(state): State<Arc<AppState>>, Json(req): Json<MigrateReq>) -> impl IntoResponse {
+pub async fn api_migrate(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MigrateReq>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
@@ -140,7 +210,10 @@ pub async fn api_migrate(State(state): State<Arc<AppState>>, Json(req): Json<Mig
     let db = state.db.lock().unwrap();
     let mut p = load_profile(&db, &acc.user_id);
     if p.migrated {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この端末の所持品は、もう移してあります" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "この端末の所持品は、もう移してあります" })),
+        );
     }
     let mut added = Vec::new();
     for id in req.owned_skins.iter().take(500) {
@@ -152,7 +225,10 @@ pub async fn api_migrate(State(state): State<Arc<AppState>>, Json(req): Json<Mig
     }
     p.migrated = true;
     if let Err(e) = save_profile(&db, &p) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e })));
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "reason": e })),
+        );
     }
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
@@ -169,7 +245,10 @@ pub struct MatchRewardReq {
 }
 
 /// CPU対戦・同じ端末・合言葉対戦の報酬（端末の申告）。1日の上限を超えたら、コインは増えない（試合数は数える）
-pub async fn api_match_reward(State(state): State<Arc<AppState>>, Json(req): Json<MatchRewardReq>) -> impl IntoResponse {
+pub async fn api_match_reward(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MatchRewardReq>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
@@ -185,15 +264,22 @@ pub async fn api_match_reward(State(state): State<Arc<AppState>>, Json(req): Jso
     let r = &state.economy.match_reward;
     let granted = if p.match_reward_count < r.daily_limit {
         p.match_reward_count += 1;
-        if req.won { r.win } else { r.loss }
+        if req.won {
+            r.win
+        } else {
+            r.loss
+        }
     } else {
         0
     };
-    p.coins += granted;
+    p.add_coins(granted, "match", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(req.won);
     if let Err(e) = save_profile(&db, &p) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e })));
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "reason": e })),
+        );
     }
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
@@ -209,19 +295,34 @@ pub struct MissionReq {
     mission_id: String,
 }
 
-pub async fn api_mission(State(state): State<Arc<AppState>>, Json(req): Json<MissionReq>) -> impl IntoResponse {
+pub async fn api_mission(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MissionReq>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
         Err(e) => return e,
     };
-    let Some(m) = state.economy.missions.iter().find(|m| m.id == req.mission_id).cloned() else {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "そのミッションはありません" })));
+    let Some(m) = state
+        .economy
+        .missions
+        .iter()
+        .find(|m| m.id == req.mission_id)
+        .cloned()
+    else {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "そのミッションはありません" })),
+        );
     };
     let db = state.db.lock().unwrap();
     let mut p = load_profile(&db, &acc.user_id);
     if p.claimed_missions.contains(&m.id) {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "もう受け取っています" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "もう受け取っています" })),
+        );
     }
     let progress = match m.kind.as_str() {
         "matches" => Some(p.matches),
@@ -234,14 +335,19 @@ pub async fn api_mission(State(state): State<Arc<AppState>>, Json(req): Json<Mis
         if cur < m.goal {
             return (
                 StatusCode::OK,
-                Json(json!({ "ok": false, "reason": format!("まだ達成していません（{}/{}）", cur, m.goal) })),
+                Json(
+                    json!({ "ok": false, "reason": format!("まだ達成していません（{}/{}）", cur, m.goal) }),
+                ),
             );
         }
     }
-    p.coins += m.reward;
+    p.add_coins(m.reward, "mission", (state.clock)());
     p.claimed_missions.push(m.id.clone());
     if let Err(e) = save_profile(&db, &p) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e })));
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "reason": e })),
+        );
     }
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);

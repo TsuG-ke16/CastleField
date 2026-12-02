@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use castlefield_core::ai::{run_cpu_turn, CpuStrategy};
+use castlefield_core::ai::{run_cpu_turn, sim_step, CpuStrategy};
 use castlefield_core::data::GameConfig;
 use castlefield_core::events::events_to_json_string;
 use castlefield_core::game::Game;
@@ -195,7 +195,11 @@ pub extern "C" fn cf_drain_events(handle: i32) -> i32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_get_state(handle: i32, viewer_ptr: *const u8, viewer_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_get_state(
+    handle: i32,
+    viewer_ptr: *const u8,
+    viewer_len: usize,
+) -> i32 {
     let viewer = if viewer_len == 0 {
         None
     } else {
@@ -204,7 +208,9 @@ pub unsafe extern "C" fn cf_get_state(handle: i32, viewer_ptr: *const u8, viewer
             Err(code) => return code,
         }
     };
-    with_game(handle, |g| g.inner.get_state(viewer.as_deref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner.get_state(viewer.as_deref()).to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -221,9 +227,15 @@ pub unsafe extern "C" fn cf_can_play_card(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game(handle, |g| g.inner.can_play_card(&card_id, tgt.as_ref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner
+            .can_play_card(&card_id, tgt.as_ref())
+            .to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -251,9 +263,13 @@ pub unsafe extern "C" fn cf_play_card(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game_mut(handle, |g| g.inner.play_card(&card_id, tgt.as_ref()).to_json_string())
+    with_game_mut(handle, |g| {
+        g.inner.play_card(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -284,7 +300,11 @@ pub unsafe extern "C" fn cf_discard(handle: i32, ids_ptr: *const u8, ids_len: us
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_can_buy_upgrade(handle: i32, uid_ptr: *const u8, uid_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_can_buy_upgrade(
+    handle: i32,
+    uid_ptr: *const u8,
+    uid_len: usize,
+) -> i32 {
     let Ok(uid) = (unsafe { read_str(uid_ptr, uid_len) }) else {
         return -1;
     };
@@ -313,13 +333,21 @@ pub unsafe extern "C" fn cf_can_defend(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game(handle, |g| g.inner.can_defend(&card_id, tgt.as_ref()).to_json_string())
+    with_game(handle, |g| {
+        g.inner.can_defend(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_get_defense_targets(handle: i32, card_ptr: *const u8, card_len: usize) -> i32 {
+pub unsafe extern "C" fn cf_get_defense_targets(
+    handle: i32,
+    card_ptr: *const u8,
+    card_len: usize,
+) -> i32 {
     let Ok(card_id) = (unsafe { read_str(card_ptr, card_len) }) else {
         return -1;
     };
@@ -343,9 +371,13 @@ pub unsafe extern "C" fn cf_defend(
     let tgt = if tgt_len == 0 {
         None
     } else {
-        unsafe { read_str(tgt_ptr, tgt_len) }.ok().and_then(|s| PlayTarget::from_json_str(&s))
+        unsafe { read_str(tgt_ptr, tgt_len) }
+            .ok()
+            .and_then(|s| PlayTarget::from_json_str(&s))
     };
-    with_game_mut(handle, |g| g.inner.defend(&card_id, tgt.as_ref()).to_json_string())
+    with_game_mut(handle, |g| {
+        g.inner.defend(&card_id, tgt.as_ref()).to_json_string()
+    })
 }
 
 #[no_mangle]
@@ -417,6 +449,105 @@ pub unsafe extern "C" fn cf_run_cpu_turn(
     with_game_mut(handle, |g| {
         let strat = CpuStrategy::from_level(&lv);
         run_cpu_turn(&mut g.inner, &pid, strat, &mut g.cpu_rng);
+        obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
+    })
+}
+
+fn parse_types(raw: &str) -> Option<Vec<String>> {
+    let v = castlefield_core::json::parse_json(raw).ok()?;
+    let arr = v.as_array()?;
+    arr.iter().map(|x| x.as_str().map(String::from)).collect()
+}
+
+/// デバッグ：城HPを変える（JS の debugSetCastleHp）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_castle_hp(
+    handle: i32,
+    pid_ptr: *const u8,
+    pid_len: usize,
+    hp: i32,
+) -> i32 {
+    let Ok(pid) = (unsafe { read_str(pid_ptr, pid_len) }) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| {
+        g.inner
+            .debug_set_castle_hp(&pid, hp as i64)
+            .to_json_string()
+    })
+}
+
+/// デバッグ：手札をカード種類の並び（JSON の配列）で作り直す（JS の debugSetHand）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_hand(
+    handle: i32,
+    pid_ptr: *const u8,
+    pid_len: usize,
+    t_ptr: *const u8,
+    t_len: usize,
+) -> i32 {
+    let (Ok(pid), Ok(raw)) = (unsafe { read_str(pid_ptr, pid_len) }, unsafe {
+        read_str(t_ptr, t_len)
+    }) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| match parse_types(&raw) {
+        Some(types) => g.inner.debug_set_hand(&pid, &types).to_json_string(),
+        None => castlefield_core::model::ActionResult::err("カード種類を配列で渡してください")
+            .to_json_string(),
+    })
+}
+
+/// デバッグ：山札をカード種類の並び（JSON の配列）で作り直す。player は空なら手番の人（JS の debugSetDeck）
+#[no_mangle]
+pub unsafe extern "C" fn cf_debug_set_deck(
+    handle: i32,
+    t_ptr: *const u8,
+    t_len: usize,
+    pid_ptr: *const u8,
+    pid_len: usize,
+) -> i32 {
+    let Ok(raw) = (unsafe { read_str(t_ptr, t_len) }) else {
+        return -1;
+    };
+    let pid = if pid_len == 0 {
+        None
+    } else {
+        unsafe { read_str(pid_ptr, pid_len) }.ok()
+    };
+    with_game_mut(handle, |g| match parse_types(&raw) {
+        Some(types) => g
+            .inner
+            .debug_set_deck(&types, pid.as_deref())
+            .to_json_string(),
+        None => castlefield_core::model::ActionResult::err("カード種類を配列で渡してください")
+            .to_json_string(),
+    })
+}
+
+/// CPU の乱数の種を決め直す（JS と1手ずつ比べるテストで、JS の aiRng と同じ種にそろえる）
+#[no_mangle]
+pub extern "C" fn cf_set_cpu_seed(handle: i32, seed: u32) -> i32 {
+    with_game_mut(handle, |g| {
+        g.cpu_rng = Mulberry32::new(seed);
+        obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
+    })
+}
+
+/// シミュレーションの1歩（JS の tests/sim/sim.js のループの中身）。strategies は {"p1":"smart","p2":"random"} の形
+#[no_mangle]
+pub unsafe extern "C" fn cf_sim_step(handle: i32, st_ptr: *const u8, st_len: usize) -> i32 {
+    let Ok(raw) = (unsafe { read_str(st_ptr, st_len) }) else {
+        return -1;
+    };
+    let Ok(v) = castlefield_core::json::parse_json(&raw) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| {
+        let of = |pid: &str| {
+            CpuStrategy::from_level(v.get(pid).and_then(|x| x.as_str()).unwrap_or("smart"))
+        };
+        sim_step(&mut g.inner, &mut g.cpu_rng, &of);
         obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
     })
 }

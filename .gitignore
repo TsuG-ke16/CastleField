@@ -20,3 +20,6 @@ assets/v2/raw/
 # Rust build artifacts
 rust/target/
 rust/server/target/
+
+# update.sh のフロントのビルド用作業コピー
+.cf-stage/

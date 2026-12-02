@@ -16,6 +16,14 @@ interface ResultOverlayProps {
   onHome: () => void;
   /** 「もう1回」の文字を変えるとき（ランクマッチは「次の相手を探す」） */
   rematchLabel?: string;
+  /** 「もう1回」を押して、相手を待っているあいだ（押せなくする） */
+  rematchPending?: boolean;
+  /** 「もう1回」を押せなくする（相手が部屋を出たとき）。押して何も起きないボタンにしない */
+  rematchDisabled?: boolean;
+  /** デバッグで動かした試合のとき、記録されないことを伝える */
+  debugNote?: string | null;
+  /** 「もう1回」の段の上に出す一言（相手が押した、など） */
+  rematchNote?: string | null;
   /** ランクマッチのとき：サーバーが決めたランクの変化（届くまでは null） */
   rankedChange?: RankedChange | null;
   /** 獲得コイン（null は計算中）。省略すると勝ち150・負け40 */
@@ -90,6 +98,10 @@ export function ResultOverlay({
   onRematch,
   onHome,
   rematchLabel,
+  rematchPending = false,
+  rematchDisabled = false,
+  debugNote = null,
+  rematchNote = null,
   rankedChange,
   coinReward,
   progression,
@@ -233,12 +245,25 @@ export function ResultOverlay({
             </div>
           )}
 
-          <GameButton variant="primary-gold" size="lg" fullWidth crown onClick={onRematch}>
-            {rematchLabel || 'もう1回'}
-          </GameButton>
-          <GameButton variant="normal-stone" size="sm" fullWidth onClick={onHome}>
-            ホームへ
-          </GameButton>
+          {/* 「もう1回」「ホームへ」は、シートがスクロールしても下に見えたままにする（小さな画面でもすぐ押せるように） */}
+          <div className={styles.actions}>
+            {debugNote && (
+              <div role="status" style={{ fontSize: 12, fontWeight: 900, textAlign: 'center', color: '#a33' }}>
+                {debugNote}
+              </div>
+            )}
+            {rematchNote && (
+              <div role="status" style={{ fontSize: 12, fontWeight: 900, textAlign: 'center' }}>
+                {rematchNote}
+              </div>
+            )}
+            <GameButton variant="primary-gold" size="lg" fullWidth crown disabled={rematchPending || rematchDisabled} onClick={onRematch}>
+              {rematchPending ? '相手を待っています…' : rematchDisabled ? '相手が退出しました' : rematchLabel || 'もう1回'}
+            </GameButton>
+            <GameButton variant="normal-stone" size="sm" fullWidth onClick={onHome}>
+              ホームへ
+            </GameButton>
+          </div>
         </ParchmentSheet>
       </motion.div>
     </div>

@@ -1,5 +1,6 @@
 import type { GameEngineAdapter } from './adapter';
-import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction } from './onlineClient';
+import { judgePlayable, readActionResult } from './onlineRules';
+import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type UpgradeAvailability } from './onlineClient';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
@@ -9,6 +10,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   private stateListeners = new Set<(state: GameState) => void>();
   private socket: OnlineRoomSocket | null = null;
   private cachedState: GameState;
+  /** サーバーが送ってきた「今出せるか」。あればこちらを使い、画面で推測しない */
+  private playable: Map<string, PlayableEntry> | null = null;
+  /** サーバーが送ってきた「今買える強化」 */
+  private upgradeAvail: UpgradeAvailability | null = null;
   public readonly seatId: 'p1' | 'p2';
 
   private constructor(
@@ -17,7 +22,9 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     seatId: string,
     initialState: GameState,
     private serverUrl?: string,
-    private onStatus?: (status: OnlineConnStatus) => void
+    private onStatus?: (status: OnlineConnStatus) => void,
+    private onOpponentConnection?: (connected: boolean) => void,
+    private onRematchVotes?: (votes: string[]) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -30,6 +37,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       serverUrl?: string;
       name?: string;
       onStatus?: (status: OnlineConnStatus) => void;
+      /** 相手の接続が切れた（false）・戻った（true）。サーバーの seatConnection / seatConnections から */
+      onOpponentConnection?: (connected: boolean) => void;
+      /** 「もう1回」を押した席（サーバーの rematchVotes） */
+      onRematchVotes?: (votes: string[]) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -46,8 +57,11 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       joined.playerId,
       joined.state,
       options.serverUrl,
-      options.onStatus
+      options.onStatus,
+      options.onOpponentConnection,
+      options.onRematchVotes
     );
+    adapter.setPlayable(joined.playable, joined.upgrades);
     if (!joined.started && joined.state.phase === 'ready') {
       options.onStatus?.('waiting');
     }
@@ -60,10 +74,24 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     token: string,
     playerId: string,
     initialState: GameState,
-    options: { serverUrl?: string; onStatus?: (status: OnlineConnStatus) => void } = {}
+    options: {
+      serverUrl?: string;
+      onStatus?: (status: OnlineConnStatus) => void;
+      onOpponentConnection?: (connected: boolean) => void;
+      onRematchVotes?: (votes: string[]) => void;
+    } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
-    return new OnlineEngineAdapter(data, token, playerId, initialState, options.serverUrl, options.onStatus);
+    return new OnlineEngineAdapter(
+      data,
+      token,
+      playerId,
+      initialState,
+      options.serverUrl,
+      options.onStatus,
+      options.onOpponentConnection,
+      options.onRematchVotes
+    );
   }
 
   get roomToken(): string {
@@ -73,6 +101,12 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   onStateUpdate(handler: (state: GameState) => void): () => void {
     this.stateListeners.add(handler);
     return () => this.stateListeners.delete(handler);
+  }
+
+  private setPlayable(list: PlayableEntry[] | undefined, upgrades?: UpgradeAvailability): void {
+    if (upgrades && typeof upgrades === 'object') this.upgradeAvail = upgrades;
+    if (!Array.isArray(list)) return;
+    this.playable = new Map(list.map((p) => [p.cardId, p]));
   }
 
   private emitState(st: GameState): void {
@@ -88,9 +122,27 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       this.token,
       (pkt) => {
         if (pkt.state) {
+          this.setPlayable(pkt.playable, pkt.upgrades);
           this.emitState(pkt.state);
         }
         if (pkt.event) {
+          // 接続の知らせはゲームのイベントではないので、ここで受け取って画面に伝える
+          const ev = pkt.event as { type?: string; playerId?: string; connected?: boolean; seats?: Record<string, boolean> };
+          const opp = this.seatId === 'p1' ? 'p2' : 'p1';
+          if (ev.type === 'seatConnection') {
+            if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
+            return;
+          }
+          if (ev.type === 'rematchVotes') {
+            const votes = (pkt.event as { votes?: string[] }).votes;
+            this.onRematchVotes?.(Array.isArray(votes) ? votes : []);
+            return;
+          }
+          if (ev.type === 'seatConnections') {
+            // 相手がまだ入っていない（席がない）ときは、切れたとはみなさない
+            if (ev.seats && opp in ev.seats) this.onOpponentConnection?.(Boolean(ev.seats[opp]));
+            return;
+          }
           for (const listener of this.listeners) listener(pkt.event);
         }
       },
@@ -110,7 +162,12 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return this.cachedState;
   }
 
-  canPlayCard(cardId: string, _target?: PlayTarget): ActionResult {
+  canPlayCard(cardId: string, target?: PlayTarget): ActionResult {
+    const known = this.playable?.get(cardId);
+    if (known) {
+      return judgePlayable(known, target);
+    }
+    // サーバーが playable を送らない（古いサーバー）ときだけ、画面で推測する
     const st = this.cachedState;
     const me = st.players[this.seatId];
     if (!me) return { ok: false, reason: 'プレイヤー情報待機中' };
@@ -134,6 +191,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   getTargets(cardId: string): PlayTarget[] {
+    const known = this.playable?.get(cardId);
+    if (known) return known.ok ? (known.targets as PlayTarget[]) : [];
     const st = this.cachedState;
     const me = st.players[this.seatId];
     const oppId = this.seatId === 'p1' ? 'p2' : 'p1';
@@ -170,12 +229,23 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return [];
   }
 
+  private onRejected?: (reason: string) => void;
+
+  /** サーバーに断られた操作の理由を受け取る（画面に出すため。出さないと「押しても何も起きない」になる） */
+  setRejectHandler(fn: (reason: string) => void): void {
+    this.onRejected = fn;
+  }
+
   private fire(method: string, args: unknown[] = []): ActionResult {
     void sendOnlineAction(this.token, method, args, this.serverUrl)
       .then((resp) => {
         if (resp.state) {
+          this.setPlayable(resp.playable, resp.upgrades);
           this.emitState(resp.state);
         }
+        // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
+        const r = readActionResult(resp);
+        if (!r.ok) this.onRejected?.(r.reason || 'できませんでした');
       })
       .catch(() => {
         // 回線が切れた：盤面はつなぎ直したときに届く
@@ -197,6 +267,9 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   canBuyUpgrade(upgradeId: string): ActionResult {
+    const known = this.upgradeAvail?.[upgradeId];
+    if (known) return known.ok ? { ok: true } : { ok: false, reason: known.reason || '買えません' };
+    // サーバーが upgrades を送らない（古いサーバー）ときだけ、画面で推測する
     const me = this.cachedState.players[this.seatId];
     const u = this.data.upgrades[upgradeId];
     if (!me || !u) return { ok: false };
@@ -239,8 +312,41 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     return this.fire('surrender', []);
   }
 
+  /** 合言葉の部屋の「もう1回」。全員が押すと、サーバーが同じ部屋・同じ席で新しい試合を始める */
+  async rematch(): Promise<{ ok: boolean; reason?: string; left?: boolean }> {
+    try {
+      const resp = await sendOnlineAction(this.token, 'rematch', [], this.serverUrl);
+      if (resp.state) {
+        this.setPlayable(resp.playable, resp.upgrades);
+        this.emitState(resp.state);
+      }
+      return readActionResult(resp);
+    } catch {
+      return { ok: false, reason: 'つながりませんでした。もう一度押してください' };
+    }
+  }
+
   sendStamp(stampId: string): void {
     void sendOnlineAction(this.token, 'stamp', [stampId], this.serverUrl).catch(() => {});
+  }
+
+  /** 文字のチャット。断られたとき（長すぎる・つづけて送った）は理由を返す */
+  async sendChat(text: string): Promise<{ ok: boolean; reason?: string }> {
+    try {
+      const r = readActionResult(await sendOnlineAction(this.token, 'chat', [{ text }], this.serverUrl));
+      return r.ok ? { ok: true } : { ok: false, reason: r.reason || '送れませんでした' };
+    } catch {
+      return { ok: false, reason: '送れませんでした' };
+    }
+  }
+
+  /** 自分から部屋を出る（もう戻れない。ランクマッチの試合中は降参と同じ）。読み直し・画面の作り直しでは呼ばない */
+  leave(): void {
+    // 先につなぐのをやめる（鍵が消えたあとに、つなぎ直しを繰り返さないように）
+    this.socket?.dispose();
+    this.socket = null;
+    // 届かなくても画面は戻る（残った部屋は、サーバーが後で片付ける）
+    void sendOnlineAction(this.token, 'leave', [], this.serverUrl).catch(() => {});
   }
 
   runCpuTurn(_playerId: string, _level: CpuLevel): void {

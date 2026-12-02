@@ -42,7 +42,7 @@ Phase 7（#214）の上に積んだ変更。v2 のホームで「ランクマッ
 
 - 終わったシーズンの**最高到達ランク**で、`data/seasons.json` の `rewards` の品（アイコンフレーム＋カード裏面）を1組。コインはなし。条件は、認定戦を終えて `minMatchesForReward`（5）試合以上（旧サーバーの `missions.js` と同じ）。1シーズン1回
 - `POST /api/ranked/seasonRewards`（`{ userId, secret }` → `{ season, rewards: [{ season, eligible, claimed, peak, items, matches, minMatches }] }`）、`POST /api/ranked/claimSeason`（`{ userId, secret, season }` → `{ ok, items }`）。品はサーバーの所持品（`/api/economy/profile` の `ownedSkins`）に入る
-- 画面：待合室に「シーズン○の報酬」と「受け取る」。受け取った品はこの端末の所持品にも入れ、ショップで装備できる（カード裏面。アイコンフレームは v2 にまだ装備する場所がない）。サーバーで受け取り済みなのに端末にない品は、待合室を開いたときに入れ直す
+- 画面：待合室に「シーズン○の報酬」と「受け取る」。受け取った品はこの端末の所持品にも入れ、ショップで装備できる（カード裏面・アイコンフレーム。フレームはメニューの「スキン装備」とプロフィールで付けられる）。サーバーで受け取り済みなのに端末にない品は、待合室を開いたときに入れ直す
 - 上位階級（Master・Champion）は順位で決まるので、最高到達の判定では Diamond 止まり（旧サーバーと同じ）
 
 ## アイコンフレーム
