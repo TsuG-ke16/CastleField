@@ -7,7 +7,7 @@ import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
 import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
-import { settleRematch } from '../engine/onlineRules';
+import { settleRematch, isWaitingMulligan } from '../engine/onlineRules';
 import { readDebugParams } from '../engine/debugMode';
 import { coinTossFirst } from '../engine/coinToss';
 import { BattleDebugPanel } from './BattleDebugPanel';
@@ -201,6 +201,12 @@ export function BattleScreen() {
   const viewerSideRef = useRef<'p1' | 'p2'>('p1');
   const battleLogRef = useRef<string[]>([]);
   battleLogRef.current = battleLog;
+
+  /** 自分からホームへ戻る。オンラインの部屋にいれば、出たことをサーバーに知らせる */
+  const leaveAndExit = () => {
+    if (adapterRef.current instanceof OnlineEngineAdapter) adapterRef.current.leave();
+    exitBattle();
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -422,6 +428,12 @@ export function BattleScreen() {
           const id = ++popCounterRef.current;
           setOppStamp({ id, text: `💬 ${String(ev.text || '')}` });
           setTimeout(() => setOppStamp((cur) => (cur?.id === id ? null : cur)), 3500);
+        } else if (ev.type === 'seatLeft') {
+          // 相手が自分から部屋を出た：もう戻ってこないので、待たせない
+          if (ev.playerId !== viewerSideRef.current) {
+            setOpponentLeft(true);
+            setRematchPending(false);
+          }
         } else if (ev.type === 'rankedResult') {
           const changes = (ev.changes || {}) as Record<string, RankedChange>;
           const mine = changes[viewerSideRef.current];
@@ -732,6 +744,11 @@ export function BattleScreen() {
     if (!adapter || !gameState) return;
 
     if (gameState.phase === 'mulligan') {
+      // 選び終わって相手を待っているあいだは、選び直せない
+      if (activeEngine === 'online' && isWaitingMulligan(gameState, activeSide)) {
+        showToast('相手が最初の手札を選ぶのを待っています');
+        return;
+      }
       setMulliganSelected((prev) =>
         prev.includes(c.cardId) ? prev.filter((id) => id !== c.cardId) : [...prev, c.cardId]
       );
@@ -983,7 +1000,7 @@ export function BattleScreen() {
           >
             CPU対戦へ切り替える
           </GameButton>
-          <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
+          <GameButton variant="normal-stone" fullWidth onClick={leaveAndExit}>
             ホームに戻る
           </GameButton>
         </ParchmentSheet>
@@ -1038,7 +1055,7 @@ export function BattleScreen() {
         >
           {playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}
         </div>
-        <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
+        <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
           キャンセル
         </GameButton>
       </div>
@@ -1046,6 +1063,7 @@ export function BattleScreen() {
   }
 
   const isDefensePrompt = gameState.phase === 'defend' && gameState.defense?.defenderId === activeSide;
+  const waitingMulligan = activeEngine === 'online' && isWaitingMulligan(gameState, activeSide);
   const needDiscardCount = gameState.phase === 'discard' && myTurn ? Math.max(0, (pMe.hand?.length || 0) - pMe.maxHand) : 0;
   const showHandoff = playMode === 'local' && gameState.phase !== 'gameOver' && activeSide !== confirmedSide;
   const stageKey = gameState.stage || (selectedStageId === 'random' ? 'meadow' : selectedStageId);
@@ -1137,11 +1155,20 @@ export function BattleScreen() {
         </div>
       )}
 
-      {activeEngine === 'online' && playMode !== 'ranked' && opponentAway && gameState.phase !== 'gameOver' && gameState.phase !== 'ready' && (
+      {activeEngine === 'online' && playMode !== 'ranked' && opponentLeft && gameState.phase !== 'gameOver' && (
+        <div className={styles.idleClaim} role="status">
+          <span>相手が部屋を出ました</span>
+          <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
+            ホームへ戻る
+          </GameButton>
+        </div>
+      )}
+
+      {activeEngine === 'online' && playMode !== 'ranked' && opponentAway && !opponentLeft && gameState.phase !== 'gameOver' && gameState.phase !== 'ready' && (
         <div className={styles.idleClaim} role="status">
           <span>接続が切れています。戻るのを待っています…</span>
           {/* 「やめる」は部屋を出てホームへ戻る（勝ち負けはつかない。CLAUDE.md の STEP 4） */}
-          <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
+          <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
             やめる
           </GameButton>
         </div>
@@ -1567,9 +1594,11 @@ export function BattleScreen() {
             }}
           >
             <span style={{ fontSize: 12, fontWeight: 900 }}>
-              初期手札マリガン：引き直すカードを選択 ({mulliganSelected.length}枚)
+              {waitingMulligan
+                ? '手札が決まりました。相手を待っています…'
+                : `初期手札マリガン：引き直すカードを選択 (${mulliganSelected.length}枚)`}
             </span>
-            <GameButton
+            {!waitingMulligan && <GameButton
               size="sm"
               variant="primary-gold"
               onClick={() => {
@@ -1584,7 +1613,7 @@ export function BattleScreen() {
               }}
             >
               {mulliganSelected.length > 0 ? '引き直す' : 'そのまま開始'}
-            </GameButton>
+            </GameButton>}
           </div>
         )}
 
@@ -1803,7 +1832,7 @@ export function BattleScreen() {
             >
               {inviteCopied ? 'コピーしました！' : '招待URLをコピー'}
             </GameButton>
-            <GameButton variant="normal-stone" size="sm" fullWidth onClick={exitBattle}>
+            <GameButton variant="normal-stone" size="sm" fullWidth onClick={leaveAndExit}>
               ホームへ戻る
             </GameButton>
           </ParchmentSheet>
@@ -1997,8 +2026,10 @@ export function BattleScreen() {
                 >
                   降参する
                 </GameButton>
-                <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
-                  ホームに戻る
+                <GameButton variant="normal-stone" fullWidth onClick={leaveAndExit}>
+                  {activeEngine === 'online' && playMode === 'ranked' && gameState.phase !== 'gameOver'
+                    ? '部屋を出る（負けになります）'
+                    : 'ホームに戻る'}
                 </GameButton>
                 <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
                   試合を続ける
@@ -2021,7 +2052,7 @@ export function BattleScreen() {
           onRematch={() => {
             if (playMode === 'ranked') {
               // ランクマッチの「もう1回」は、待合室で次の相手を探す
-              exitBattle();
+              leaveAndExit();
               setRankedLobbyRequested(true);
               return;
             }
@@ -2065,7 +2096,7 @@ export function BattleScreen() {
                 ? (data?.economy?.matchReward.win ?? 150)
                 : (data?.economy?.matchReward.loss ?? 40)
           }
-          onHome={exitBattle}
+          onHome={leaveAndExit}
         />
       )}
     </section>
