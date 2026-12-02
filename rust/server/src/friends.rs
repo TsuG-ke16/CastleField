@@ -508,3 +508,30 @@ pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req
         Ok(json!({}))
     })
 }
+
+/// 招待・観戦から使う読み取り。`me` のフレンドの userId とブロックしている userId を返す
+/// （db の鍵はこの中だけで取る。呼ぶ側は、部屋の鍵を持ったまま呼ばない）
+pub(crate) fn lists_of(state: &AppState, me: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let db = state.db.lock().unwrap();
+    let txn = db.begin_read().map_err(|e| e.to_string())?;
+    let t = match txn.open_table(FRIENDS_TABLE) {
+        Ok(t) => Some(t),
+        Err(TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let raw = get_raw(&t, me).map_err(|f| match f {
+        Fail::Logical(r) | Fail::Storage(r) => r,
+    })?;
+    let rec: FriendRecord = match raw {
+        None => FriendRecord::default(),
+        Some(s) => serde_json::from_str(&s).map_err(|e| format!("フレンドの記録が壊れています: {e}"))?,
+    };
+    Ok((rec.friends.into_iter().map(|e| e.user_id).collect(), rec.blocked.into_iter().map(|e| e.user_id).collect()))
+}
+
+/// `a` と `b` がフレンドで、どちらもブロックしていないか（記録は両側とも見る）
+pub(crate) fn can_play_together(state: &AppState, a: &str, b: &str) -> Result<bool, String> {
+    let (fa, ba) = lists_of(state, a)?;
+    let (fb, bb) = lists_of(state, b)?;
+    Ok(fa.iter().any(|x| x == b) && fb.iter().any(|x| x == a) && !ba.iter().any(|x| x == b) && !bb.iter().any(|x| x == a))
+}

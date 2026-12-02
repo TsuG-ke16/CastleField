@@ -3,6 +3,7 @@
 pub mod friends;
 pub mod gacha;
 pub mod ranked;
+pub mod social;
 pub mod util;
 pub mod wallet;
 
@@ -119,6 +120,11 @@ pub struct RankedMeta {
     pub applied: Option<HashMap<String, Value>>,
 }
 
+/// フレンドの招待で作った部屋の情報（席 → userId）。観戦で「だれの試合か」を調べるのに使う
+pub struct FriendMeta {
+    pub users: HashMap<String, String>,
+}
+
 pub struct Room {
     pub game: Game,
     pub seats: HashMap<String, String>,
@@ -128,6 +134,10 @@ pub struct Room {
     pub tx: broadcast::Sender<SequencedMsg>,
     pub ai_rng: Mulberry32,
     pub ranked: Option<RankedMeta>,
+    /// フレンドの招待で作った部屋（それ以外は None）
+    pub friend: Option<FriendMeta>,
+    /// 観戦中の人（鍵, userId）。上限は social::MAX_SPECTATORS
+    pub spectators: Vec<(String, String)>,
     /// 最後に操作があった時刻（ミリ秒。ランクマッチの放置の判定に使う）
     pub last_action_at: i64,
 }
@@ -144,6 +154,8 @@ impl Room {
             tx,
             ai_rng: Mulberry32::new(777 ^ seq),
             ranked: None,
+            friend: None,
+            spectators: Vec::new(),
             last_action_at: 0,
         }
     }
@@ -207,6 +219,8 @@ pub struct AppState {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
+    /// フレンドの招待（招待ID → 招待）。ふつうの対戦の部屋と同じく、再起動で消える
+    pub invites: Mutex<HashMap<String, social::Invite>>,
 }
 
 /// 受け取る人（席）に送ってよい形にする。何を隠すかは js/game/visibility.js と同じ。
@@ -367,6 +381,7 @@ pub fn create_state_with_clock(
         clock,
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
+        invites: Mutex::new(HashMap::new()),
     }))
 }
 
@@ -399,6 +414,14 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/friends/list", post(friends::api_list))
         .route("/api/friends/block", post(friends::api_block))
         .route("/api/friends/unblock", post(friends::api_unblock))
+        .route("/api/invite/send", post(social::api_invite_send))
+        .route("/api/invite/list", post(social::api_invite_list))
+        .route("/api/invite/accept", post(social::api_invite_accept))
+        .route("/api/invite/decline", post(social::api_invite_decline))
+        .route("/api/invite/cancel", post(social::api_invite_cancel))
+        .route("/api/spectate/list", post(social::api_spectate_list))
+        .route("/api/spectate/join", post(social::api_spectate_join))
+        .route("/api/spectate/leave", post(social::api_spectate_leave))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
@@ -476,7 +499,7 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
                 return (StatusCode::OK, Json(json!({ "ok": false, "reason": "その合言葉は使えません" })));
             }
             existing.clone()
-        } else if pass.starts_with("ranked:") {
+        } else if pass.starts_with("ranked:") || pass.starts_with("friend:") {
             return (StatusCode::OK, Json(json!({ "ok": false, "reason": "その合言葉は使えません" })));
         } else {
             let mut cfg = state.base_config.clone();
@@ -564,6 +587,10 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
     };
 
     let mut room = room_arc.lock().unwrap();
+    // 観戦の席は見るだけ（試合の操作も部屋の操作も受けない）
+    if seat_id == social::SPECTATOR_SEAT {
+        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "観戦中は操作できません" })));
+    }
     // 防御は、攻撃を受けている人だけが送れる
     if req.method == "defend" || req.method == "passDefense" {
         let st = state_to_value(&room.game.get_state(None));
