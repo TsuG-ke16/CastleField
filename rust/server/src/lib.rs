@@ -60,26 +60,53 @@ fn coin_toss_first() -> &'static str {
 /// `[{ cardId, ok, reason?, needsTarget?, targets: [PlayTarget] }]`
 pub fn playable_for(game: &Game, seat: &str) -> Value {
     let st = state_to_value(&game.get_state(Some(seat)));
-    let hand = st["players"][seat]["hand"].as_array().cloned().unwrap_or_default();
+    let hand = st["players"][seat]["hand"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let phase = game.phase().to_string();
-    let defender = st["defense"]["defenderId"].as_str().unwrap_or("").to_string();
-    let targets_json = |ts: Vec<PlayTarget>| -> Value { Value::Array(ts.iter().map(|t| serde_json::from_str(&t.to_json().to_json_string()).unwrap_or(Value::Null)).collect()) };
+    let defender = st["defense"]["defenderId"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let targets_json = |ts: Vec<PlayTarget>| -> Value {
+        Value::Array(
+            ts.iter()
+                .map(|t| serde_json::from_str(&t.to_json().to_json_string()).unwrap_or(Value::Null))
+                .collect(),
+        )
+    };
     let out: Vec<Value> = hand
         .iter()
         .filter_map(|c| c["cardId"].as_str().map(|s| s.to_string()))
         .map(|card_id| {
             let (mut v, targets) = if phase == "defend" {
                 if defender == seat {
-                    (action_to_value(game.can_defend(&card_id, None)), targets_json(game.get_defense_targets(&card_id)))
+                    (
+                        action_to_value(game.can_defend(&card_id, None)),
+                        targets_json(game.get_defense_targets(&card_id)),
+                    )
                 } else {
-                    (json!({ "ok": false, "reason": "相手が防御を選んでいます" }), json!([]))
+                    (
+                        json!({ "ok": false, "reason": "相手が防御を選んでいます" }),
+                        json!([]),
+                    )
                 }
             } else if phase == "main" && game.current_player_id() == seat {
-                (action_to_value(game.can_play_card(&card_id, None)), targets_json(game.get_targets(&card_id)))
+                (
+                    action_to_value(game.can_play_card(&card_id, None)),
+                    targets_json(game.get_targets(&card_id)),
+                )
             } else if phase == "gameOver" {
-                (json!({ "ok": false, "reason": "試合は終わりました" }), json!([]))
+                (
+                    json!({ "ok": false, "reason": "試合は終わりました" }),
+                    json!([]),
+                )
             } else {
-                (json!({ "ok": false, "reason": "あなたの番ではありません" }), json!([]))
+                (
+                    json!({ "ok": false, "reason": "あなたの番ではありません" }),
+                    json!([]),
+                )
             };
             // コアは「対象を選んでください」を ok:false で返すが、出せるカードなので約束（CLAUDE.md の canPlayCard）どおり
             // { ok: true, needsTarget: true } にそろえる
@@ -202,6 +229,8 @@ pub struct Room {
     pub ring: VecDeque<SequencedMsg>,
     pub tx: broadcast::Sender<SequencedMsg>,
     pub ai_rng: Mulberry32,
+    /// CPU の強さ（"easy" / "normal" / "hard"。CpuStrategy::from_level で戦い方に直す）
+    pub cpu_level: String,
     pub ranked: Option<RankedMeta>,
     /// 最後に操作があった時刻（ミリ秒。ランクマッチの放置の判定に使う）
     pub last_action_at: i64,
@@ -226,6 +255,7 @@ impl Room {
             ring: VecDeque::with_capacity(RING_CAP),
             tx,
             ai_rng: Mulberry32::new(777 ^ seq),
+            cpu_level: "hard".into(),
             ranked: None,
             last_action_at: 0,
             users: HashMap::new(),
@@ -242,7 +272,14 @@ impl Room {
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
-        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None, upgrades: None });
+        let _ = self.tx.send(SequencedMsg {
+            seq: self.seq,
+            kind: "sync".into(),
+            event: None,
+            state: None,
+            playable: None,
+            upgrades: None,
+        });
     }
 
     /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
@@ -252,7 +289,9 @@ impl Room {
                 break;
             }
             // 攻撃を受けて防御を選ぶのが CPU なら、その CPU を動かす（CPU は防御しないで受ける）
-            let defender = state_to_value(&self.game.get_state(None))["defense"]["defenderId"].as_str().map(|s| s.to_string());
+            let defender = state_to_value(&self.game.get_state(None))["defense"]["defenderId"]
+                .as_str()
+                .map(|s| s.to_string());
             let cur = match defender {
                 Some(d) if self.game.phase() == "defend" => d,
                 _ => self.game.current_player_id().to_string(),
@@ -261,7 +300,12 @@ impl Room {
                 break;
             }
             let mut rng = self.ai_rng.clone();
-            run_cpu_turn(&mut self.game, &cur, CpuStrategy::Smart, &mut rng);
+            run_cpu_turn(
+                &mut self.game,
+                &cur,
+                CpuStrategy::from_level(&self.cpu_level),
+                &mut rng,
+            );
             self.ai_rng = rng;
             let evs = self.game.drain_events();
             self.push_events(evs);
@@ -291,10 +335,14 @@ impl Room {
 
     /// 席の WebSocket が切れた。1 → 0 になったら、全員に `seatConnection`（connected: false）を流す
     pub fn seat_disconnected(&mut self, seat: &str) {
-        let Some(n) = self.connections.get_mut(seat) else { return };
+        let Some(n) = self.connections.get_mut(seat) else {
+            return;
+        };
         *n = n.saturating_sub(1);
         if *n == 0 {
-            self.push_raw(json!({ "type": "seatConnection", "playerId": seat, "connected": false }));
+            self.push_raw(
+                json!({ "type": "seatConnection", "playerId": seat, "connected": false }),
+            );
         }
     }
 
@@ -302,7 +350,8 @@ impl Room {
     pub fn connection_snapshot(&self) -> Value {
         let mut m = serde_json::Map::new();
         for seat in self.seats.keys() {
-            let on = self.cpu_seats.contains(seat) || self.connections.get(seat).copied().unwrap_or(0) > 0;
+            let on = self.cpu_seats.contains(seat)
+                || self.connections.get(seat).copied().unwrap_or(0) > 0;
             m.insert(seat.clone(), json!(on));
         }
         Value::Object(m)
@@ -311,7 +360,14 @@ impl Room {
     /// ゲームのイベントではない知らせ（スタンプ・ランクの結果）を流す
     pub fn push_raw(&mut self, event: Value) {
         self.seq += 1;
-        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None, playable: None, upgrades: None };
+        let msg = SequencedMsg {
+            seq: self.seq,
+            kind: "event".into(),
+            event: Some(event),
+            state: None,
+            playable: None,
+            upgrades: None,
+        };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
         }
@@ -378,7 +434,11 @@ pub fn filter_event_for(ev: &Value, seat: &str) -> Option<Value> {
     }
     match ty {
         "cardDrawn" => {
-            let count = ev.get("cardIds").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            let count = ev
+                .get("cardIds")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
             if pid == seat {
                 let mut e = ev.clone();
                 e["count"] = json!(count);
@@ -387,7 +447,9 @@ pub fn filter_event_for(ev: &Value, seat: &str) -> Option<Value> {
                 Some(json!({ "type": "cardDrawn", "playerId": pid, "count": count }))
             }
         }
-        "mulliganDone" if pid != seat => Some(json!({ "type": "mulliganDone", "playerId": pid, "count": ev.get("count").cloned().unwrap_or(json!(0)) })),
+        "mulliganDone" if pid != seat => Some(
+            json!({ "type": "mulliganDone", "playerId": pid, "count": ev.get("count").cloned().unwrap_or(json!(0)) }),
+        ),
         "cardsFused" if pid != seat => Some(json!({ "type": "cardsFused", "playerId": pid })),
         _ => Some(ev.clone()),
     }
@@ -395,7 +457,10 @@ pub fn filter_event_for(ev: &Value, seat: &str) -> Option<Value> {
 
 fn filter_msg_for(msg: &SequencedMsg, seat: &str) -> Option<SequencedMsg> {
     match &msg.event {
-        Some(ev) => filter_event_for(ev, seat).map(|e| SequencedMsg { event: Some(e), ..msg.clone() }),
+        Some(ev) => filter_event_for(ev, seat).map(|e| SequencedMsg {
+            event: Some(e),
+            ..msg.clone()
+        }),
         None => Some(msg.clone()),
     }
 }
@@ -405,7 +470,9 @@ pub fn settle_ranked(state: &AppState, room: &mut Room) {
     if room.game.phase() != "gameOver" {
         return;
     }
-    let Some(meta) = room.ranked.as_ref() else { return };
+    let Some(meta) = room.ranked.as_ref() else {
+        return;
+    };
     if meta.applied.is_some() {
         return;
     }
@@ -450,11 +517,23 @@ pub fn load_config_from_dir(data_dir: &Path) -> Result<(GameConfig, Vec<ShopItem
     let mut shop_items = Vec::new();
     if let Some(map) = shop_val.get("items").and_then(|v| v.as_object()) {
         for (id, item) in map {
-            if item.get("rankReward").map(|v| !v.is_null()).unwrap_or(false) {
+            if item
+                .get("rankReward")
+                .map(|v| !v.is_null())
+                .unwrap_or(false)
+            {
                 continue;
             }
-            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(id).to_string();
-            let rarity = item.get("rarity").and_then(|v| v.as_str()).unwrap_or("common").to_string();
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(id)
+                .to_string();
+            let rarity = item
+                .get("rarity")
+                .and_then(|v| v.as_str())
+                .unwrap_or("common")
+                .to_string();
             // 値段が null の品は売り物でない（以前は 300 として買えてしまった）
             let price = match item.get("price") {
                 Some(Value::Null) => -1,
@@ -503,10 +582,18 @@ pub fn create_state_with_clock(
     {
         let write_txn = db.begin_write().map_err(|e| e.to_string())?;
         {
-            let _ = write_txn.open_table(PROFILES_TABLE).map_err(|e| e.to_string())?;
-            let _ = write_txn.open_table(ranked::ACCOUNTS_TABLE).map_err(|e| e.to_string())?;
-            let _ = write_txn.open_table(ranked::RANKED_TABLE).map_err(|e| e.to_string())?;
-            let _ = write_txn.open_table(ranked::TRANSFER_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(PROFILES_TABLE)
+                .map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(ranked::ACCOUNTS_TABLE)
+                .map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(ranked::RANKED_TABLE)
+                .map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(ranked::TRANSFER_TABLE)
+                .map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
     }
@@ -566,15 +653,27 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/friends/settings", post(friends::api_settings))
         .route("/api/friends/invite", post(friends::api_invite))
         .route("/api/friends/invites", post(friends::api_invites))
-        .route("/api/friends/inviteRespond", post(friends::api_invite_respond))
+        .route(
+            "/api/friends/inviteRespond",
+            post(friends::api_invite_respond),
+        )
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
         .route("/api/ranked/summary", post(ranked::api_ranked_summary))
-        .route("/api/ranked/leaderboard", get(ranked::api_ranked_leaderboard))
+        .route(
+            "/api/ranked/leaderboard",
+            get(ranked::api_ranked_leaderboard),
+        )
         .route("/api/ranked/claimIdle", post(ranked::api_ranked_claim_idle))
-        .route("/api/ranked/seasonRewards", post(ranked::api_ranked_season_rewards))
-        .route("/api/ranked/claimSeason", post(ranked::api_ranked_claim_season))
+        .route(
+            "/api/ranked/seasonRewards",
+            post(ranked::api_ranked_season_rewards),
+        )
+        .route(
+            "/api/ranked/claimSeason",
+            post(ranked::api_ranked_claim_season),
+        )
         .layer(CorsLayer::permissive())
         .with_state(state);
 
@@ -587,8 +686,14 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
             // dist にないものだけリポジトリから配る（/assets をリポジトリだけに割り当てると、画面の JS が 404 になる）
             // リポジトリ全体は配らない（.git やソースが見えてしまう）。/assets と /data だけ
             router = router
-                .nest_service("/assets", ServeDir::new(dist_dir.join("assets")).fallback(ServeDir::new(assets_dir)))
-                .nest_service("/data", ServeDir::new(dist_dir.join("data")).fallback(ServeDir::new(data_dir)))
+                .nest_service(
+                    "/assets",
+                    ServeDir::new(dist_dir.join("assets")).fallback(ServeDir::new(assets_dir)),
+                )
+                .nest_service(
+                    "/data",
+                    ServeDir::new(dist_dir.join("data")).fallback(ServeDir::new(data_dir)),
+                )
                 .fallback_service(ServeDir::new(dist_dir));
         } else {
             if data_dir.exists() {
@@ -609,8 +714,16 @@ async fn healthz(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 
 async fn readyz(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
-    let db_ok = state.db.lock().map(|db| db.begin_read().is_ok()).unwrap_or(false);
-    let status = if db_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    let db_ok = state
+        .db
+        .lock()
+        .map(|db| db.begin_read().is_ok())
+        .unwrap_or(false);
+    let status = if db_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
     (status, Json(json!({ "ok": db_ok })))
 }
 
@@ -628,12 +741,19 @@ struct JoinReq {
     name: Option<String>,
     #[serde(default)]
     cpu: Option<bool>,
+    /// CPU の強さ（cpu: true のときだけ使う）。"easy"（よわい＝守り優先）/ "normal"（ふつう＝攻め重視）/ "hard"（つよい）。
+    /// 省略すると "hard"（前からの動き。今の画面は送っていない）
+    #[serde(default)]
+    cpu_level: Option<String>,
     /// 省略できる。ゲストの本人確認（フレンドに「対戦中」と見せるため）。合わなければ、記録しないだけで入れる
     #[serde(default)]
     user_id: Option<String>,
     #[serde(default)]
     secret: Option<String>,
 }
+
+/// 部屋の CPU の強さ（CLAUDE.md「ひとりで遊ぶ」：よわい＝defensive・ふつう＝rush・つよい＝smart）
+pub const CPU_LEVELS: [&str; 3] = ["easy", "normal", "hard"];
 
 /// 操作がこれだけないと、対戦中とみなさない（放置された部屋がずっと「対戦中」にならないように）
 pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
@@ -657,16 +777,34 @@ pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     out
 }
 
-async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) -> impl IntoResponse {
+async fn api_join(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<JoinReq>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let pass = req.passphrase.trim().to_string();
     if pass.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "reason": "合言葉を入力してください" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "reason": "合言葉を入力してください" })),
+        );
+    }
+
+    let cpu_level = req.cpu_level.clone().unwrap_or_else(|| "hard".into());
+    if !CPU_LEVELS.contains(&cpu_level.as_str()) {
+        return (
+            StatusCode::OK,
+            Json(
+                json!({ "ok": false, "reason": "CPU の強さは easy / normal / hard のどれかにしてください" }),
+            ),
+        );
     }
 
     // 本人確認（任意）。部屋の鍵を持つ前に済ませる
     let joined_user = match (req.user_id.as_deref(), req.secret.as_deref()) {
-        (Some(u), Some(sec)) if !u.is_empty() => ranked::authenticate(&state, u, sec).ok().map(|a| a.user_id),
+        (Some(u), Some(sec)) if !u.is_empty() => {
+            ranked::authenticate(&state, u, sec).ok().map(|a| a.user_id)
+        }
         _ => None,
     };
 
@@ -674,11 +812,17 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
         let mut rooms = state.rooms.write().unwrap();
         if let Some(existing) = rooms.get(&pass) {
             if existing.lock().unwrap().ranked.is_some() {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "その合言葉は使えません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "その合言葉は使えません" })),
+                );
             }
             existing.clone()
         } else if pass.starts_with("ranked:") {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "その合言葉は使えません" })));
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "その合言葉は使えません" })),
+            );
         } else {
             let mut cfg = state.base_config.clone();
             let seq = state.next_token_seq.load(Ordering::Relaxed) as u32;
@@ -690,7 +834,12 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             }
             let game = match Game::new(cfg) {
                 Ok(g) => g,
-                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "reason": e })),
+                    )
+                }
             };
             let r = Arc::new(Mutex::new(Room::new(game, seq)));
             rooms.insert(pass.clone(), r.clone());
@@ -705,14 +854,21 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
         } else if !room.seats.contains_key("p2") {
             "p2".to_string()
         } else {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "部屋が満員です" })));
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "部屋が満員です" })),
+            );
         };
-        let pname = req.name.clone().unwrap_or_else(|| format!("プレイヤー{}", &seat_id[1..]));
+        let pname = req
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("プレイヤー{}", &seat_id[1..]));
         room.seats.insert(seat_id.clone(), pname);
 
         if req.cpu.unwrap_or(false) && !room.seats.contains_key("p2") {
             room.seats.insert("p2".into(), "CPU".into());
             room.cpu_seats.push("p2".into());
+            room.cpu_level = cpu_level.clone();
         }
 
         if let Some(u) = &joined_user {
@@ -738,7 +894,11 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
     state.next_token_seq.fetch_add(1, Ordering::Relaxed);
     // 席の鍵は推測できない値にする（連番だと、ほかの人の席で操作できてしまう）
     let token = format!("cf_tok_{}", util::random_hex(16));
-    state.tokens.write().unwrap().insert(token.clone(), (pass, seat_id.clone()));
+    state
+        .tokens
+        .write()
+        .unwrap()
+        .insert(token.clone(), (pass, seat_id.clone()));
 
     (
         StatusCode::OK,
@@ -771,26 +931,42 @@ fn parse_target_opt(v: Option<&Value>) -> Option<PlayTarget> {
     v.and_then(|x| PlayTarget::from_json_str(&x.to_string()))
 }
 
-async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionReq>) -> impl IntoResponse {
+async fn api_action(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ActionReq>,
+) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let Some((pass, seat_id)) = state.tokens.read().unwrap().get(&req.token).cloned() else {
-        return (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "reason": "部屋に入っていません" })));
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "reason": "部屋に入っていません" })),
+        );
     };
     let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "reason": "部屋が見つかりません" })));
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "reason": "部屋が見つかりません" })),
+        );
     };
 
     let mut room = room_arc.lock().unwrap();
     // 防御は、攻撃を受けている人だけが送れる
     if req.method == "defend" || req.method == "passDefense" {
         let st = state_to_value(&room.game.get_state(None));
-        if st["phase"] != "defend" || st["defense"]["defenderId"].as_str() != Some(seat_id.as_str()) {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "いまは防御できません" })));
+        if st["phase"] != "defend" || st["defense"]["defenderId"].as_str() != Some(seat_id.as_str())
+        {
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "いまは防御できません" })),
+            );
         }
     }
     // ランクマッチの部屋では、試合をやり直す操作は受けない
     if room.ranked.is_some() && req.method == "start" {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })),
+        );
     }
     let result = match req.method.as_str() {
         "start" => {
@@ -800,7 +976,10 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         "playCard" => {
             if room.game.current_player_id() != seat_id {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "あなたの番ではありません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "あなたの番ではありません" })),
+                );
             }
             let cid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
             let tgt = parse_target_opt(req.args.get(1));
@@ -825,7 +1004,10 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         "fuse" => {
             if room.game.current_player_id() != seat_id {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "あなたの番ではありません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "あなたの番ではありません" })),
+                );
             }
             let a = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
             let b = req.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
@@ -836,7 +1018,10 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         "buyUpgrade" => {
             if room.game.current_player_id() != seat_id {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "あなたの番ではありません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "あなたの番ではありません" })),
+                );
             }
             let uid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
             let r = room.game.buy_upgrade(uid);
@@ -846,9 +1031,16 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         "discard" => {
             if room.game.current_player_id() != seat_id {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "あなたの番ではありません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "あなたの番ではありません" })),
+                );
             }
-            let ids: Vec<String> = req.args.first().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let ids: Vec<String> = req
+                .args
+                .first()
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
             let r = room.game.discard(&ids);
             let evs = room.game.drain_events();
             room.push_events(evs);
@@ -856,7 +1048,10 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         }
         "endTurn" => {
             if room.game.current_player_id() != seat_id {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "あなたの番ではありません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "あなたの番ではありません" })),
+                );
             }
             let r = room.game.end_turn();
             let evs = room.game.drain_events();
@@ -873,13 +1068,24 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         // （CLAUDE.md の STEP 4 の rematch。CPU は押さない。ランクマッチは待合室で次の相手を探す）
         "rematch" => {
             if room.ranked.is_some() {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })),
+                );
             }
             if room.game.phase() != "gameOver" {
-                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "試合が終わってから押してください" })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": false, "reason": "試合が終わってから押してください" })),
+                );
             }
             room.rematch_votes.insert(seat_id.clone());
-            let humans: Vec<String> = room.seats.keys().filter(|s| !room.cpu_seats.contains(s)).cloned().collect();
+            let humans: Vec<String> = room
+                .seats
+                .keys()
+                .filter(|s| !room.cpu_seats.contains(s))
+                .cloned()
+                .collect();
             if humans.iter().all(|h| room.rematch_votes.contains(h)) {
                 let mut cfg = state.base_config.clone();
                 cfg.seed = gacha::random_seed() | 1;
@@ -910,13 +1116,31 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         "getState" => json!({ "ok": true }),
         // 文字のチャット（CLAUDE.md の「チャットとスタンプ」：制御文字は空白・前後を取って1〜40文字・0.6秒ごと）
         "chat" => {
-            let raw = req.args.first().map(|v| v.get("text").and_then(|t| t.as_str()).or_else(|| v.as_str()).unwrap_or("")).unwrap_or("");
-            let text: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+            let raw = req
+                .args
+                .first()
+                .map(|v| {
+                    v.get("text")
+                        .and_then(|t| t.as_str())
+                        .or_else(|| v.as_str())
+                        .unwrap_or("")
+                })
+                .unwrap_or("");
+            let text: String = raw
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_string();
             let n = text.chars().count();
             let now = (state.clock)();
             if n == 0 || n > 40 {
                 json!({ "ok": false, "reason": "1〜40文字で入れてください" })
-            } else if room.last_chat_at.get(&seat_id).is_some_and(|&t| now - t < 600) {
+            } else if room
+                .last_chat_at
+                .get(&seat_id)
+                .is_some_and(|&t| now - t < 600)
+            {
                 json!({ "ok": false, "reason": "少し待ってから送ってください" })
             } else {
                 room.last_chat_at.insert(seat_id.clone(), now);
@@ -925,7 +1149,14 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
             }
         }
         "stamp" => {
-            let sid: String = req.args.first().and_then(|v| v.as_str()).unwrap_or("hello").chars().take(32).collect();
+            let sid: String = req
+                .args
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("hello")
+                .chars()
+                .take(32)
+                .collect();
             room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
             json!({ "ok": true })
         }
@@ -943,7 +1174,12 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
     let playable = playable_for(&room.game, &seat_id);
     let upgrades = upgrades_for(&room.game, &seat_id);
-    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable, "upgrades": upgrades })))
+    (
+        StatusCode::OK,
+        Json(
+            json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable, "upgrades": upgrades }),
+        ),
+    )
 }
 
 #[derive(Deserialize)]
@@ -954,7 +1190,10 @@ struct StreamQuery {
     last_seq: u64,
 }
 
-async fn api_stream(State(state): State<Arc<AppState>>, Query(q): Query<StreamQuery>) -> impl IntoResponse {
+async fn api_stream(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<StreamQuery>,
+) -> impl IntoResponse {
     let Some((pass, seat_id)) = state.tokens.read().unwrap().get(&q.token).cloned() else {
         return (StatusCode::FORBIDDEN, "invalid token").into_response();
     };
@@ -964,12 +1203,19 @@ async fn api_stream(State(state): State<Arc<AppState>>, Query(q): Query<StreamQu
 
     let (init_view, mut rx) = {
         let room = room_arc.lock().unwrap();
-        (state_to_value(&room.game.get_state(Some(&seat_id))), room.tx.subscribe())
+        (
+            state_to_value(&room.game.get_state(Some(&seat_id))),
+            room.tx.subscribe(),
+        )
     };
 
     let stream = async_stream_sse(init_view, &mut rx, seat_id, room_arc);
     Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
         .into_response()
 }
 
@@ -981,24 +1227,26 @@ fn async_stream_sse(
 ) -> impl futures_util::Stream<Item = Result<SseEvent, std::convert::Infallible>> {
     let rx_owned = rx.resubscribe();
     let init_payload = json!({ "kind": "state", "state": init_view }).to_string();
-    futures_util::stream::once(async move {
-        Ok(SseEvent::default().data(init_payload))
-    })
-    .chain(futures_util::stream::unfold((rx_owned, seat_id, room_arc), |(mut r, seat, room)| async move {
-        loop {
-            let msg = match r.recv().await {
-                Ok(m) if m.kind == "sync" => snapshot_for(&room, &seat),
-                Ok(m) => match filter_msg_for(&m, &seat) {
-                    Some(f) => f,
-                    None => continue,
-                },
-                Err(broadcast::error::RecvError::Lagged(_)) => snapshot_for(&room, &seat),
-                Err(_) => return None,
-            };
-            let data = serde_json::to_string(&msg).unwrap_or_default();
-            return Some((Ok(SseEvent::default().data(data)), (r, seat, room)));
-        }
-    }))
+    futures_util::stream::once(async move { Ok(SseEvent::default().data(init_payload)) }).chain(
+        futures_util::stream::unfold(
+            (rx_owned, seat_id, room_arc),
+            |(mut r, seat, room)| async move {
+                loop {
+                    let msg = match r.recv().await {
+                        Ok(m) if m.kind == "sync" => snapshot_for(&room, &seat),
+                        Ok(m) => match filter_msg_for(&m, &seat) {
+                            Some(f) => f,
+                            None => continue,
+                        },
+                        Err(broadcast::error::RecvError::Lagged(_)) => snapshot_for(&room, &seat),
+                        Err(_) => return None,
+                    };
+                    let data = serde_json::to_string(&msg).unwrap_or_default();
+                    return Some((Ok(SseEvent::default().data(data)), (r, seat, room)));
+                }
+            },
+        ),
+    )
 }
 
 async fn api_ws(
@@ -1034,12 +1282,21 @@ impl Drop for SeatGuard {
     }
 }
 
-async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: String, last_seq: u64) {
+async fn handle_ws(
+    mut socket: WebSocket,
+    room_arc: Arc<Mutex<Room>>,
+    seat_id: String,
+    last_seq: u64,
+) {
     let (missed, snapshot_msg, mut rx) = {
         let room = room_arc.lock().unwrap();
         let oldest_seq = room.ring.front().map(|m| m.seq).unwrap_or(room.seq + 1);
         let missed: Vec<SequencedMsg> = if last_seq > 0 && last_seq + 1 >= oldest_seq {
-            room.ring.iter().filter(|m| m.seq > last_seq).filter_map(|m| filter_msg_for(m, &seat_id)).collect()
+            room.ring
+                .iter()
+                .filter(|m| m.seq > last_seq)
+                .filter_map(|m| filter_msg_for(m, &seat_id))
+                .collect()
         } else {
             Vec::new()
         };
@@ -1059,7 +1316,10 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
             upgrades: None,
         }
     };
-    let _guard = SeatGuard { room: room_arc.clone(), seat: seat_id.clone() };
+    let _guard = SeatGuard {
+        room: room_arc.clone(),
+        seat: seat_id.clone(),
+    };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）
     for m in missed {
@@ -1126,25 +1386,38 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
 
 pub(crate) fn load_profile(db: &Database, user_id: &str) -> EconomyProfile {
     let Ok(read_txn) = db.begin_read() else {
-        return EconomyProfile { user_id: user_id.into(), ..Default::default() };
+        return EconomyProfile {
+            user_id: user_id.into(),
+            ..Default::default()
+        };
     };
     let Ok(table) = read_txn.open_table(PROFILES_TABLE) else {
-        return EconomyProfile { user_id: user_id.into(), ..Default::default() };
+        return EconomyProfile {
+            user_id: user_id.into(),
+            ..Default::default()
+        };
     };
     if let Ok(Some(val)) = table.get(user_id) {
         if let Ok(p) = serde_json::from_str::<EconomyProfile>(val.value()) {
             return p;
         }
     }
-    EconomyProfile { user_id: user_id.into(), ..Default::default() }
+    EconomyProfile {
+        user_id: user_id.into(),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn save_profile(db: &Database, profile: &EconomyProfile) -> Result<(), String> {
     let write_txn = db.begin_write().map_err(|e| e.to_string())?;
     {
-        let mut table = write_txn.open_table(PROFILES_TABLE).map_err(|e| e.to_string())?;
+        let mut table = write_txn
+            .open_table(PROFILES_TABLE)
+            .map_err(|e| e.to_string())?;
         let json_str = serde_json::to_string(profile).map_err(|e| e.to_string())?;
-        table.insert(profile.user_id.as_str(), json_str.as_str()).map_err(|e| e.to_string())?;
+        table
+            .insert(profile.user_id.as_str(), json_str.as_str())
+            .map_err(|e| e.to_string())?;
     }
     write_txn.commit().map_err(|e| e.to_string())?;
     Ok(())
@@ -1159,14 +1432,20 @@ struct EconomyAuth {
     secret: String,
 }
 
-async fn api_economy_profile(State(state): State<Arc<AppState>>, Json(req): Json<EconomyAuth>) -> impl IntoResponse {
+async fn api_economy_profile(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<EconomyAuth>,
+) -> impl IntoResponse {
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
         Err(e) => return e,
     };
     let db = state.db.lock().unwrap();
     let prof = load_profile(&db, &acc.user_id);
-    (StatusCode::OK, Json(json!({ "ok": true, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })),
+    )
 }
 
 #[derive(Deserialize)]
@@ -1177,7 +1456,10 @@ struct GachaReq {
     count: u32,
 }
 
-async fn api_economy_gacha(State(state): State<Arc<AppState>>, Json(req): Json<GachaReq>) -> impl IntoResponse {
+async fn api_economy_gacha(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<GachaReq>,
+) -> impl IntoResponse {
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
         Err(e) => return e,
@@ -1189,27 +1471,50 @@ async fn api_economy_gacha(State(state): State<Arc<AppState>>, Json(req): Json<G
     let mut rng = Mulberry32::new(gacha::random_seed() ^ prof.gacha_rolls.wrapping_mul(2654435761));
     let results = match gacha_pull(&state, &mut prof, count, &mut rng) {
         Ok(r) => r,
-        Err(reason) => return (StatusCode::OK, Json(json!({ "ok": false, "reason": reason }))),
+        Err(reason) => {
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": reason })),
+            )
+        }
     };
     if let Err(e) = save_profile(&db, &prof) {
         eprintln!("save_profile failed: {e}");
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "保存に失敗しました" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "保存に失敗しました" })),
+        );
     }
-    (StatusCode::OK, Json(json!({ "ok": true, "results": results, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+    (
+        StatusCode::OK,
+        Json(
+            json!({ "ok": true, "results": results, "wallet": wallet::wallet_value(&state, &prof), "profile": prof }),
+        ),
+    )
 }
 
 /// ガチャ1回ぶんの処理（プロフィールを書きかえるだけ。保存は呼ぶ側）。
 /// 景品がなければ、コインを減らす前に断る
-pub(crate) fn gacha_pull(state: &AppState, prof: &mut EconomyProfile, count: u32, rng: &mut Mulberry32) -> Result<Vec<Value>, String> {
+pub(crate) fn gacha_pull(
+    state: &AppState,
+    prof: &mut EconomyProfile,
+    count: u32,
+    rng: &mut Mulberry32,
+) -> Result<Vec<Value>, String> {
     if state.shop_items.is_empty() {
         return Err("ガチャの景品がありません".into());
     }
-    let cost = if count == 10 { state.gacha.cost_ten } else { state.gacha.cost_single };
+    let cost = if count == 10 {
+        state.gacha.cost_ten
+    } else {
+        state.gacha.cost_single
+    };
     if prof.coins < cost {
         return Err("コインが足りません".into());
     }
     prof.coins -= cost;
-    let (picks, pity) = gacha::roll_many(&state.gacha, &state.shop_items, rng, prof.pity_count, count);
+    let (picks, pity) =
+        gacha::roll_many(&state.gacha, &state.shop_items, rng, prof.pity_count, count);
     prof.pity_count = pity;
     let mut results = Vec::new();
     for picked in picks {
@@ -1218,9 +1523,15 @@ pub(crate) fn gacha_pull(state: &AppState, prof: &mut EconomyProfile, count: u32
         if is_new {
             prof.owned_skins.push(picked.0.clone());
         } else {
-            prof.points += state.gacha.duplicate_points.get(&picked.2).copied().unwrap_or(0);
+            prof.points += state
+                .gacha
+                .duplicate_points
+                .get(&picked.2)
+                .copied()
+                .unwrap_or(0);
         }
-        results.push(json!({ "id": picked.0, "name": picked.1, "rarity": picked.2, "isNew": is_new }));
+        results
+            .push(json!({ "id": picked.0, "name": picked.1, "rarity": picked.2, "isNew": is_new }));
     }
     Ok(results)
 }
@@ -1235,7 +1546,10 @@ struct BuyReq {
     use_points: bool,
 }
 
-async fn api_economy_buy(State(state): State<Arc<AppState>>, Json(req): Json<BuyReq>) -> impl IntoResponse {
+async fn api_economy_buy(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<BuyReq>,
+) -> impl IntoResponse {
     let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
         Ok(a) => a,
         Err(e) => return e,
@@ -1243,36 +1557,61 @@ async fn api_economy_buy(State(state): State<Arc<AppState>>, Json(req): Json<Buy
     let db = state.db.lock().unwrap();
     let mut prof = load_profile(&db, &acc.user_id);
     if prof.owned_skins.contains(&req.item_id) {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "すでに所持しています" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "すでに所持しています" })),
+        );
     }
-    let Some((_, _, rarity, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id) else {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "商品が見つかりません" })));
+    let Some((_, _, rarity, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id)
+    else {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "商品が見つかりません" })),
+        );
     };
     // コインで買えるのは値段のある品だけ。ポイントの交換は、ガチャの景品（ランク報酬以外の全品）を
     // gacha.json の exchangeCost（レアリティごと）で（docs/accounts.md の「交換」）
     if !req.use_points && *base_price < 0 {
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品はショップでは買えません" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "この品はショップでは買えません" })),
+        );
     }
     if req.use_points {
         let Some(&pt_price) = state.gacha.exchange_cost.get(rarity.as_str()) else {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品は交換できません" })));
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "この品は交換できません" })),
+            );
         };
         if prof.points < pt_price {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ポイントが足りません" })));
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "ポイントが足りません" })),
+            );
         }
         prof.points -= pt_price;
     } else {
         if prof.coins < *base_price {
-            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "コインが足りません" })));
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "コインが足りません" })),
+            );
         }
         prof.coins -= *base_price;
     }
     prof.owned_skins.push(req.item_id);
     if let Err(e) = save_profile(&db, &prof) {
         eprintln!("save_profile failed: {e}");
-        return (StatusCode::OK, Json(json!({ "ok": false, "reason": "保存に失敗しました" })));
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": false, "reason": "保存に失敗しました" })),
+        );
     }
-    (StatusCode::OK, Json(json!({ "ok": true, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "wallet": wallet::wallet_value(&state, &prof), "profile": prof })),
+    )
 }
 
 #[cfg(test)]
@@ -1280,8 +1619,14 @@ mod gacha_state_tests {
     use super::*;
 
     fn state(name: &str) -> (Arc<AppState>, PathBuf) {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
-        let db = std::env::temp_dir().join(format!("cf_gacha_unit_{name}_{}.redb", std::process::id()));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let db =
+            std::env::temp_dir().join(format!("cf_gacha_unit_{name}_{}.redb", std::process::id()));
         let _ = fs::remove_file(&db);
         (create_state(&root.join("data"), &db).unwrap(), db)
     }
@@ -1289,7 +1634,12 @@ mod gacha_state_tests {
     #[test]
     fn pity_39_gives_epic_and_resets_and_persists_across_requests() {
         let (st, dbp) = state("pity");
-        let mut prof = EconomyProfile { user_id: "u1".into(), pity_count: 39, coins: 1000, ..Default::default() };
+        let mut prof = EconomyProfile {
+            user_id: "u1".into(),
+            pity_count: 39,
+            coins: 1000,
+            ..Default::default()
+        };
         let mut rng = Mulberry32::new(9);
         let r = gacha_pull(&st, &mut prof, 1, &mut rng).unwrap();
         assert!(["epic", "legendary"].contains(&r[0]["rarity"].as_str().unwrap()));
@@ -1317,10 +1667,19 @@ mod gacha_state_tests {
         let (st, dbp) = state("dup");
         // 全景品を持っている → 引いたものはすべて重複
         let owned: Vec<String> = st.shop_items.iter().map(|i| i.0.clone()).collect();
-        let mut prof = EconomyProfile { user_id: "u2".into(), coins: 5000, owned_skins: owned, points: 0, ..Default::default() };
+        let mut prof = EconomyProfile {
+            user_id: "u2".into(),
+            coins: 5000,
+            owned_skins: owned,
+            points: 0,
+            ..Default::default()
+        };
         let mut rng = Mulberry32::new(5);
         let r = gacha_pull(&st, &mut prof, 10, &mut rng).unwrap();
-        let want: i32 = r.iter().map(|x| st.gacha.duplicate_points[x["rarity"].as_str().unwrap()]).sum();
+        let want: i32 = r
+            .iter()
+            .map(|x| st.gacha.duplicate_points[x["rarity"].as_str().unwrap()])
+            .sum();
         assert!(r.iter().all(|x| x["isNew"] == false));
         assert_eq!(prof.points, want);
         drop(st);
@@ -1331,7 +1690,11 @@ mod gacha_state_tests {
     fn empty_shop_is_refused_without_charging() {
         let (mut st, dbp) = state("empty");
         Arc::get_mut(&mut st).unwrap().shop_items.clear();
-        let mut prof = EconomyProfile { user_id: "u3".into(), coins: 1000, ..Default::default() };
+        let mut prof = EconomyProfile {
+            user_id: "u3".into(),
+            coins: 1000,
+            ..Default::default()
+        };
         let mut rng = Mulberry32::new(1);
         let e = gacha_pull(&st, &mut prof, 1, &mut rng).unwrap_err();
         assert_eq!(e, "ガチャの景品がありません");
@@ -1342,7 +1705,12 @@ mod gacha_state_tests {
 
     #[test]
     fn broken_gacha_json_stops_startup() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
         let tmp = std::env::temp_dir().join(format!("cf_gacha_data_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fn copy(a: &Path, b: &Path) {
@@ -1350,11 +1718,16 @@ mod gacha_state_tests {
             for e in fs::read_dir(a).unwrap() {
                 let e = e.unwrap();
                 let t = b.join(e.file_name());
-                if e.path().is_dir() { copy(&e.path(), &t) } else { fs::copy(e.path(), &t).unwrap(); }
+                if e.path().is_dir() {
+                    copy(&e.path(), &t)
+                } else {
+                    fs::copy(e.path(), &t).unwrap();
+                }
             }
         }
         copy(&root.join("data"), &tmp);
-        let db = std::env::temp_dir().join(format!("cf_gacha_unit_broken_{}.redb", std::process::id()));
+        let db =
+            std::env::temp_dir().join(format!("cf_gacha_unit_broken_{}.redb", std::process::id()));
         for body in ["{ broken", "{}"] {
             fs::write(tmp.join("gacha.json"), body).unwrap();
             let _ = fs::remove_file(&db);
@@ -1369,7 +1742,13 @@ mod gacha_state_tests {
 
     async fn body_json(r: impl IntoResponse) -> Value {
         use http_body_util::BodyExt;
-        let bytes = r.into_response().into_body().collect().await.unwrap().to_bytes();
+        let bytes = r
+            .into_response()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -1377,11 +1756,31 @@ mod gacha_state_tests {
     #[tokio::test]
     async fn points_exchange_uses_exchange_cost_by_rarity() {
         let (st, dbp) = state("exchange");
-        let g = body_json(ranked::api_account_guest(State(st.clone()), Json(serde_json::from_value(json!({ "name": "X" })).unwrap())).await).await;
-        let (uid, secret) = (g["userId"].as_str().unwrap().to_string(), g["secret"].as_str().unwrap().to_string());
+        let g = body_json(
+            ranked::api_account_guest(
+                State(st.clone()),
+                Json(serde_json::from_value(json!({ "name": "X" })).unwrap()),
+            )
+            .await,
+        )
+        .await;
+        let (uid, secret) = (
+            g["userId"].as_str().unwrap().to_string(),
+            g["secret"].as_str().unwrap().to_string(),
+        );
         // ガチャ限定（値段なし）のレジェンドと、値段のあるコモン
-        let gacha_only = st.shop_items.iter().find(|i| i.3 < 0 && i.2 == "legendary").cloned().expect("値段のないレジェンド");
-        let priced = st.shop_items.iter().find(|i| i.3 >= 0 && i.2 == "common").cloned().expect("値段のあるコモン");
+        let gacha_only = st
+            .shop_items
+            .iter()
+            .find(|i| i.3 < 0 && i.2 == "legendary")
+            .cloned()
+            .expect("値段のないレジェンド");
+        let priced = st
+            .shop_items
+            .iter()
+            .find(|i| i.3 >= 0 && i.2 == "common")
+            .cloned()
+            .expect("値段のあるコモン");
         {
             let db = st.db.lock().unwrap();
             let mut prof = load_profile(&db, &uid);
@@ -1389,17 +1788,30 @@ mod gacha_state_tests {
             save_profile(&db, &prof).unwrap();
         }
         let buy = |item: &str, use_points: bool| {
-            serde_json::from_value::<BuyReq>(json!({ "userId": uid, "secret": secret, "itemId": item, "usePoints": use_points })).unwrap()
+            serde_json::from_value::<BuyReq>(
+                json!({ "userId": uid, "secret": secret, "itemId": item, "usePoints": use_points }),
+            )
+            .unwrap()
         };
-        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, false))).await).await;
+        let r =
+            body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, false))).await)
+                .await;
         assert_eq!(r["reason"], "この品はショップでは買えません");
-        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, true))).await).await;
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, true))).await)
+            .await;
         assert_eq!(r["ok"], true, "{r}");
-        assert_eq!(r["wallet"]["points"], 820 - st.gacha.exchange_cost["legendary"]);
+        assert_eq!(
+            r["wallet"]["points"],
+            820 - st.gacha.exchange_cost["legendary"]
+        );
         let left = 820 - st.gacha.exchange_cost["legendary"];
-        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&priced.0, true))).await).await;
+        let r =
+            body_json(api_economy_buy(State(st.clone()), Json(buy(&priced.0, true))).await).await;
         assert_eq!(r["ok"], true, "{r}");
-        assert_eq!(r["wallet"]["points"], left - st.gacha.exchange_cost["common"]);
+        assert_eq!(
+            r["wallet"]["points"],
+            left - st.gacha.exchange_cost["common"]
+        );
         drop(st);
         let _ = fs::remove_file(dbp);
     }
@@ -1411,8 +1823,22 @@ mod gacha_state_tests {
         let (st, dbp) = state("cpudef");
         let mut cfg = st.base_config.clone();
         let decks = cfg.decks.get_or_insert_with(Default::default);
-        decks.insert("allFire".into(), DeckDef { name: "f".into(), cards: [("fireball".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
-        decks.insert("allReflect".into(), DeckDef { name: "r".into(), cards: [("reflect".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
+        decks.insert(
+            "allFire".into(),
+            DeckDef {
+                name: "f".into(),
+                cards: [("fireball".to_string(), 20u32)].into_iter().collect(),
+                cost_deck: false,
+            },
+        );
+        decks.insert(
+            "allReflect".into(),
+            DeckDef {
+                name: "r".into(),
+                cards: [("reflect".to_string(), 20u32)].into_iter().collect(),
+                cost_deck: false,
+            },
+        );
         cfg.rules.deck_mode = "own".into();
         cfg.rules.defense_reaction = true;
         if let Some(setup) = cfg.setup.as_mut() {
@@ -1425,14 +1851,26 @@ mod gacha_state_tests {
         room.cpu_seats.push("p2".into());
         let evs = room.game.start();
         room.push_events(evs);
-        let hand = state_to_value(&room.game.get_state(Some("p1")))["players"]["p1"]["hand"][0]["cardId"].as_str().unwrap().to_string();
-        let target = PlayTarget { player_id: Some("p2".into()), road_id: None, soldier_id: None, monster_id: None };
+        let hand = state_to_value(&room.game.get_state(Some("p1")))["players"]["p1"]["hand"][0]
+            ["cardId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let target = PlayTarget {
+            player_id: Some("p2".into()),
+            road_id: None,
+            soldier_id: None,
+            monster_id: None,
+        };
         assert!(room.game.play_card(&hand, Some(&target)).ok);
         assert_eq!(room.game.phase(), "defend", "p2 も防御を聞かれる");
         room.run_cpus();
-        assert_ne!(room.game.phase(), "defend", "CPU が防御を選んで、止まらない");
+        assert_ne!(
+            room.game.phase(),
+            "defend",
+            "CPU が防御を選んで、止まらない"
+        );
         drop(st);
         let _ = fs::remove_file(dbp);
     }
 }
-

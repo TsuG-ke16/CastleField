@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use castlefield_core::ai::{run_cpu_turn, CpuStrategy};
+use castlefield_core::ai::{run_cpu_turn, sim_step, CpuStrategy};
 use castlefield_core::data::GameConfig;
 use castlefield_core::events::events_to_json_string;
 use castlefield_core::game::Game;
@@ -449,6 +449,33 @@ pub unsafe extern "C" fn cf_run_cpu_turn(
     with_game_mut(handle, |g| {
         let strat = CpuStrategy::from_level(&lv);
         run_cpu_turn(&mut g.inner, &pid, strat, &mut g.cpu_rng);
+        obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
+    })
+}
+
+/// CPU の乱数の種を決め直す（JS と1手ずつ比べるテストで、JS の aiRng と同じ種にそろえる）
+#[no_mangle]
+pub extern "C" fn cf_set_cpu_seed(handle: i32, seed: u32) -> i32 {
+    with_game_mut(handle, |g| {
+        g.cpu_rng = Mulberry32::new(seed);
+        obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
+    })
+}
+
+/// シミュレーションの1歩（JS の tests/sim/sim.js のループの中身）。strategies は {"p1":"smart","p2":"random"} の形
+#[no_mangle]
+pub unsafe extern "C" fn cf_sim_step(handle: i32, st_ptr: *const u8, st_len: usize) -> i32 {
+    let Ok(raw) = (unsafe { read_str(st_ptr, st_len) }) else {
+        return -1;
+    };
+    let Ok(v) = castlefield_core::json::parse_json(&raw) else {
+        return -1;
+    };
+    with_game_mut(handle, |g| {
+        let of = |pid: &str| {
+            CpuStrategy::from_level(v.get(pid).and_then(|x| x.as_str()).unwrap_or("smart"))
+        };
+        sim_step(&mut g.inner, &mut g.cpu_rng, &of);
         obj(vec![("ok", JsonValue::Bool(true))]).to_json_string()
     })
 }
