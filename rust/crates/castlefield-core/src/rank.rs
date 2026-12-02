@@ -79,15 +79,31 @@ impl RankConfig {
         let pl = v.get("pairLimit");
         let g = |o: Option<&JsonValue>, k: &str, d: f64| num(o.and_then(|x| x.get(k)), d);
         let mut tiers = Vec::new();
-        for t in v.get("tiers").and_then(|x| x.as_array()).ok_or("ranks.json: tiers がありません")? {
-            let id = t.get("id").and_then(|x| x.as_str()).ok_or("ranks.json: tier の id がありません")?.to_string();
+        for t in v
+            .get("tiers")
+            .and_then(|x| x.as_array())
+            .ok_or("ranks.json: tiers がありません")?
+        {
+            let id = t
+                .get("id")
+                .and_then(|x| x.as_str())
+                .ok_or("ranks.json: tier の id がありません")?
+                .to_string();
             tiers.push(Tier {
-                name: t.get("name").and_then(|x| x.as_str()).unwrap_or(&id).to_string(),
+                name: t
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(&id)
+                    .to_string(),
                 start: num(t.get("start"), 0.0) as i32,
                 divisions: num(t.get("divisions"), 0.0) as u32,
                 division_rp: num(t.get("divisionRp"), 100.0) as i32,
                 top_n: t.get("topN").and_then(|x| x.as_u32()),
-                color: t.get("color").and_then(|x| x.as_str()).unwrap_or("#888888").to_string(),
+                color: t
+                    .get("color")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("#888888")
+                    .to_string(),
                 id,
             });
         }
@@ -130,7 +146,13 @@ impl RankConfig {
 /// "2026-11-01T00:00:00Z" の形（UTC）だけを読む。
 pub fn parse_utc_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
-    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    if b.len() < 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let n = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
@@ -152,8 +174,12 @@ pub fn parse_utc_ms(s: &str) -> Option<i64> {
 
 impl SeasonConfig {
     pub fn from_json(v: &JsonValue) -> Result<SeasonConfig, String> {
-        let epoch = v.get("epoch").and_then(|x| x.as_str()).ok_or("seasons.json: epoch がありません")?;
-        let epoch_ms = parse_utc_ms(epoch).ok_or("seasons.json: epoch は 2026-11-01T00:00:00Z の形で書いてください")?;
+        let epoch = v
+            .get("epoch")
+            .and_then(|x| x.as_str())
+            .ok_or("seasons.json: epoch がありません")?;
+        let epoch_ms = parse_utc_ms(epoch)
+            .ok_or("seasons.json: epoch は 2026-11-01T00:00:00Z の形で書いてください")?;
         let length_days = num(v.get("lengthDays"), 56.0) as i64;
         if length_days <= 0 {
             return Err("seasons.json: lengthDays は1以上にしてください".into());
@@ -171,7 +197,11 @@ impl SeasonConfig {
     pub fn season_at(&self, t_ms: i64) -> (u32, i64, i64) {
         let len = self.length_days * DAY_MS;
         let id = ((t_ms - self.epoch_ms).div_euclid(len) + 1).max(1);
-        (id as u32, self.epoch_ms + (id - 1) * len, self.epoch_ms + id * len)
+        (
+            id as u32,
+            self.epoch_ms + (id - 1) * len,
+            self.epoch_ms + id * len,
+        )
     }
 }
 
@@ -208,18 +238,34 @@ impl DisplayRank {
     }
 
     pub fn to_json(&self) -> JsonValue {
-        let oi = |v: Option<i32>| v.map(|x| JsonValue::Number(x as f64)).unwrap_or(JsonValue::Null);
+        let oi = |v: Option<i32>| {
+            v.map(|x| JsonValue::Number(x as f64))
+                .unwrap_or(JsonValue::Null)
+        };
         obj(vec![
             ("tierId", JsonValue::String(self.tier_id.clone())),
             ("name", JsonValue::String(self.name.clone())),
-            ("division", self.division.map(|x| JsonValue::Number(x as f64)).unwrap_or(JsonValue::Null)),
-            ("divisionLabel", JsonValue::String(self.division_label.clone())),
+            (
+                "division",
+                self.division
+                    .map(|x| JsonValue::Number(x as f64))
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "divisionLabel",
+                JsonValue::String(self.division_label.clone()),
+            ),
             ("rp", JsonValue::Number(self.rp as f64)),
             ("rpIntoDivision", oi(self.rp_into_division)),
             ("rpForNext", oi(self.rp_for_next)),
             ("color", JsonValue::String(self.color.clone())),
             ("tierIndex", JsonValue::Number(self.tier_index as f64)),
-            ("position", self.position.map(|x| JsonValue::Number(x as f64)).unwrap_or(JsonValue::Null)),
+            (
+                "position",
+                self.position
+                    .map(|x| JsonValue::Number(x as f64))
+                    .unwrap_or(JsonValue::Null),
+            ),
         ])
     }
 }
@@ -236,19 +282,39 @@ pub struct RankChange {
 
 impl RankConfig {
     pub fn rp_from_mmr(&self, mmr: i32) -> i32 {
-        clamp(js_round((mmr as f64 - self.rp_from_mmr_base) * self.rp_from_mmr_per), 0, self.rp_from_mmr_max)
+        clamp(
+            js_round((mmr as f64 - self.rp_from_mmr_base) * self.rp_from_mmr_per),
+            0,
+            self.rp_from_mmr_max,
+        )
     }
 
     /// 新しいシーズンの成績。前のシーズンの成績があれば、MMR を初期値に近づけて引き継ぐ（ソフトリセット）
-    pub fn new_entry(&self, seasons: &SeasonConfig, season: u32, prev: Option<&RankEntry>) -> RankEntry {
+    pub fn new_entry(
+        &self,
+        seasons: &SeasonConfig,
+        season: u32,
+        prev: Option<&RankEntry>,
+    ) -> RankEntry {
         let (mmr, rp, placement) = match prev {
             Some(p) => {
-                let mmr = js_round(self.initial_mmr as f64 + (p.mmr - self.initial_mmr) as f64 * seasons.soft_reset_mmr_keep);
+                let mmr = js_round(
+                    self.initial_mmr as f64
+                        + (p.mmr - self.initial_mmr) as f64 * seasons.soft_reset_mmr_keep,
+                );
                 (mmr, self.rp_from_mmr(mmr), seasons.soft_reset_placement)
             }
             None => (self.initial_mmr, 0, self.placement_matches),
         };
-        RankEntry { season, mmr, rp, peak_rp: rp, matches: 0, wins: 0, placement_left: placement }
+        RankEntry {
+            season,
+            mmr,
+            rp,
+            peak_rp: rp,
+            matches: 0,
+            wins: 0,
+            placement_left: placement,
+        }
     }
 
     /// RP と（上位階級なら）順位から、表示するランク
@@ -262,9 +328,14 @@ impl RankConfig {
         }
         if let (Some(top), Some(pos)) = (tiers.iter().find(|t| t.divisions == 0), position) {
             if rp >= top.start {
-                let mut by_n: Vec<(usize, &Tier)> = tiers.iter().enumerate().filter(|(_, t)| t.divisions == 0).collect();
+                let mut by_n: Vec<(usize, &Tier)> = tiers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.divisions == 0)
+                    .collect();
                 by_n.sort_by_key(|(_, t)| t.top_n.unwrap_or(u32::MAX));
-                if let Some((i, hit)) = by_n.into_iter().find(|(_, t)| pos <= t.top_n.unwrap_or(0)) {
+                if let Some((i, hit)) = by_n.into_iter().find(|(_, t)| pos <= t.top_n.unwrap_or(0))
+                {
                     return DisplayRank {
                         tier_id: hit.id.clone(),
                         name: hit.name.clone(),
@@ -284,7 +355,10 @@ impl RankConfig {
         let width = t.division_rp;
         let d = clamp((rp - t.start).div_euclid(width), 0, t.divisions as i32 - 1);
         let into = rp - t.start - d * width;
-        let label = ["I", "II", "III", "IV", "V"].get(d as usize).copied().unwrap_or("V");
+        let label = ["I", "II", "III", "IV", "V"]
+            .get(d as usize)
+            .copied()
+            .unwrap_or("V");
         let last_idx = tiers.iter().rposition(|x| x.divisions > 0).unwrap_or(0);
         let last = idx == last_idx && d == t.divisions as i32 - 1;
         DisplayRank {
@@ -313,10 +387,20 @@ impl RankConfig {
     }
 
     /// 1試合の結果を反映する。`op_mmr` は試合前の相手の MMR。`pair_scale` は勝ったときだけ使う
-    pub fn apply_result(&self, me: &RankEntry, op_mmr: i32, won: bool, pair_scale: f64) -> RankChange {
+    pub fn apply_result(
+        &self,
+        me: &RankEntry,
+        op_mmr: i32,
+        won: bool,
+        pair_scale: f64,
+    ) -> RankChange {
         let expected = 1.0 / (1.0 + 10f64.powf((op_mmr - me.mmr) as f64 / self.elo_scale));
         let placing = me.placement_left > 0;
-        let k = if placing { self.elo_placement_k } else { self.elo_k };
+        let k = if placing {
+            self.elo_placement_k
+        } else {
+            self.elo_k
+        };
         let score = if won { 1.0 } else { 0.0 };
         let mmr = js_round(me.mmr as f64 + k * (score - expected)).max(100);
         let mut rp = me.rp;
@@ -329,10 +413,18 @@ impl RankConfig {
             }
         } else if won {
             scale = pair_scale;
-            let gain = clamp(js_round(self.rp_win * (0.5 + (1.0 - expected))), self.rp_min_gain, self.rp_max_gain);
+            let gain = clamp(
+                js_round(self.rp_win * (0.5 + (1.0 - expected))),
+                self.rp_min_gain,
+                self.rp_max_gain,
+            );
             rp += js_round(gain as f64 * scale);
         } else {
-            rp -= clamp(js_round(self.rp_loss * (0.5 + expected)), self.rp_min_loss, self.rp_max_loss);
+            rp -= clamp(
+                js_round(self.rp_loss * (0.5 + expected)),
+                self.rp_min_loss,
+                self.rp_max_loss,
+            );
         }
         rp = rp.max(0);
         RankChange {
@@ -355,7 +447,11 @@ impl RankConfig {
     /// 待ち始めて `waited_ms` たったときに許す MMR の差
     pub fn match_range(&self, waited_ms: i64) -> i32 {
         let c = &self.matchmaking;
-        let steps = if c.step_ms > 0 { (waited_ms.max(0) / c.step_ms) as i32 } else { 0 };
+        let steps = if c.step_ms > 0 {
+            (waited_ms.max(0) / c.step_ms) as i32
+        } else {
+            0
+        };
         c.max_range.min(c.base_range + steps * c.expand_per_step)
     }
 }
@@ -366,10 +462,12 @@ mod tests {
     use crate::json::parse_json;
 
     fn cfg() -> RankConfig {
-        RankConfig::from_json(&parse_json(include_str!("../../../../data/ranks.json")).unwrap()).unwrap()
+        RankConfig::from_json(&parse_json(include_str!("../../../../data/ranks.json")).unwrap())
+            .unwrap()
     }
     fn seasons() -> SeasonConfig {
-        SeasonConfig::from_json(&parse_json(include_str!("../../../../data/seasons.json")).unwrap()).unwrap()
+        SeasonConfig::from_json(&parse_json(include_str!("../../../../data/seasons.json")).unwrap())
+            .unwrap()
     }
 
     #[test]
@@ -383,7 +481,10 @@ mod tests {
     #[test]
     fn parses_epoch_and_seasons() {
         assert_eq!(parse_utc_ms("1970-01-02T00:00:00Z"), Some(DAY_MS));
-        assert_eq!(parse_utc_ms("2026-11-01T00:00:00Z"), Some(1_793_491_200_000));
+        assert_eq!(
+            parse_utc_ms("2026-11-01T00:00:00Z"),
+            Some(1_793_491_200_000)
+        );
         let s = seasons();
         assert_eq!(s.season_at(s.epoch_ms).0, 1);
         assert_eq!(s.season_at(s.epoch_ms + s.length_days * DAY_MS).0, 2);
@@ -394,11 +495,20 @@ mod tests {
     fn display_rank_divisions_and_top_tiers() {
         let c = cfg();
         let r = c.display_rank(0, None);
-        assert_eq!((r.tier_id.as_str(), r.division, r.division_label.as_str()), ("iron", Some(1), "Iron I"));
+        assert_eq!(
+            (r.tier_id.as_str(), r.division, r.division_label.as_str()),
+            ("iron", Some(1), "Iron I")
+        );
         let r = c.display_rank(450, None);
-        assert_eq!((r.tier_id.as_str(), r.division, r.rp_into_division), ("bronze", Some(2), Some(50)));
+        assert_eq!(
+            (r.tier_id.as_str(), r.division, r.rp_into_division),
+            ("bronze", Some(2), Some(50))
+        );
         let r = c.display_rank(1799, None);
-        assert_eq!((r.tier_id.as_str(), r.division, r.rp_for_next), ("diamond", Some(3), None));
+        assert_eq!(
+            (r.tier_id.as_str(), r.division, r.rp_for_next),
+            ("diamond", Some(3), None)
+        );
         // 1800 以上でも順位が無ければ Diamond III のまま
         assert_eq!(c.display_rank(2000, None).tier_id, "diamond");
         assert_eq!(c.display_rank(2000, Some(50)).tier_id, "champion");
@@ -427,7 +537,15 @@ mod tests {
     #[test]
     fn ranked_win_and_loss_rp_bounds() {
         let c = cfg();
-        let me = RankEntry { season: 1, mmr: 1000, rp: 500, peak_rp: 500, matches: 10, wins: 5, placement_left: 0 };
+        let me = RankEntry {
+            season: 1,
+            mmr: 1000,
+            rp: 500,
+            peak_rp: 500,
+            matches: 10,
+            wins: 5,
+            placement_left: 0,
+        };
         let w = c.apply_result(&me, 1000, true, 1.0);
         assert_eq!(w.entry.rp, 522); // 22 × (0.5 + 0.5)
         assert_eq!(w.entry.mmr, 1016);
@@ -440,7 +558,10 @@ mod tests {
         assert_eq!(c.apply_result(&me, 1000, true, 0.5).entry.rp, 511);
         assert_eq!(c.apply_result(&me, 1000, true, 0.0).entry.rp, 500);
         // RP は0未満にならない
-        let low = RankEntry { rp: 3, ..me.clone() };
+        let low = RankEntry {
+            rp: 3,
+            ..me.clone()
+        };
         assert_eq!(c.apply_result(&low, 1000, false, 1.0).entry.rp, 0);
         assert_eq!(c.pair_scale(2), 1.0);
         assert_eq!(c.pair_scale(3), 0.5);
@@ -451,7 +572,15 @@ mod tests {
     fn soft_reset_and_range() {
         let c = cfg();
         let s = seasons();
-        let prev = RankEntry { season: 1, mmr: 1400, rp: 900, peak_rp: 900, matches: 30, wins: 20, placement_left: 0 };
+        let prev = RankEntry {
+            season: 1,
+            mmr: 1400,
+            rp: 900,
+            peak_rp: 900,
+            matches: 30,
+            wins: 20,
+            placement_left: 0,
+        };
         let e = c.new_entry(&s, 2, Some(&prev));
         assert_eq!((e.mmr, e.rp, e.placement_left), (1200, 800, 2));
         assert_eq!(c.match_range(0), 100);

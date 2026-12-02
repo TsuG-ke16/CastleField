@@ -5,6 +5,12 @@ import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
+import { clearOnlineRoom, saveOnlineRoom } from '../engine/onlineResume';
+import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
+import { settleRematch, isWaitingMulligan } from '../engine/onlineRules';
+import { readDebugParams } from '../engine/debugMode';
+import { coinTossFirst } from '../engine/coinToss';
+import { BattleDebugPanel } from './BattleDebugPanel';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
@@ -121,13 +127,31 @@ export function BattleScreen() {
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
 
   const [matchSeed, setMatchSeed] = useState(() => Date.now());
+  // ?debug=1（城HP・手札・山札を変えられる）と ?seed=（山札の順番を固定）。CLAUDE.md の「調整のしかた」
+  const debugParams = useMemo(() => readDebugParams(typeof window === 'undefined' ? '' : window.location.search), []);
+  const engineSeed = debugParams.seed ?? matchSeed;
   const adapterRef = useRef<GameEngineAdapter | null>(null);
   const fxRef = useRef<BattleFxHandle | null>(null);
   const modeCardsRef = useRef<Record<string, CardDef> | null>(null);
+  /** 4陣営・クラシックのときの、そのモードの rules（コイントスの後攻の補正の表示に使う） */
+  const modeRulesRef = useRef<Record<string, unknown> | null>(null);
   const [modeCards, setModeCards] = useState<Record<string, CardDef> | null>(null);
   const [activeEngine, setActiveEngine] = useState<'rust-wasm' | 'js-legacy' | 'online' | 'factions' | 'classic'>(engineMode);
   const [onlineSeatId, setOnlineSeatId] = useState<'p1' | 'p2'>('p1');
   const [onlineStatus, setOnlineStatus] = useState<OnlineConnStatus | null>(null);
+  /** オンラインで、相手の接続が切れているか（サーバーの seatConnection） */
+  const [opponentAway, setOpponentAway] = useState(false);
+  /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
+  const [rematchPending, setRematchPending] = useState(false);
+  const [rematchVotes, setRematchVotes] = useState<string[]>([]);
+  /** 「もう1回」が断られた理由・相手が部屋を出たか */
+  const [rematchError, setRematchError] = useState<string | null>(null);
+  const [opponentLeft, setOpponentLeft] = useState(false);
+  /** 試合の始めのコイントスの知らせ（先攻・後攻） */
+  const [tossBanner, setTossBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
+  const tossShownForRef = useRef<unknown>(null);
+  const tossBannerRef = useRef(tossBanner);
+  tossBannerRef.current = tossBanner;
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [confirmedSide, setConfirmedSide] = useState<'p1' | 'p2'>('p1');
@@ -155,6 +179,10 @@ export function BattleScreen() {
   const [cutIn, setCutIn] = useState<{ id: number; name: string; typeKey: string; rarity: string } | null>(null);
   const [dicePop, setDicePop] = useState<{ id: number; text: string } | null>(null);
   const [turnBanner, setTurnBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
+  const turnBannerRef = useRef<{ id: number; mine: boolean; text: string } | null>(null);
+  turnBannerRef.current = turnBanner;
+  /** コイントスの帯のあいだにとっておいた、最初のターンの帯 */
+  const [pendingTurnBanner, setPendingTurnBanner] = useState<{ id: number; mine: boolean; text: string } | null>(null);
   const prevTurnKeyRef = useRef<string | null>(null);
   const [battleLog, setBattleLog] = useState<string[]>([]);
   const reducedRef = useRef(reducedMotion);
@@ -173,6 +201,12 @@ export function BattleScreen() {
   const viewerSideRef = useRef<'p1' | 'p2'>('p1');
   const battleLogRef = useRef<string[]>([]);
   battleLogRef.current = battleLog;
+
+  /** 自分からホームへ戻る。オンラインの部屋にいれば、出たことをサーバーに知らせる */
+  const leaveAndExit = () => {
+    if (adapterRef.current instanceof OnlineEngineAdapter) adapterRef.current.leave();
+    exitBattle();
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -195,6 +229,8 @@ export function BattleScreen() {
 
     const initEngine = async () => {
       let adapter: GameEngineAdapter;
+      // コイントス：ひとりで遊ぶ・同じ端末は試合の種から先攻を決める（オンラインはサーバーが決める）
+      const tossFirst: 'p1' | 'p2' = playMode === 'cpu' || playMode === 'local' ? coinTossFirst(engineSeed) : 'p1';
       let resolvedMode: 'rust-wasm' | 'js-legacy' | 'online' | 'factions' | 'classic' = 'js-legacy';
       let seat: 'p1' | 'p2' = 'p1';
 
@@ -207,17 +243,20 @@ export function BattleScreen() {
         const bundle = await loadModeBundle(mode, data);
         if (cancelled) return;
         modeCardsRef.current = bundle.cards;
+        modeRulesRef.current = bundle.rules;
         setModeCards(bundle.cards);
         adapter = JsLegacyAdapter.forMode(bundle, data, {
           factionId: selectedFactionId,
           skills: unlockedSkills,
           stage: selectedStageId,
-          seed: matchSeed,
+          seed: engineSeed,
+          firstPlayer: tossFirst,
           mulligan: mulliganEnabled,
         });
         resolvedMode = mode;
       } else {
         modeCardsRef.current = null;
+        modeRulesRef.current = null;
         setModeCards(null);
         if (playMode === 'ranked') {
           if (!rankedTicket) {
@@ -227,10 +266,14 @@ export function BattleScreen() {
           const online = OnlineEngineAdapter.attach(data, rankedTicket.token, rankedTicket.playerId, rankedTicket.state, {
             serverUrl: onlineServerUrl,
             onStatus: (st) => !cancelled && setOnlineStatus(st),
+            onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
           });
           adapter = online;
+          online.setRejectHandler((reason) => !cancelled && showToast(reason));
           resolvedMode = 'online';
           seat = online.seatId;
+          // 読み直したときに、同じタブならこの試合へつなぎ直せるように覚える
+          saveOnlineRoom({ token: rankedTicket.token, playerId: online.seatId, passphrase: '', serverUrl: onlineServerUrl, ranked: true });
           unsubState = online.onStateUpdate((nextSt) => {
             if (!cancelled) setGameState(nextSt);
           });
@@ -239,12 +282,22 @@ export function BattleScreen() {
           return;
         } else if (playMode === 'casual' && onlinePassphrase.trim()) {
           try {
-            const online = await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), {
+            // ページを読み直したあとなら、覚えていた元の席につなぎ直す（1回だけ使う）
+            const resume = useAppStore.getState().casualResume;
+            if (resume) useAppStore.setState({ casualResume: null });
+            const opts = {
               serverUrl: onlineServerUrl,
               name: playerNameRef.current,
-              onStatus: (st) => !cancelled && setOnlineStatus(st),
-            });
+              onStatus: (st: OnlineConnStatus) => !cancelled && setOnlineStatus(st),
+              onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
+              onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
+            };
+            const online = resume
+              ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
+              : await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), opts);
+            saveOnlineRoom({ token: online.roomToken, playerId: online.seatId, passphrase: onlinePassphrase.trim(), serverUrl: onlineServerUrl });
             adapter = online;
+            online.setRejectHandler((reason) => !cancelled && showToast(reason));
             resolvedMode = 'online';
             seat = online.seatId;
             unsubState = online.onStateUpdate((nextSt) => {
@@ -256,23 +309,25 @@ export function BattleScreen() {
             }
             return;
           }
-        } else if (engineMode === 'rust-wasm') {
+        } else if (engineMode === 'rust-wasm' && !debugParams.debug) {
+          // デバッグモードは JS のエンジンで動かす（Rust のコアには城HP・手札を変える操作がない）
           try {
             adapter = await WasmEngineAdapter.create(
               data,
               selectedDeckId,
               selectedStageId,
-              matchSeed,
+              engineSeed,
               customDeck,
-              mulliganEnabled
+              mulliganEnabled,
+              tossFirst
             );
             resolvedMode = 'rust-wasm';
           } catch (err) {
             console.warn('[CastleField] Rust WASM load failed, falling back to JS engine:', err);
-            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, matchSeed, customDeck, mulliganEnabled);
+            adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled, tossFirst);
           }
         } else {
-          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, matchSeed, customDeck, mulliganEnabled);
+          adapter = new JsLegacyAdapter(data, selectedDeckId, selectedStageId, engineSeed, customDeck, mulliganEnabled, tossFirst);
         }
       }
 
@@ -367,6 +422,18 @@ export function BattleScreen() {
           const id = ++popCounterRef.current;
           setOppStamp({ id, text: found ? `${found.icon} ${found.label}` : sid });
           setTimeout(() => setOppStamp((cur) => (cur?.id === id ? null : cur)), 2200);
+        } else if (ev.type === 'chatSent' && ev.playerId !== myS) {
+          // 文字は人が入れたもの。React の文字として出す（HTML にしない）
+          soundManager.play('stamp');
+          const id = ++popCounterRef.current;
+          setOppStamp({ id, text: `💬 ${String(ev.text || '')}` });
+          setTimeout(() => setOppStamp((cur) => (cur?.id === id ? null : cur)), 3500);
+        } else if (ev.type === 'seatLeft') {
+          // 相手が自分から部屋を出た：もう戻ってこないので、待たせない
+          if (ev.playerId !== viewerSideRef.current) {
+            setOpponentLeft(true);
+            setRematchPending(false);
+          }
         } else if (ev.type === 'rankedResult') {
           const changes = (ev.changes || {}) as Record<string, RankedChange>;
           const mine = changes[viewerSideRef.current];
@@ -377,31 +444,39 @@ export function BattleScreen() {
           const finalSt = adapter.getState(myS);
           if (!recordedMatchRef.current) {
             recordedMatchRef.current = true;
-            recordMatchResult(won, statsAccRef.current.cardsPlayed);
-            addMatchHistory({
-              id: `${Date.now()}`,
-              at: Date.now(),
-              mode,
-              playMode,
-              stage: finalSt.stage || selectedStageId,
-              won,
-              turns: finalSt.turn,
-              damageDealt: statsAccRef.current.damageDealt,
-              cardsPlayed: statsAccRef.current.cardsPlayed,
-              monstersDefeated: statsAccRef.current.monstersDefeated,
-              deckLabel:
-                selectedDeckId === 'custom'
-                  ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
-                  : data.decks?.[selectedDeckId]?.name || selectedDeckId,
-              log: battleLogRef.current.slice(0, 15),
-            });
-            if (won) {
-              soundManager.play('victory');
-              fxRef.current?.burst('victory');
-              reportMatchReward(true, playMode === 'ranked');
+            if (debugParams.debug) {
+              // デバッグで動かした試合（城HP・手札・山札を変えている）は、戦績・履歴・報酬・ミッションに入れない
+              if (won) {
+                soundManager.play('victory');
+                fxRef.current?.burst('victory');
+              } else soundManager.play('defeat');
             } else {
-              soundManager.play('defeat');
-              reportMatchReward(false, playMode === 'ranked');
+              recordMatchResult(won, statsAccRef.current.cardsPlayed);
+              addMatchHistory({
+                id: `${Date.now()}`,
+                at: Date.now(),
+                mode,
+                playMode,
+                stage: finalSt.stage || selectedStageId,
+                won,
+                turns: finalSt.turn,
+                damageDealt: statsAccRef.current.damageDealt,
+                cardsPlayed: statsAccRef.current.cardsPlayed,
+                monstersDefeated: statsAccRef.current.monstersDefeated,
+                deckLabel:
+                  selectedDeckId === 'custom'
+                    ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
+                    : data.decks?.[selectedDeckId]?.name || selectedDeckId,
+                log: battleLogRef.current.slice(0, 15),
+              });
+              if (won) {
+                soundManager.play('victory');
+                fxRef.current?.burst('victory');
+                reportMatchReward(true, playMode === 'ranked');
+              } else {
+                soundManager.play('defeat');
+                reportMatchReward(false, playMode === 'ranked');
+              }
             }
           }
           setSummary({
@@ -451,6 +526,25 @@ export function BattleScreen() {
     recordMatchResult,
   ]);
 
+  // 合言葉の部屋の「もう1回」：新しい試合の盤面が届いたら、同じ席につなぎ直して画面を作り直す
+  useEffect(() => {
+    if (!rematchPending || !gameState || gameState.phase === 'gameOver') return;
+    const online = adapterRef.current;
+    if (online instanceof OnlineEngineAdapter) {
+      useAppStore.setState({ casualResume: { token: online.roomToken, playerId: online.seatId, state: gameState } });
+    }
+    setRematchPending(false);
+    setRematchVotes([]);
+    setRematchError(null);
+    setOpponentLeft(false);
+    setMatchSeed(Date.now());
+  }, [rematchPending, gameState]);
+
+  // 合言葉の部屋の試合が終わったら、読み直してもつなぎ直さない
+  useEffect(() => {
+    if ((playMode === 'casual' || playMode === 'ranked') && gameState?.phase === 'gameOver') clearOnlineRoom();
+  }, [playMode, gameState?.phase]);
+
   // ランクマッチ：相手が長く動かないとき、待っている側は勝ちを申し出られる（サーバーが時間を確かめる）
   useEffect(() => {
     setIdleSince(Date.now());
@@ -482,10 +576,59 @@ export function BattleScreen() {
     prevTurnKeyRef.current = turnKey;
     const mine = gameState.currentPlayer === activeSide;
     const bid = ++popCounterRef.current;
-    setTurnBanner({ id: bid, mine, text: mine ? '⚔ あなたのターン' : '🛡 相手のターン' });
+    const banner = { id: bid, mine, text: mine ? '⚔ あなたのターン' : '🛡 相手のターン' };
+    if (tossBannerRef.current) {
+      // コイントスの帯が出ているあいだは、あとで出す
+      setPendingTurnBanner(banner);
+      return;
+    }
+    turnBannerRef.current = banner; // 同じ描画のコイントスの effect が見られるように、すぐ書いておく
+    setTurnBanner(banner);
     const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === bid ? null : cur)), 780);
     return () => window.clearTimeout(t);
   }, [gameState?.turn, gameState?.currentPlayer, gameState?.phase, activeSide]);
+
+  // コイントスの知らせ：試合が始まったら1回だけ（先攻・後攻と、後攻の補正）。タップで消える・2秒で消える
+  useEffect(() => {
+    const adapter = adapterRef.current;
+    if (!adapter || !gameState || gameState.phase === 'ready' || gameState.phase === 'gameOver') return;
+    if (tossShownForRef.current === adapter) return;
+    tossShownForRef.current = adapter;
+    if ((gameState.turn ?? 0) > 2) return; // つなぎ直しなど、途中から入ったときは出さない
+    const st = gameState as GameState & { firstPlayer?: string };
+    const first = st.firstPlayer ?? st.playerOrder?.[0] ?? 'p1';
+    const rules = (modeRulesRef.current ?? data?.rules ?? {}) as { secondPlayerHandBonus?: number; secondPlayerArmor?: number };
+    const bonus = [
+      rules.secondPlayerHandBonus ? `手札+${rules.secondPlayerHandBonus}` : '',
+      rules.secondPlayerArmor ? `城壁${rules.secondPlayerArmor}` : '',
+    ].filter(Boolean).join('・');
+    const mine = playMode === 'local' ? true : first === activeSide;
+    const text =
+      playMode === 'local'
+        ? `🪙 コイントス：プレイヤー${first === 'p1' ? 1 : 2}が先攻！`
+        : mine
+          ? '🪙 コイントス：あなたが先攻！'
+          : `🪙 コイントス：相手が先攻（あなたは後攻${bonus ? `：${bonus}` : ''}）`;
+    const id = ++popCounterRef.current;
+    setTossBanner({ id, mine, text });
+    // 同じ描画で最初のターンの帯がもう出ていたら、取り下げてコイントスのあとに出す
+    if (turnBannerRef.current) {
+      setPendingTurnBanner(turnBannerRef.current);
+      setTurnBanner(null);
+    }
+    const t = window.setTimeout(() => setTossBanner((cur) => (cur?.id === id ? null : cur)), 2000);
+    return () => window.clearTimeout(t);
+  }, [gameState, activeSide, playMode, data]);
+
+  // 最初のターンの帯は、コイントスの帯のあいだ出さずにとっておく（出さないまま消えないように、消えたら出す）
+  useEffect(() => {
+    if (tossBanner || !pendingTurnBanner) return;
+    const b = pendingTurnBanner;
+    setPendingTurnBanner(null);
+    setTurnBanner(b);
+    const t = window.setTimeout(() => setTurnBanner((cur) => (cur?.id === b.id ? null : cur)), 780);
+    return () => window.clearTimeout(t);
+  }, [tossBanner, pendingTurnBanner]);
 
   // Automatic CPU turn driver only when playMode === 'cpu'
   useEffect(() => {
@@ -601,6 +744,11 @@ export function BattleScreen() {
     if (!adapter || !gameState) return;
 
     if (gameState.phase === 'mulligan') {
+      // 選び終わって相手を待っているあいだは、選び直せない
+      if (activeEngine === 'online' && isWaitingMulligan(gameState, activeSide)) {
+        showToast('相手が最初の手札を選ぶのを待っています');
+        return;
+      }
       setMulliganSelected((prev) =>
         prev.includes(c.cardId) ? prev.filter((id) => id !== c.cardId) : [...prev, c.cardId]
       );
@@ -727,6 +875,48 @@ export function BattleScreen() {
     }
   };
 
+  const [chatText, setChatText] = useState('');
+  const lastChatAtRef = useRef(0);
+  /** 文字のチャット（オンラインは相手に送る。ひとりで遊ぶときは、文字に合うスタンプで CPU が返す） */
+  const handleSendChat = async () => {
+    const r = sanitizeChat(chatText);
+    if (!r.ok) {
+      showToast(r.reason);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastChatAtRef.current < CHAT_INTERVAL_MS) {
+      showToast('少し待ってから送ってください');
+      return;
+    }
+    lastChatAtRef.current = now;
+    if (adapterRef.current instanceof OnlineEngineAdapter) {
+      const res = await adapterRef.current.sendChat(r.text);
+      if (!res.ok) {
+        showToast(res.reason || '送れませんでした');
+        return;
+      }
+    }
+    soundManager.play('stamp');
+    setChatText('');
+    setShowStamps(false);
+    const id = ++popCounterRef.current;
+    setMyStamp({ id, text: `💬 ${r.text}` });
+    setTimeout(() => setMyStamp((cur) => (cur?.id === id ? null : cur)), 3500);
+    if (playMode === 'cpu') {
+      const ids = cpuReplyStamps(r.text);
+      const pool = (data?.stamps || []).filter((st) => ids.includes(st.id));
+      const reply = pool[Math.floor(Math.random() * pool.length)];
+      if (reply) {
+        setTimeout(() => {
+          const oid = ++popCounterRef.current;
+          setOppStamp({ id: oid, text: `${reply.icon} ${reply.label}` });
+          setTimeout(() => setOppStamp((cur) => (cur?.id === oid ? null : cur)), 2200);
+        }, 700 + Math.random() * 700);
+      }
+    }
+  };
+
   const shortcutRef = useRef({
     handleCardTap: (_c: HandCard) => {},
     handleEndTurn: () => {},
@@ -810,7 +1000,7 @@ export function BattleScreen() {
           >
             CPU対戦へ切り替える
           </GameButton>
-          <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
+          <GameButton variant="normal-stone" fullWidth onClick={leaveAndExit}>
             ホームに戻る
           </GameButton>
         </ParchmentSheet>
@@ -865,7 +1055,7 @@ export function BattleScreen() {
         >
           {playMode === 'casual' || playMode === 'ranked' ? 'オンライン戦場へ接続中…' : '戦場を準備中…'}
         </div>
-        <GameButton size="sm" variant="normal-stone" onClick={exitBattle}>
+        <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
           キャンセル
         </GameButton>
       </div>
@@ -873,6 +1063,7 @@ export function BattleScreen() {
   }
 
   const isDefensePrompt = gameState.phase === 'defend' && gameState.defense?.defenderId === activeSide;
+  const waitingMulligan = activeEngine === 'online' && isWaitingMulligan(gameState, activeSide);
   const needDiscardCount = gameState.phase === 'discard' && myTurn ? Math.max(0, (pMe.hand?.length || 0) - pMe.maxHand) : 0;
   const showHandoff = playMode === 'local' && gameState.phase !== 'gameOver' && activeSide !== confirmedSide;
   const stageKey = gameState.stage || (selectedStageId === 'random' ? 'meadow' : selectedStageId);
@@ -964,12 +1155,31 @@ export function BattleScreen() {
         </div>
       )}
 
+      {activeEngine === 'online' && playMode !== 'ranked' && opponentLeft && gameState.phase !== 'gameOver' && (
+        <div className={styles.idleClaim} role="status">
+          <span>相手が部屋を出ました</span>
+          <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
+            ホームへ戻る
+          </GameButton>
+        </div>
+      )}
+
+      {activeEngine === 'online' && playMode !== 'ranked' && opponentAway && !opponentLeft && gameState.phase !== 'gameOver' && gameState.phase !== 'ready' && (
+        <div className={styles.idleClaim} role="status">
+          <span>接続が切れています。戻るのを待っています…</span>
+          {/* 「やめる」は部屋を出てホームへ戻る（勝ち負けはつかない。CLAUDE.md の STEP 4） */}
+          <GameButton size="sm" variant="normal-stone" onClick={leaveAndExit}>
+            やめる
+          </GameButton>
+        </div>
+      )}
+
       {playMode === 'ranked' &&
         gameState.phase !== 'gameOver' &&
         (gameState.phase === 'defend' ? gameState.defense?.defenderId !== activeSide : !myTurn) &&
         idleNow - idleSince >= IDLE_CLAIM_MS && (
           <div className={styles.idleClaim} role="status">
-            <span>相手が動きません</span>
+            <span>{opponentAway ? '相手の接続が切れています' : '相手が動きません'}</span>
             <GameButton
               size="sm"
               variant="selected-royal"
@@ -1135,7 +1345,22 @@ export function BattleScreen() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {turnBanner && (
+          {tossBanner && (
+            <motion.button
+              type="button"
+              key={`toss-${tossBanner.id}`}
+              aria-label="コイントスの結果（タップで閉じる）"
+              onClick={() => setTossBanner(null)}
+              initial={reducedMotion ? { opacity: 1, x: '-50%', y: '-50%' } : { rotateY: 540, scale: 0.6, x: '-50%', y: '-50%', opacity: 0 }}
+              animate={{ rotateY: 0, scale: 1, x: '-50%', y: '-50%', opacity: 1 }}
+              exit={{ opacity: 0, x: '-50%', y: '-50%' }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.5 }}
+              className={`${styles.turnBanner} ${styles.tossBanner} ${tossBanner.mine ? styles.turnBannerMe : styles.turnBannerOpp}`}
+            >
+              {tossBanner.text}
+            </motion.button>
+          )}
+          {!tossBanner && turnBanner && (
             <motion.div
               key={turnBanner.id}
               initial={reducedMotion ? { opacity: 1, x: '-50%', y: '-50%' } : { scale: 0.8, x: '-50%', y: '-42%', opacity: 0 }}
@@ -1279,7 +1504,7 @@ export function BattleScreen() {
               type="button"
               onClick={markTutorialSeen}
               aria-label="ヒントを閉じる"
-              style={{ background: 'none', border: 'none', fontWeight: 900, fontSize: 14, cursor: 'pointer', padding: '0 4px' }}
+              style={{ background: 'none', border: 'none', fontWeight: 900, fontSize: 14, cursor: 'pointer', padding: '0 4px', minWidth: 44, minHeight: 44, margin: '-12px -6px' }}
             >
               ×
             </button>
@@ -1369,9 +1594,11 @@ export function BattleScreen() {
             }}
           >
             <span style={{ fontSize: 12, fontWeight: 900 }}>
-              初期手札マリガン：引き直すカードを選択 ({mulliganSelected.length}枚)
+              {waitingMulligan
+                ? '手札が決まりました。相手を待っています…'
+                : `初期手札マリガン：引き直すカードを選択 (${mulliganSelected.length}枚)`}
             </span>
-            <GameButton
+            {!waitingMulligan && <GameButton
               size="sm"
               variant="primary-gold"
               onClick={() => {
@@ -1386,7 +1613,7 @@ export function BattleScreen() {
               }}
             >
               {mulliganSelected.length > 0 ? '引き直す' : 'そのまま開始'}
-            </GameButton>
+            </GameButton>}
           </div>
         )}
 
@@ -1437,6 +1664,29 @@ export function BattleScreen() {
             ))}
           </div>
         )}
+        {showStamps && (activeEngine === 'online' || playMode === 'cpu') && (
+          <form
+            className={styles.chatForm}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSendChat();
+            }}
+          >
+            <input
+              type="text"
+              value={chatText}
+              maxLength={CHAT_MAX + 10}
+              placeholder={`ひとこと（${CHAT_MAX}文字まで）`}
+              aria-label="チャットのひとこと"
+              enterKeyHint="send"
+              onChange={(e) => setChatText(e.target.value)}
+              className={styles.chatInput}
+            />
+            <GameButton size="sm" variant="primary-gold" type="submit" disabled={!chatText.trim()}>
+              送る
+            </GameButton>
+          </form>
+        )}
 
         <div className={styles.actionBar}>
           <div className={styles.actionLeft}>
@@ -1467,6 +1717,8 @@ export function BattleScreen() {
               onClick={() => setShowStamps((v) => !v)}
               aria-label="スタンプ"
               style={{
+                minWidth: 44,
+                minHeight: 44,
                 background: showStamps
                   ? 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)'
                   : 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
@@ -1485,7 +1737,10 @@ export function BattleScreen() {
             <button
               type="button"
               onClick={() => setHandCollapsed((v) => !v)}
+              aria-label={handCollapsed ? '手札を広げる' : '手札をたたむ'}
               style={{
+                minWidth: 44,
+                minHeight: 44,
                 background: 'linear-gradient(180deg, rgba(117, 73, 37, 0.92) 0%, rgba(74, 46, 26, 0.92) 100%)',
                 color: '#fff6e0',
                 border: '1.5px solid #ffd98a',
@@ -1577,7 +1832,7 @@ export function BattleScreen() {
             >
               {inviteCopied ? 'コピーしました！' : '招待URLをコピー'}
             </GameButton>
-            <GameButton variant="normal-stone" size="sm" fullWidth onClick={exitBattle}>
+            <GameButton variant="normal-stone" size="sm" fullWidth onClick={leaveAndExit}>
               ホームへ戻る
             </GameButton>
           </ParchmentSheet>
@@ -1705,7 +1960,7 @@ export function BattleScreen() {
                   <PaintedIcon name="close" size={16} />
                 </RoundButton>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
                 <GameButton
                   size="sm"
                   variant={muted ? 'normal-stone' : 'selected-royal'}
@@ -1741,6 +1996,16 @@ export function BattleScreen() {
                   {battleLog.length === 0 ? 'まだ行動がありません' : battleLog.map((line, i) => <div key={i}>• {line}</div>)}
                 </div>
               )}
+              {debugParams.debug && adapterRef.current?.debug && (
+                <BattleDebugPanel
+                  debug={adapterRef.current.debug}
+                  state={gameState}
+                  me={activeSide}
+                  cards={modeCards ?? data?.cards ?? {}}
+                  seed={debugParams.seed}
+                  onChanged={refreshState}
+                />
+              )}
               <div
                 style={{
                   paddingTop: 8,
@@ -1761,8 +2026,10 @@ export function BattleScreen() {
                 >
                   降参する
                 </GameButton>
-                <GameButton variant="normal-stone" fullWidth onClick={exitBattle}>
-                  ホームに戻る
+                <GameButton variant="normal-stone" fullWidth onClick={leaveAndExit}>
+                  {activeEngine === 'online' && playMode === 'ranked' && gameState.phase !== 'gameOver'
+                    ? '部屋を出る（負けになります）'
+                    : 'ホームに戻る'}
                 </GameButton>
                 <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
                   試合を続ける
@@ -1785,22 +2052,51 @@ export function BattleScreen() {
           onRematch={() => {
             if (playMode === 'ranked') {
               // ランクマッチの「もう1回」は、待合室で次の相手を探す
-              exitBattle();
+              leaveAndExit();
               setRankedLobbyRequested(true);
+              return;
+            }
+            // 合言葉の部屋は、サーバーに「もう1回」を送り、相手も押すまで待つ（同じ部屋・同じ席で新しい試合）
+            if (playMode === 'casual' && adapterRef.current instanceof OnlineEngineAdapter) {
+              setRematchError(null);
+              setRematchPending(true);
+              const adapter = adapterRef.current;
+              void adapter.rematch().then((r) => {
+                // 断られたら待たせたままにしない（押せる状態に戻して理由を出す）。相手が出ていたらもう押せない
+                const st = settleRematch(r);
+                if (st.pending) return;
+                setRematchPending(false);
+                setRematchError(st.message);
+                if (st.opponentLeft) setOpponentLeft(true);
+              });
               return;
             }
             setMatchSeed(Date.now());
           }}
+          rematchPending={rematchPending}
+          rematchDisabled={opponentLeft}
+          rematchNote={
+            opponentLeft
+              ? '相手が部屋を出ました'
+              : rematchError
+                ? rematchError
+                : playMode === 'casual' && !rematchPending && rematchVotes.some((v) => v !== activeSide)
+                  ? '相手が「もう1回」を押しました'
+                  : null
+          }
           rematchLabel={playMode === 'ranked' ? '次の相手を探す' : undefined}
           rankedChange={playMode === 'ranked' ? rankedChange : undefined}
+          debugNote={debugParams.debug ? 'デバッグのため記録しません（戦績・報酬・ミッションに入りません）' : null}
           coinReward={
-            playMode === 'ranked'
+            debugParams.debug
+              ? 0
+              : playMode === 'ranked'
               ? (rankedChange?.coins ?? null)
               : summary.winner === activeSide
                 ? (data?.economy?.matchReward.win ?? 150)
                 : (data?.economy?.matchReward.loss ?? 40)
           }
-          onHome={exitBattle}
+          onHome={leaveAndExit}
         />
       )}
     </section>
