@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "bones": [
+    {
+      "id": "cape",
+      "parent": "root",
+      "x": -8,
+      "y": -188,
+      "w": 135,
+      "h": 205,
+      "cell": 2,
+      "ax": 0.82,
+      "ay": 0.1
+    },
+    {
+      "id": "hip",
+      "parent": "root",
+      "x": 0,
+      "y": -115,
+      "w": 76,
+      "h": 70,
+      "cell": 3,
+      "ax": 0.5,
+      "ay": 0.3
+    },
+    {
+      "id": "backThigh",
+      "parent": "hip",
+      "x": 18,
+      "y": 20,
+      "w": 37,
+      "h": 76,
+      "cell": 10,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "backShin",
+      "parent": "backThigh",
+      "x": 0,
+      "y": 57,
+      "w": 38,
+      "h": 92,
+      "cell": 11,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "frontThigh",
+      "parent": "hip",
+      "x": -16,
+      "y": 20,
+      "w": 40,
+      "h": 76,
+      "cell": 8,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "frontShin",
+      "parent": "frontThigh",
+      "x": 0,
+      "y": 57,
+      "w": 42,
+      "h": 92,
+      "cell": 9,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "body",
+      "parent": "hip",
+      "x": 0,
+      "y": -8,
+      "w": 95,
+      "h": 115,
+      "cell": 1,
+      "ax": 0.5,
+      "ay": 0.9
+    },
+    {
+      "id": "head",
+      "parent": "body",
+      "x": 2,
+      "y": -100,
+      "w": 65,
+      "h": 70,
+      "cell": 0,
+      "ax": 0.5,
+      "ay": 0.85
+    },
+    {
+      "id": "backArm",
+      "parent": "body",
+      "x": 26,
+      "y": -85,
+      "w": 40,
+      "h": 65,
+      "cell": 6,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "backForearm",
+      "parent": "backArm",
+      "x": 0,
+      "y": 46,
+      "w": 38,
+      "h": 66,
+      "cell": 7,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "shield",
+      "parent": "backForearm",
+      "x": 4,
+      "y": 38,
+      "w": 65,
+      "h": 100,
+      "cell": 13,
+      "ax": 0.5,
+      "ay": 0.35
+    },
+    {
+      "id": "frontArm",
+      "parent": "body",
+      "x": -30,
+      "y": -82,
+      "w": 44,
+      "h": 65,
+      "cell": 4,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "frontForearm",
+      "parent": "frontArm",
+      "x": 0,
+      "y": 47,
+      "w": 39,
+      "h": 66,
+      "cell": 5,
+      "ax": 0.5,
+      "ay": 0.12
+    },
+    {
+      "id": "weapon",
+      "parent": "frontForearm",
+      "x": 0,
+      "y": 47,
+      "w": 34,
+      "h": 155,
+      "cell": 12,
+      "ax": 0.5,
+      "ay": 0.23
+    }
+  ]
+}
