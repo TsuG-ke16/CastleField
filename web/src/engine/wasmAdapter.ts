@@ -71,7 +71,8 @@ function buildConfigPayload(
   stage = 'meadow',
   seed = Date.now(),
   customDeck?: Record<string, number>,
-  mulliganEnabled = false
+  mulliganEnabled = false,
+  firstPlayer: 'p1' | 'p2' = 'p1'
 ) {
   const rules: Record<string, unknown> = {
     ...(data.rules as Record<string, unknown>),
@@ -102,7 +103,7 @@ function buildConfigPayload(
     weather: data.weather,
     setup: {
       stage: resolveStage(data, stage, seed),
-      firstPlayer: 'p1',
+      firstPlayer,
       castles: ['standard', 'standard'],
       decks: [myDeck, oppDeck],
     },
@@ -177,10 +178,11 @@ export class WasmEngineAdapter implements GameEngineAdapter {
     stage = 'meadow',
     seed = Date.now(),
     customDeck?: Record<string, number>,
-    mulliganEnabled = false
+    mulliganEnabled = false,
+    firstPlayer: 'p1' | 'p2' = 'p1'
   ): Promise<WasmEngineAdapter> {
     const e = await getWasmExports();
-    const cfg = buildConfigPayload(data, deckId, stage, seed, customDeck, mulliganEnabled);
+    const cfg = buildConfigPayload(data, deckId, stage, seed, customDeck, mulliganEnabled, firstPlayer);
     const [p, l] = writeWasmStr(e, JSON.stringify(cfg));
     const handle = e.cf_new(p, l);
     if (l > 0) e.cf_dealloc(p, l);

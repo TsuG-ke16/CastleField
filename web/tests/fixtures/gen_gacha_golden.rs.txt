@@ -1,0 +1,36 @@
+// web/tests/fixtures/gacha_rust_golden.json を作る。rust/server/src/gacha.rs をそのまま取り込んで、決まった種で引いた結果を出す。
+// 使い方は web/tests/gacha_rust_parity.test.mjs の先頭のコメントを見る
+#[path = "../head/rust/server/src/gacha.rs"]
+mod gacha;
+pub type ShopItem = (String, String, String, i64);
+use castlefield_core::rng::Mulberry32;
+use serde_json::json;
+use std::path::Path;
+
+fn pool(per: usize) -> Vec<ShopItem> {
+    let mut v = Vec::new();
+    for r in gacha::RARITY_ORDER {
+        for n in 0..per {
+            v.push((format!("{r}_{n}"), r.to_string(), r.to_string(), 100));
+        }
+    }
+    v
+}
+
+fn main() {
+    let dir = Path::new("/home/user/CastleField/data");
+    let cfg = gacha::load_gacha_config(dir).expect("gacha.json");
+    let mut cases = Vec::new();
+    for per in [3usize, 1] {
+        let items = pool(per);
+        for (pity, count) in [(0u32, 10u32), (35, 10), (39, 1), (0, 1)] {
+            for seed in 0u32..12 {
+                let mut rng = Mulberry32::new(seed);
+                let (r, p) = gacha::roll_many(&cfg, &items, &mut rng, pity, count);
+                let ids: Vec<&str> = r.iter().map(|i| i.0.as_str()).collect();
+                cases.push(json!({ "per": per, "seed": seed, "pity": pity, "count": count, "ids": ids, "pityAfter": p }));
+            }
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&json!({ "cases": cases })).unwrap());
+}

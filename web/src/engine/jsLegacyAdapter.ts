@@ -35,7 +35,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
   static forMode(
     bundle: ModeBundle,
     baseData: LoadedGameData,
-    opts: { factionId?: string; skills?: string[]; stage?: string; seed?: number; mulligan?: boolean } = {}
+    opts: { factionId?: string; skills?: string[]; stage?: string; seed?: number; mulligan?: boolean; firstPlayer?: 'p1' | 'p2' } = {}
   ): JsLegacyAdapter {
     const seed = opts.seed ?? Date.now();
     const rng = makeMulberry32(seed);
@@ -53,7 +53,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
 
     const setup: Record<string, unknown> = {
       stage: resolvedStage,
-      firstPlayer: 'p1',
+      firstPlayer: opts.firstPlayer ?? 'p1',
       castles: ['standard', 'standard'],
     };
 
@@ -110,7 +110,8 @@ export class JsLegacyAdapter implements GameEngineAdapter {
     stage = 'meadow',
     seed = Date.now(),
     customDeck?: Record<string, number>,
-    mulliganEnabled = false
+    mulliganEnabled = false,
+    firstPlayer: 'p1' | 'p2' = 'p1'
   ) {
     this.data = data;
     const rng = makeMulberry32(seed);
@@ -149,7 +150,7 @@ export class JsLegacyAdapter implements GameEngineAdapter {
       weather: structuredClone(data.weather),
       setup: {
         stage: resolvedStage,
-        firstPlayer: 'p1',
+        firstPlayer,
         castles: ['standard', 'standard'],
         decks: [myDeck, oppDeck],
       },
@@ -161,6 +162,15 @@ export class JsLegacyAdapter implements GameEngineAdapter {
 
   start(): void {
     this.game.start();
+  }
+
+  /** デバッグ用（js/game/Game.js の debugSet*。イベントは出さないので、呼んだあとは getState を読み直す） */
+  get debug() {
+    return {
+      setCastleHp: (playerId: string, hp: number) => this.game.debugSetCastleHp(playerId, hp) as ActionResult,
+      setHand: (playerId: string, types: string[]) => this.game.debugSetHand(playerId, types) as ActionResult,
+      setDeck: (types: string[], playerId?: string) => this.game.debugSetDeck(types, playerId) as ActionResult,
+    };
   }
 
   getState(viewerId: string | null): GameState {
