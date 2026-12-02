@@ -1,4 +1,4 @@
-import{createRequire}from'node:module';import{writeFileSync}from'node:fs';const{chromium}=createRequire(import.meta.url)('playwright');
+import{createRequire}from'node:module';import{writeFileSync,mkdirSync}from'node:fs';mkdirSync(new URL('../assets/review/kingdom-fantasy-v3/',import.meta.url),{recursive:true});const{chromium}=createRequire(import.meta.url)('playwright');
 const b=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});const results=[];
 try{for(const[version,port]of[['v2-with-coordinate-reference-fix',3001],['v3',3000]]){const c=await b.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});const p=await c.newPage();const cdp=await c.newCDPSession(p);await cdp.send('Network.enable');const requests=new Map();let bytes=0;cdp.on('Network.requestWillBeSent',e=>requests.set(e.requestId,e.request.url));cdp.on('Network.loadingFinished',e=>{if(requests.get(e.requestId)?.includes('/assets/ui/kingdom-v2/'))bytes+=e.encodedDataLength});
 await p.goto(`http://127.0.0.1:${port}/?fx=lite`);await p.locator('#home:not([hidden])').waitFor();
