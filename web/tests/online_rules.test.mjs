@@ -2,7 +2,7 @@
 // 「もう1回」が断られたときの戻し・つなぎ直しの記録を消すか残すか。Node 22.18 以上（.ts をそのまま読む）
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { judgePlayable, judgeResume, readActionResult, settleRematch } from '../src/engine/onlineRules.ts';
+import { isWaitingMulligan, judgePlayable, judgeResume, readActionResult, settleRematch } from '../src/engine/onlineRules.ts';
 
 test('canPlayCard の対象の比べ方：キーと値がちょうど一致するものだけ通す', () => {
   const known = { ok: true, targets: [{ playerId: 'p2' }, { playerId: 'p2', roadId: 'p1-p2#1' }] };
@@ -60,4 +60,11 @@ test('つなぎ直しの記録：通信の失敗では残し、はっきり断�
   assert.deepEqual(await judgeResume(async () => ({ ok: false, httpStatus: 404 })), { kind: 'gone' });
   // 試合が終わっている → 消す
   assert.deepEqual(await judgeResume(async () => ({ result: { ok: true }, state: { phase: 'gameOver' }, httpStatus: 200 })), { kind: 'gone' });
+});
+
+test('マリガンの相手待ち：自分が pending から消えたら待ち。pending を送らないサーバーでは待ちにしない', () => {
+  assert.equal(isWaitingMulligan({ phase: 'mulligan', mulligan: { pending: ['p2'] } }, 'p1'), true);
+  assert.equal(isWaitingMulligan({ phase: 'mulligan', mulligan: { pending: ['p1', 'p2'] } }, 'p1'), false);
+  assert.equal(isWaitingMulligan({ phase: 'mulligan' }, 'p1'), false);
+  assert.equal(isWaitingMulligan({ phase: 'main', mulligan: { pending: ['p2'] } }, 'p1'), false);
 });
