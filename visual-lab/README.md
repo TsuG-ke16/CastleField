@@ -72,3 +72,5 @@ PLAYWRIGHT_BROWSERS_PATH=/workspace/pw node scripts/check-browser.mjs
 - GPU時間・draw call計測、GPUでの粒子シミュレーション、LRU、実機iOS/Android検証、WebGLコンテキスト喪失からの復旧は今後の工程。
 
 これらを完了扱いにせず、画風承認→3体のパーツ修正→関節/武器別モーションの仕上げ→属性タイムライン→実機計測を経て量産へ進めてください。
+
+PR #312の修正・自己レビューと最新検証の一覧は [REVIEW.md](REVIEW.md)、画像の出どころは [ART-CREDITS.md](ART-CREDITS.md) を参照。

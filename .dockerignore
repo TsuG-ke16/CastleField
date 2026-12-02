@@ -14,3 +14,5 @@ assets/models/diorama
 ui-tests
 tests
 docs
+# Independent animation editor and its generated captures do not ship with the game.
+visual-lab

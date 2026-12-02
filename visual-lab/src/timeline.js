@@ -1,2 +1,24 @@
-export function sample(keys,t){if(!keys?.length)return 0;if(t<=keys[0][0])return keys[0][1];for(let i=1;i<keys.length;i++){const [b,y]=keys[i], [a,x]=keys[i-1];if(t<=b){let u=(t-a)/(b-a);u=u*u*(3-2*u);return x+(y-x)*u;}}return keys.at(-1)[1];}
-export function validateConfig(x){if(!x||x.version!==1||!['knight','archer','mage'].includes(x.character)||typeof x.motion!=='string'||!Number.isFinite(x.speed)||x.speed<.1||x.speed>2||!Array.isArray(x.effects)||x.effects.length>8||!x.effects.every(v=>Number.isInteger(v)&&v>=0&&v<16)||!Number.isFinite(x.target)||x.target<.5||x.target>.9||!['ruins','night','paper'].includes(x.background)||!['low','high'].includes(x.quality)||typeof x.loop!=='boolean')throw Error('設定JSONの形式が正しくありません');return x;}
+import { track } from "./animation.js";
+export const sample = (keys, t) => track(keys, t);
+export function validateConfig(x) {
+  if (
+    !x ||
+    x.version !== 1 ||
+    !["knight", "archer", "mage"].includes(x.character) ||
+    typeof x.motion !== "string" ||
+    !Number.isFinite(x.speed) ||
+    x.speed < 0.1 ||
+    x.speed > 2 ||
+    !Array.isArray(x.effects) ||
+    x.effects.length > 8 ||
+    !x.effects.every((v) => Number.isInteger(v) && v >= 0 && v < 16) ||
+    !Number.isFinite(x.target) ||
+    x.target < 0.5 ||
+    x.target > 0.9 ||
+    !["ruins", "night", "paper"].includes(x.background) ||
+    !["low", "high"].includes(x.quality) ||
+    typeof x.loop !== "boolean"
+  )
+    throw Error("設定JSONの形式が正しくありません");
+  return x;
+}
