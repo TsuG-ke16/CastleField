@@ -12,6 +12,8 @@ services:
         value: "/app"
       - key: CF_REDB_PATH
         value: "/app/data-store/castlefield.redb"
+      - key: CF_TRUST_PROXY
+        value: "1"
     disk:
       name: castlefield-data
       mountPath: /app/data-store

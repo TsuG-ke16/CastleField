@@ -28,7 +28,9 @@ async fn main() {
 
     let addr = format!("0.0.0.0:{port}");
     println!("castlefield-server listening on http://{addr}");
-    let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind failed");
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .expect("bind failed");
     // つないできた相手のアドレスを渡す（IP ごとの回数の制限に使う。ratelimit.rs）
     axum::serve(
         listener,

@@ -278,7 +278,7 @@ pub fn summary_value(state: &AppState, rec: &RankRecord) -> Value {
     let (season, starts, ends) = cfg.seasons.season_at(now);
     let e = current_entry(cfg, rec, season);
     let placed = e.placement_left == 0;
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let records = all_records(&db);
     drop(db);
     let pos = if placed {
@@ -311,7 +311,7 @@ pub fn apply_match(
     let cfg = &state.ranked;
     let now = (state.clock)();
     let (season, _, _) = cfg.seasons.season_at(now);
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut recs: Vec<RankRecord> = users
         .iter()
         .map(|(u, _)| {
@@ -470,7 +470,7 @@ fn create_ranked_room(
     let t1 = format!("cf_tok_{}", random_hex(16));
     let t2 = format!("cf_tok_{}", random_hex(16));
     {
-        let mut toks = state.tokens.write().unwrap();
+        let mut toks = state.tokens.write().unwrap_or_else(|e| e.into_inner());
         toks.insert(t1.clone(), (room_key.clone(), "p1".into()));
         toks.insert(t2.clone(), (room_key.clone(), "p2".into()));
     }
@@ -579,22 +579,23 @@ pub(crate) fn trim_name(s: Option<&str>) -> String {
         .collect()
 }
 
-/// ゲストの本人確認を作る。secret は本人だけが持つ（端末に保存する）
+/// ゲストの本人確認を作る。secret は本人だけが持つ（端末に保存する。DB には SHA-256 ハッシュのみ保存）
 pub async fn api_account_guest(
     State(state): State<Arc<AppState>>,
     Json(req): Json<GuestReq>,
 ) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let plain_secret = random_hex(24);
     let acc = Account {
         user_id: format!("g_{}", random_hex(8)),
-        secret: random_hex(24),
+        secret: crate::util::hash_secret(&plain_secret),
         name: clean_name(req.name.as_deref()),
         created_at: (state.clock)(),
         avatar: None,
         icon_frame: None,
         privacy: None,
     };
-    let db = state.db.lock().unwrap();
+    let db = crate::util::lock_mutex(&state.db);
     if let Err(e) = write_json(&db, ACCOUNTS_TABLE, &acc.user_id, &acc) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -604,7 +605,9 @@ pub async fn api_account_guest(
     index_name(state.as_ref(), &acc);
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "userId": acc.user_id, "secret": acc.secret, "name": acc.name })),
+        Json(
+            json!({ "ok": true, "userId": acc.user_id, "secret": plain_secret, "name": acc.name }),
+        ),
     )
 }
 
@@ -618,25 +621,42 @@ pub struct AuthReq {
 }
 
 fn auth(state: &AppState, req: &AuthReq) -> Result<Account, (StatusCode, Json<Value>)> {
-    let db = state.db.lock().unwrap();
+    let db = crate::util::lock_mutex(&state.db);
     let acc: Option<Account> = read_json(&db, ACCOUNTS_TABLE, &req.user_id);
     match acc {
-        Some(a) if constant_eq(&a.secret, &req.secret) => {
-            // 表示名を変えたときは更新する
-            if let Some(n) = req.name.as_deref() {
-                let n = clean_name(Some(n));
-                if n != a.name {
-                    let mut a2 = a.clone();
+        Some(a) => {
+            let (matched, needs_hash_upgrade) = crate::util::verify_secret(&a.secret, &req.secret);
+            if !matched {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(
+                        json!({ "ok": false, "reason": "本人確認ができませんでした（もう一度ゲスト登録してください）" }),
+                    ),
+                ));
+            }
+            let new_name = req
+                .name
+                .as_deref()
+                .map(|n| clean_name(Some(n)))
+                .filter(|n| n != &a.name);
+            if needs_hash_upgrade || new_name.is_some() {
+                let mut a2 = a.clone();
+                if needs_hash_upgrade {
+                    a2.secret = crate::util::hash_secret(&req.secret);
+                }
+                if let Some(n) = new_name {
                     a2.name = n;
                     if write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2).is_ok() {
                         index_name(state, &a2);
                     }
-                    return Ok(a2);
+                } else {
+                    let _ = write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2);
                 }
+                return Ok(a2);
             }
             Ok(a)
         }
-        _ => Err((
+        None => Err((
             StatusCode::FORBIDDEN,
             Json(
                 json!({ "ok": false, "reason": "本人確認ができませんでした（もう一度ゲスト登録してください）" }),
@@ -661,16 +681,8 @@ pub(crate) fn authenticate(
     )
 }
 
-fn constant_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-}
-
 pub(crate) fn record_of(state: &AppState, acc: &Account) -> RankRecord {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut rec: RankRecord = read_json(&db, RANKED_TABLE, &acc.user_id).unwrap_or_default();
     rec.user_id = acc.user_id.clone();
     rec.name = acc.name.clone();
@@ -686,13 +698,18 @@ fn status_value(state: &AppState, mm: &mut Matchmaker, user_id: &str) -> Value {
             player_id,
             ..
         }) => {
-            let room = state.rooms.read().unwrap().get(&room_key).cloned();
+            let room = state
+                .rooms
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&room_key)
+                .cloned();
             let Some(room) = room else {
                 // 部屋が消えた（再起動など）：知らせを捨てて、探し直してもらう
                 mm.results.remove(user_id);
                 return json!({ "state": "idle" });
             };
-            let room = room.lock().unwrap();
+            let room = room.lock().unwrap_or_else(|e| e.into_inner());
             let opponent = room
                 .seats
                 .iter()
@@ -754,7 +771,7 @@ pub async fn api_ranked_queue(
     let rec = record_of(&state, &acc);
     let (season, _, _) = state.ranked.seasons.season_at((state.clock)());
     let mmr = current_entry(&state.ranked, &rec, season).mmr;
-    let mut mm = state.matchmaker.lock().unwrap();
+    let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
     // 終わった試合の知らせは捨てて、探し直す
     let stale = match mm.results.get(&acc.user_id) {
         Some(MatchResult::Matched { room_key, .. }) => state
@@ -762,7 +779,7 @@ pub async fn api_ranked_queue(
             .read()
             .unwrap()
             .get(room_key)
-            .map(|r| r.lock().unwrap().game.phase() == "gameOver")
+            .map(|r| r.lock().unwrap_or_else(|e| e.into_inner()).game.phase() == "gameOver")
             .unwrap_or(true),
         Some(MatchResult::Timeout) => true,
         None => false,
@@ -793,7 +810,7 @@ pub async fn api_ranked_status(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let mut mm = state.matchmaker.lock().unwrap();
+    let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
     let mut v = status_value(&state, &mut mm, &acc.user_id);
     v["ok"] = json!(true);
     (StatusCode::OK, Json(v))
@@ -808,7 +825,7 @@ pub async fn api_ranked_leave(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let mut mm = state.matchmaker.lock().unwrap();
+    let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
     if matches!(
         mm.results.get(&acc.user_id),
         Some(MatchResult::Matched { .. })
@@ -854,7 +871,7 @@ pub async fn api_ranked_leaderboard(
     let cfg = &state.ranked;
     let (season, _, _) = cfg.seasons.season_at((state.clock)());
     let (records, accounts) = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let recs = all_records(&db);
         let accs: HashMap<String, Account> = recs
             .iter()
@@ -916,19 +933,31 @@ pub async fn api_ranked_claim_idle(
     Json(req): Json<ClaimReq>,
 ) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
-    let Some((key, seat)) = state.tokens.read().unwrap().get(&req.token).cloned() else {
+    let Some((key, seat)) = state
+        .tokens
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&req.token)
+        .cloned()
+    else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "reason": "部屋に入っていません" })),
         );
     };
-    let Some(room_arc) = state.rooms.read().unwrap().get(&key).cloned() else {
+    let Some(room_arc) = state
+        .rooms
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "ok": false, "reason": "部屋が見つかりません" })),
         );
     };
-    let mut room = room_arc.lock().unwrap();
+    let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
     if room.ranked.is_none() {
         return (
             StatusCode::OK,
@@ -1068,7 +1097,7 @@ pub async fn api_ranked_claim_season(
         Err(e) => return e,
     };
     let (current, _, _) = state.ranked.seasons.season_at((state.clock)());
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut rec: RankRecord = read_json(&db, RANKED_TABLE, &acc.user_id).unwrap_or_default();
     rec.user_id = acc.user_id.clone();
     rec.name = acc.name.clone();
@@ -1127,7 +1156,7 @@ pub async fn api_ranked_claim_season(
 /// ほかの人に見せてよい情報だけ（userId・secret・MMR は出さない）
 pub fn public_profile(state: &AppState, user_id: &str) -> Value {
     let (acc, rec) = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         (
             read_json::<Account>(&db, ACCOUNTS_TABLE, user_id),
             read_json::<RankRecord>(&db, RANKED_TABLE, user_id).unwrap_or_default(),
@@ -1196,7 +1225,7 @@ pub async fn api_account_profile(
         acc.avatar = Some(av.to_string());
     }
     {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(frame) = &req.icon_frame {
             if let Some(f) = frame {
                 let owned = crate::load_profile(&db, &acc.user_id)
@@ -1270,7 +1299,7 @@ pub async fn api_transfer_code(
     };
     let now = (state.clock)();
     let code = new_code();
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let res = (|| -> Result<(), String> {
         let txn = db.begin_write().map_err(|e| e.to_string())?;
         {
@@ -1324,7 +1353,7 @@ pub async fn api_transfer_redeem(
     state.requests_total.fetch_add(1, Ordering::Relaxed);
     let code = normalize_code(&req.code);
     let now = (state.clock)();
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let found: Option<TransferCode> = read_json(&db, TRANSFER_TABLE, &code);
     let bad = || {
         (
@@ -1348,7 +1377,8 @@ pub async fn api_transfer_redeem(
     let Some(mut acc) = read_json::<Account>(&db, ACCOUNTS_TABLE, &tc.user_id) else {
         return bad();
     };
-    acc.secret = random_hex(24);
+    let plain_secret = random_hex(24);
+    acc.secret = crate::util::hash_secret(&plain_secret);
     if let Err(e) = write_json(&db, ACCOUNTS_TABLE, &acc.user_id, &acc) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1357,6 +1387,8 @@ pub async fn api_transfer_redeem(
     }
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "userId": acc.user_id, "secret": acc.secret, "name": acc.name })),
+        Json(
+            json!({ "ok": true, "userId": acc.user_id, "secret": plain_secret, "name": acc.name }),
+        ),
     )
 }

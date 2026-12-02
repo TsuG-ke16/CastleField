@@ -131,7 +131,7 @@ pub async fn api_wallet(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let p = load_profile(&db, &acc.user_id);
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
@@ -160,7 +160,7 @@ pub async fn api_gacha_history(
         Err(e) => return e,
     };
     let p = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         load_profile(&db, &acc.user_id)
     };
     let limit = req.limit.unwrap_or(30).clamp(1, crate::GACHA_HISTORY_MAX);
@@ -207,7 +207,7 @@ pub async fn api_migrate(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load_profile(&db, &acc.user_id);
     if p.migrated {
         return (
@@ -255,7 +255,7 @@ pub async fn api_match_reward(
         Err(e) => return e,
     };
     let today = (state.clock)().div_euclid(DAY_MS);
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load_profile(&db, &acc.user_id);
     if p.match_reward_day != today {
         p.match_reward_day = today;
@@ -316,7 +316,7 @@ pub async fn api_mission(
             Json(json!({ "ok": false, "reason": "そのミッションはありません" })),
         );
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load_profile(&db, &acc.user_id);
     if p.claimed_missions.contains(&m.id) {
         return (

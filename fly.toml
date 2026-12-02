@@ -8,6 +8,7 @@ primary_region = "nrt"
   PORT = "8787"
   CF_ROOT = "/app"
   CF_REDB_PATH = "/app/data-store/castlefield.redb"
+  CF_TRUST_PROXY = "1"
 
 [http_service]
   internal_port = 8787

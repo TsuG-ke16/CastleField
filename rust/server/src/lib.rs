@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post};
@@ -33,7 +33,7 @@ use redb::{Database, TableDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::ServeDir;
 
 use castlefield_core::ai::{run_cpu_turn, CpuStrategy};
@@ -837,6 +837,34 @@ async fn json_rejections(res: axum::response::Response) -> axum::response::Respo
     }
 }
 
+/// CORS 設定を環境変数 `CF_CORS_ORIGIN` から組み立てる。
+/// - 未設定・空：クロスオリジンを許可しない（同一オリジンの配信画面はそのまま動作）
+/// - `*`：明示指定時のみ全オリジン許可（ローカル開発など）
+/// - カンマ区切り URL（例: `https://a.example,https://b.example`）：指定オリジンのみ許可
+pub fn build_cors_layer_from(raw: Option<&str>) -> CorsLayer {
+    let base = CorsLayer::new()
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE]);
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        return base;
+    }
+    if trimmed == "*" {
+        return base.allow_origin(Any);
+    }
+    let origins: Vec<HeaderValue> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| HeaderValue::from_str(s).ok())
+        .collect();
+    if origins.is_empty() {
+        base
+    } else {
+        base.allow_origin(AllowOrigin::list(origins))
+    }
+}
+
 pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(healthz))
@@ -921,7 +949,9 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
             state.clone(),
             ratelimit::rate_limit,
         ))
-        .layer(CorsLayer::permissive())
+        .layer(build_cors_layer_from(
+            std::env::var("CF_CORS_ORIGIN").ok().as_deref(),
+        ))
         .with_state(state);
 
     if let Some(root) = repo_root {
@@ -1008,10 +1038,16 @@ pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
 /// いま対戦中（始まっていて、終わっていなくて、最近操作がある部屋にいる）の userId
 pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     let now = (state.clock)();
-    let rooms: Vec<Arc<Mutex<Room>>> = state.rooms.read().unwrap().values().cloned().collect();
+    let rooms: Vec<Arc<Mutex<Room>>> = state
+        .rooms
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .cloned()
+        .collect();
     let mut out = std::collections::HashSet::new();
     for r in rooms {
-        let room = r.lock().unwrap();
+        let room = r.lock().unwrap_or_else(|e| e.into_inner());
         let phase = room.game.phase();
         if phase == "ready" || phase == "gameOver" || now - room.last_action_at > BUSY_IDLE_MS {
             continue;
@@ -1138,11 +1174,16 @@ async fn api_join(
 
     let now = (state.clock)();
     let room_arc = {
-        let mut rooms = state.rooms.write().unwrap();
+        let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
         // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す
         sweep_rooms(&state, &mut rooms, now, Some(&pass));
         if let Some(existing) = rooms.get(&pass) {
-            if existing.lock().unwrap().ranked.is_some() {
+            if existing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .ranked
+                .is_some()
+            {
                 return (
                     StatusCode::OK,
                     Json(json!({ "ok": false, "reason": "その合言葉は使えません" })),
@@ -1188,7 +1229,7 @@ async fn api_join(
     };
 
     let (seat_id, view_val, started, playable) = {
-        let mut room = room_arc.lock().unwrap();
+        let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         let seat_id = if !room.seats.contains_key("p1") {
             "p1".to_string()
         } else if !room.seats.contains_key("p2") {
@@ -1288,21 +1329,36 @@ async fn api_action(
     Json(req): Json<ActionReq>,
 ) -> impl IntoResponse {
     state.requests_total.fetch_add(1, Ordering::Relaxed);
-    let Some((pass, seat_id)) = state.tokens.read().unwrap().get(&req.token).cloned() else {
+    let Some((pass, seat_id)) = state
+        .tokens
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&req.token)
+        .cloned()
+    else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "reason": "部屋に入っていません" })),
         );
     };
-    let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
+    let Some(room_arc) = state
+        .rooms
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&pass)
+        .cloned()
+    else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "ok": false, "reason": "部屋が見つかりません" })),
         );
     };
-    room_arc.lock().unwrap().seen((state.clock)());
+    room_arc
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .seen((state.clock)());
 
-    let mut room = room_arc.lock().unwrap();
+    let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
     // 防御は、攻撃を受けている人だけが送れる
     if req.method == "defend" || req.method == "passDefense" {
         let st = state_to_value(&room.game.get_state(None));
@@ -1450,7 +1506,11 @@ async fn api_action(
                 room.push_raw(json!({ "type": "seatLeft", "playerId": seat_id }));
             }
             room.users.remove(&seat_id);
-            state.tokens.write().unwrap().remove(&req.token);
+            state
+                .tokens
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&req.token);
             json!({ "ok": true })
         }
         "surrender" => {
@@ -1603,15 +1663,27 @@ async fn api_stream(
     State(state): State<Arc<AppState>>,
     Query(q): Query<StreamQuery>,
 ) -> impl IntoResponse {
-    let Some((pass, seat_id)) = state.tokens.read().unwrap().get(&q.token).cloned() else {
+    let Some((pass, seat_id)) = state
+        .tokens
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&q.token)
+        .cloned()
+    else {
         return (StatusCode::FORBIDDEN, "invalid token").into_response();
     };
-    let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
+    let Some(room_arc) = state
+        .rooms
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&pass)
+        .cloned()
+    else {
         return (StatusCode::NOT_FOUND, "room missing").into_response();
     };
 
     let (init_view, mut rx) = {
-        let room = room_arc.lock().unwrap();
+        let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         (
             state_to_value(&room.game.get_state(Some(&seat_id))),
             room.tx.subscribe(),
@@ -1663,10 +1735,22 @@ async fn api_ws(
     State(state): State<Arc<AppState>>,
     Query(q): Query<StreamQuery>,
 ) -> impl IntoResponse {
-    let Some((pass, seat_id)) = state.tokens.read().unwrap().get(&q.token).cloned() else {
+    let Some((pass, seat_id)) = state
+        .tokens
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&q.token)
+        .cloned()
+    else {
         return (StatusCode::FORBIDDEN, "invalid token").into_response();
     };
-    let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
+    let Some(room_arc) = state
+        .rooms
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&pass)
+        .cloned()
+    else {
         return (StatusCode::NOT_FOUND, "room missing").into_response();
     };
     let clock = state.clock.clone();
@@ -1675,7 +1759,7 @@ async fn api_ws(
 
 /// その席向けの今の盤面
 fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
-    let room = room_arc.lock().unwrap();
+    let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
     room.state_msg(seat_id)
 }
 
@@ -1702,7 +1786,7 @@ async fn handle_ws(
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 ) {
     let (missed, snapshot_msg, mut rx) = {
-        let room = room_arc.lock().unwrap();
+        let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         let oldest_seq = room.ring.front().map(|m| m.seq).unwrap_or(room.seq + 1);
         let missed: Vec<SequencedMsg> = if last_seq > 0 && last_seq + 1 >= oldest_seq {
             room.ring
@@ -1718,7 +1802,7 @@ async fn handle_ws(
     };
     // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
     let conn_msg = {
-        let mut room = room_arc.lock().unwrap();
+        let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         room.seat_connected(&seat_id);
         room.seen(clock());
         SequencedMsg {
@@ -1776,7 +1860,7 @@ async fn handle_ws(
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let snap = {
-                            let room = room_arc.lock().unwrap();
+                            let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
                             room.state_msg(&seat_id)
                         };
                         let txt = serde_json::to_string(&snap).unwrap_or_default();
@@ -1855,7 +1939,7 @@ async fn api_economy_profile(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let prof = load_profile(&db, &acc.user_id);
     (
         StatusCode::OK,
@@ -1880,7 +1964,7 @@ async fn api_economy_gacha(
         Err(e) => return e,
     };
     let count = if req.count == 10 { 10 } else { 1 };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut prof = load_profile(&db, &acc.user_id);
     // 時刻に左右されない OS 由来の種（毎回違う）。抽選そのものは gacha::roll_many（rng を渡す純粋関数）
     let mut rng = Mulberry32::new(gacha::random_seed() ^ prof.gacha_rolls.wrapping_mul(2654435761));
@@ -1983,7 +2067,7 @@ async fn api_economy_buy(
         Ok(a) => a,
         Err(e) => return e,
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut prof = load_profile(&db, &acc.user_id);
     if prof.owned_skins.contains(&req.item_id) {
         return (

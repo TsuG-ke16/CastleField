@@ -182,3 +182,113 @@ async fn health_room_action_and_economy_persistence_work() {
 
     let _ = std::fs::remove_file(&tmp_db);
 }
+
+#[tokio::test]
+async fn cors_defaults_to_same_origin_and_respects_allowlist() {
+    use axum::routing::get;
+    use axum::Router;
+    use castlefield_server::build_cors_layer_from;
+
+    // 既定（未設定）では別オリジンへ Access-Control-Allow-Origin を返さない
+    let app_default = Router::new()
+        .route("/ping", get(|| async { "ok" }))
+        .layer(build_cors_layer_from(None));
+    let req = Request::builder()
+        .method("GET")
+        .uri("/ping")
+        .header("origin", "https://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let res = app_default.oneshot(req).await.unwrap();
+    assert!(
+        res.headers().get("access-control-allow-origin").is_none(),
+        "default CORS must not allow arbitrary origins"
+    );
+
+    // 許可リスト指定時は一致オリジンのみ許可
+    let app_allow =
+        Router::new()
+            .route("/ping", get(|| async { "ok" }))
+            .layer(build_cors_layer_from(Some(
+                "https://play.castlefield.example, https://staging.castlefield.example",
+            )));
+    let req_ok = Request::builder()
+        .method("GET")
+        .uri("/ping")
+        .header("origin", "https://play.castlefield.example")
+        .body(Body::empty())
+        .unwrap();
+    let res_ok = app_allow.clone().oneshot(req_ok).await.unwrap();
+    assert_eq!(
+        res_ok
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://play.castlefield.example")
+    );
+
+    let req_bad = Request::builder()
+        .method("GET")
+        .uri("/ping")
+        .header("origin", "https://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let res_bad = app_allow.oneshot(req_bad).await.unwrap();
+    assert!(res_bad
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+}
+
+#[tokio::test]
+async fn guest_secret_is_stored_hashed_in_redb() {
+    let root = repo_root();
+    let tmp_db = std::env::temp_dir().join(format!(
+        "castlefield_test_secret_hash_{}.redb",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_db);
+    let state = create_state(&root.join("data"), &tmp_db).expect("state");
+    let app = build_router(state.clone(), None);
+
+    let (st, g) = json_req(
+        &app,
+        "POST",
+        "/api/account/guest",
+        Some(json!({ "name": "HashTester" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let uid = g["userId"].as_str().unwrap();
+    let plain_secret = g["secret"].as_str().unwrap();
+
+    // DB 上には平文ではなく sha256:<hex> が保存されている
+    {
+        let db = state.db.lock().unwrap();
+        let txn = db.begin_read().unwrap();
+        let tbl = txn
+            .open_table(redb::TableDefinition::<&str, &str>::new("accounts"))
+            .unwrap();
+        let raw = tbl.get(uid).unwrap().unwrap();
+        let stored: Value = serde_json::from_str(raw.value()).unwrap();
+        let stored_secret = stored["secret"].as_str().unwrap();
+        assert!(
+            stored_secret.starts_with("sha256:"),
+            "stored secret must be hashed, got {stored_secret}"
+        );
+        assert_ne!(stored_secret, plain_secret);
+    }
+
+    // 発行された平文 secret で認証が通る
+    let (st, prof) = json_req(
+        &app,
+        "POST",
+        "/api/economy/profile",
+        Some(json!({ "userId": uid, "secret": plain_secret })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{prof}");
+    assert_eq!(prof["ok"], true);
+
+    let _ = std::fs::remove_file(&tmp_db);
+}

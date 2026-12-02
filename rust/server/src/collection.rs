@@ -53,7 +53,7 @@ pub async fn api_collection(
         Err(e) => return e,
     };
     let p = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         crate::load_profile(&db, &acc.user_id)
     };
     (
@@ -88,7 +88,7 @@ pub async fn api_collection_equip(
     if !known_slot {
         return no("そこには装備できません");
     }
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = crate::load_profile(&db, &acc.user_id);
     match &req.item_id {
         None => {
@@ -145,7 +145,7 @@ pub async fn api_collection_equip(
 /// 対戦の相手にも見せる装備（旧 Node 版の cosmeticsOf：アイコン・アイコンフレーム・称号は除く。見た目だけの品）
 pub(crate) fn cosmetics_of(state: &AppState, user_id: &str) -> BTreeMap<String, String> {
     let p = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         crate::load_profile(&db, user_id)
     };
     let mut e = equipped_of(state, &p);

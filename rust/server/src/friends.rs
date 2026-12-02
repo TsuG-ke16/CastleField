@@ -182,7 +182,7 @@ impl FriendRecord {
 
 /// 2人の関係（プロフィールの公開範囲に使う）：(フレンドか, どちらかがブロックしているか)
 pub(crate) fn relation(state: &AppState, a: &str, b: &str) -> Result<(bool, bool), String> {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let txn = db.begin_read().map_err(|e| e.to_string())?;
     let table = match txn.open_table(FRIENDS_TABLE) {
         Ok(t) => t,
@@ -251,7 +251,7 @@ pub(crate) fn delete_user(txn: &redb::WriteTransaction, uid: &str) -> Result<(),
 
 /// データの書き出し用：自分のフレンドコード・設定と、フレンド・申請・ブロックの相手の**名前だけ**（他人の userId は出さない）
 pub(crate) fn export_for(state: &AppState, uid: &str) -> Result<Value, String> {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let txn = db.begin_read().map_err(|x| x.to_string())?;
     let open = |def| match txn.open_table(def) {
         Ok(t) => Ok(Some(t)),
@@ -477,7 +477,7 @@ fn run(state: &AppState, req: &Req, f: impl FnOnce(&mut Ctx, &str) -> Result<Val
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": r })));
     }
     let now = (state.clock)();
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let out = (|| -> Result<Value, Fail> {
         let txn = db.begin_write().map_err(se)?;
         let v = {
@@ -524,7 +524,7 @@ fn run_read(
     if let Err(Fail::Logical(r)) = req.check() {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": r })));
     }
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let out = (|| -> Result<Value, Fail> {
         let txn = db.begin_read().map_err(se)?;
         let opt = |def| match txn.open_table(def) {
@@ -622,13 +622,12 @@ pub async fn api_search(
         if n == 0 || n > 16 {
             return no("1〜16文字で入れてください");
         }
-        if !state.friend_limits.lock().unwrap().hit(
-            me,
-            "search",
-            SEARCH_PER_MINUTE,
-            60_000,
-            (state.clock)(),
-        ) {
+        if !state
+            .friend_limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hit(me, "search", SEARCH_PER_MINUTE, 60_000, (state.clock)())
+        {
             return no("検索が多すぎます。少し待ってください");
         }
         let mine = c.load(me)?;
@@ -734,13 +733,12 @@ pub async fn api_request(
         if theirs.friends.len() >= MAX_FRIENDS || theirs.incoming.len() >= MAX_INCOMING {
             return no(NOT_SENT);
         }
-        if !state.friend_limits.lock().unwrap().hit(
-            me,
-            "request",
-            REQUESTS_PER_HOUR,
-            3_600_000,
-            c.now,
-        ) {
+        if !state
+            .friend_limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hit(me, "request", REQUESTS_PER_HOUR, 3_600_000, c.now)
+        {
             return no("申請が多すぎます。しばらくしてから送ってください");
         }
         let (mut mine, mut theirs) = (mine, theirs);
@@ -871,7 +869,7 @@ pub async fn api_list(
         let r = c.load(me)?;
         let now = (state.clock)();
         let friends = {
-            let mut live = state.friend_live.lock().unwrap();
+            let mut live = state.friend_live.lock().unwrap_or_else(|e| e.into_inner());
             live.touch(me, now);
             with_status(c, &live, &busy, describe(c, &r.friends, "addedAt")?, now)?
         };
@@ -987,7 +985,7 @@ pub async fn api_invite(
         {
             return no("招待が多すぎます。少し待ってください");
         }
-        let mut live = state.friend_live.lock().unwrap();
+        let mut live = state.friend_live.lock().unwrap_or_else(|e| e.into_inner());
         live.sweep(now);
         live.touch(me, now);
         // 同じ相手への古い招待は置きかえる
@@ -1014,7 +1012,7 @@ pub async fn api_invites(
         let now = (state.clock)();
         let mine = c.load(me)?;
         let pending: Vec<Invite> = {
-            let mut live = state.friend_live.lock().unwrap();
+            let mut live = state.friend_live.lock().unwrap_or_else(|e| e.into_inner());
             live.sweep(now);
             live.touch(me, now);
             live.invites
@@ -1051,7 +1049,7 @@ pub async fn api_invite_respond(
         };
         let now = (state.clock)();
         let inv = {
-            let mut live = state.friend_live.lock().unwrap();
+            let mut live = state.friend_live.lock().unwrap_or_else(|e| e.into_inner());
             live.sweep(now);
             let Some(pos) = live.invites.iter().position(|i| i.id == id && i.to == me) else {
                 return no("その招待はもうありません");

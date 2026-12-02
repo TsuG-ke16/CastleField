@@ -29,7 +29,7 @@ pub async fn api_home(
         Err(e) => return e,
     };
     let p = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         crate::load_profile(&db, &acc.user_id)
     };
     let cfg = &state.progress_cfg;

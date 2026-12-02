@@ -139,7 +139,7 @@ pub async fn api_profile_settings(
     }
     acc.privacy = Some(next.clone());
     {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = ranked::write_json(&db, ACCOUNTS_TABLE, &acc.user_id, &acc) {
             return reply(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -186,7 +186,7 @@ pub async fn api_profile_view(
     }
     let me_is_target = target_id == me.user_id;
     let target: Option<Account> = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         ranked::read_json(&db, ACCOUNTS_TABLE, &target_id)
     };
     let Some(target) = target else {
@@ -219,7 +219,7 @@ pub async fn api_profile_view(
     let base = ranked::public_profile(&state, &target_id);
     let stats = if can("stats") {
         let p = {
-            let db = state.db.lock().unwrap();
+            let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
             crate::load_profile(&db, &target_id)
         };
         json!({ "matches": p.matches, "wins": p.wins })
