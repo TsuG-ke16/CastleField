@@ -7,6 +7,7 @@ import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
+import { displayRates, gachaPool as poolFromShop, parseGachaRules } from '../engine/gachaRules';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
@@ -109,8 +110,14 @@ export function GachaScreen() {
     openTimerRef.current = window.setTimeout(finishOpening, 680);
   };
 
-  const remainingPity = Math.max(1, 40 - pityCount);
-  const pityPct = Math.min(100, (pityCount / 40) * 100);
+  // 値段・天井・提供割合は data/gacha.json から（サーバーのガチャも同じファイルを読む）
+  const rules = useMemo(() => parseGachaRules(data?.gacha), [data]);
+  const rates = useMemo(() => displayRates(rules, poolFromShop(data?.shop)), [rules, data]);
+  const epicAt = Math.max(1, rules.epicAt);
+  const remainingPity = Math.max(1, epicAt - pityCount);
+  const pityPct = Math.min(100, (pityCount / epicAt) * 100);
+  const tenTag = rules.tenGuarantee === 'rare' ? 'R' : RARITY_LABEL[rules.tenGuarantee] || rules.tenGuarantee;
+  const pct = (n: number) => (n >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(/\.?0+$/, '');
 
   return (
     <section className={styles.page} aria-label="王国の宝箱ガチャ">
@@ -193,27 +200,27 @@ export function GachaScreen() {
         <GameButton
           variant="normal-stone"
           size="md"
-          disabled={opening || coins < 100}
+          disabled={opening || coins < rules.costSingle}
           onClick={() => triggerRoll(1)}
         >
           <span>1回</span>
           <PaintedIcon name="coin" size={16} />
-          <span className="tabular">100</span>
+          <span className="tabular">{rules.costSingle}</span>
         </GameButton>
 
         <div className={styles.tenWrap}>
-          <span className={styles.guaranteeTag}>R以上1枠確定</span>
+          <span className={styles.guaranteeTag}>{tenTag}以上1枠確定</span>
           <GameButton
             variant="primary-gold"
             size="md"
             fullWidth
             crown
-            disabled={opening || coins < 900}
+            disabled={opening || coins < rules.costTen}
             onClick={() => triggerRoll(10)}
           >
             <span>10連</span>
             <PaintedIcon name="coin" size={16} />
-            <span className="tabular">900</span>
+            <span className="tabular">{rules.costTen}</span>
           </GameButton>
         </div>
       </div>
@@ -346,8 +353,17 @@ export function GachaScreen() {
                 </>
               ) : subModal === 'rates' ? (
                 <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.7 }}>
-                  <div>レジェンド：3% / エピック：12% / レア：35% / コモン：50%</div>
-                  <div>10連はレア以上1つ確定。40回エピック以上未排出で次回確定。</div>
+                  {[...rates].reverse().map((r) => (
+                    <div key={r.rarity} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>{RARITY_LABEL[r.rarity]}</span>
+                      <span className="tabular">{pct(r.percent)}%</span>
+                    </div>
+                  ))}
+                  <div style={{ marginTop: 6 }}>
+                    10連は{RARITY_LABEL[rules.tenGuarantee]}以上が1つ確定（9回目までに出ていなければ10回目）。
+                    {rules.epicAt > 0 && `エピック以上が出ないまま${rules.epicAt}回目になると、エピック以上が確定。`}
+                    すでに持っているスキンが出たときはポイントに変わります。
+                  </div>
                 </div>
               ) : (
                 <div style={{ maxHeight: 240, overflowY: 'auto', fontSize: 13, fontWeight: 700 }}>

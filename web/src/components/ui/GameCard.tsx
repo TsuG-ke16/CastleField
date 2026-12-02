@@ -12,6 +12,8 @@ interface GameCardProps {
   disabled?: boolean;
   countBadge?: number;
   width?: number;
+  /** 一覧用：画像を画面に近づくまで読み込まない（手札・バトルでは使わない） */
+  lazy?: boolean;
   onClick?: () => void;
 }
 
@@ -46,6 +48,7 @@ export function GameCard({
   disabled = false,
   countBadge,
   width,
+  lazy = false,
   onClick,
 }: GameCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -98,6 +101,8 @@ export function GameCard({
         <img
           src={imgSrc}
           alt={card.name}
+          loading={lazy ? 'lazy' : undefined}
+          decoding={lazy ? 'async' : undefined}
           className={styles.artImg}
           onError={() => {
             if (!imgFailed) {

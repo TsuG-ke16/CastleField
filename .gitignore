@@ -28,3 +28,6 @@ ui-tests/review/
 assets/v2/blender/previews/
 assets/models/diorama/renders/
 assets/models/diorama/tripo_refs/
+
+# update.sh のフロントのビルド用作業コピー
+.cf-stage/

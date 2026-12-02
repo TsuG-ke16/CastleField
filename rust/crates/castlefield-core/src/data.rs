@@ -1,6 +1,5 @@
-use std::collections::BTreeMap;
-
 use crate::json::{parse_json, JsonValue};
+pub use crate::ordered::OrderedMap;
 
 fn opt_str(v: &JsonValue, k: &str) -> Option<String> {
     v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string())
@@ -52,6 +51,10 @@ pub struct CardDef {
     pub per: Option<f64>,
     pub time: Option<String>,
     pub monster: Option<String>,
+    /// 獣（夜に攻撃が上がる。魔物の駒も獣として数える）
+    pub beast: bool,
+    /// ランダムサイコロのコスト（城HP・コイン・MP。0 は払えない）
+    pub random_cost: Option<(i32, i32, i32)>,
     pub description: Option<String>,
 }
 
@@ -87,6 +90,14 @@ impl CardDef {
             per: opt_f64(v, "per"),
             time: opt_str(v, "time"),
             monster: opt_str(v, "monster"),
+            beast: opt_bool(v, "beast").unwrap_or(false),
+            random_cost: v.get("randomCost").map(|c| {
+                (
+                    opt_i32(c, "hp").unwrap_or(0),
+                    opt_i32(c, "coins").unwrap_or(0),
+                    opt_i32(c, "mp").unwrap_or(0),
+                )
+            }),
             description: opt_str(v, "description"),
         })
     }
@@ -130,8 +141,26 @@ pub struct RulesDef {
     pub mulligan: bool,
     pub overdrive_hp_ratio: Option<f64>,
     pub overdrive_attack: Option<i32>,
+    /// 夜が続く周回の数（JS の nightRounds。既定2）・昼のとき周回の始めに夜になる確率（既定0）・夜になりはじめる周回（既定2）
+    pub night_rounds: i32,
+    pub night_chance: f64,
+    pub night_first_round: i32,
     pub mp_per_turn: Option<i32>,
     pub mp_all_cards: bool,
+    /// 魔物（JS の DEFAULT_RULES と同じ既定値）：後半ほど強い魔物が出やすい・放置で育つ周回と倍率・ごほうびが1つ上になる確率・夜の城への攻撃の上乗せ
+    pub monster_late_bias: f64,
+    pub monster_evolve_every: u32,
+    pub monster_evolve_multiplier: f64,
+    pub reward_lucky_chance: f64,
+    pub night_monster_attack: i32,
+    /// 夜の獣・忍者（暗殺者）の攻撃の上乗せ（JS の既定は0）
+    pub night_beast_attack: i32,
+    pub night_stealth_attack: i32,
+    /// 天候：出はじめる周回（既定2）と、ふつうの天気のとき新しい天候になる確率（既定0）
+    pub weather_first_round: u32,
+    pub weather_change_chance: f64,
+    /// 後攻の最初の MP に足す量（既定0）
+    pub second_player_mp: i32,
 }
 
 impl Default for RulesDef {
@@ -173,8 +202,21 @@ impl Default for RulesDef {
             mulligan: false,
             overdrive_hp_ratio: None,
             overdrive_attack: None,
+            night_rounds: 2,
+            night_chance: 0.0,
+            night_first_round: 2,
             mp_per_turn: None,
             mp_all_cards: false,
+            monster_late_bias: 0.0,
+            monster_evolve_every: 0,
+            monster_evolve_multiplier: 1.0,
+            reward_lucky_chance: 0.0,
+            night_monster_attack: 0,
+            night_beast_attack: 0,
+            night_stealth_attack: 0,
+            weather_first_round: 2,
+            weather_change_chance: 0.0,
+            second_player_mp: 0,
         }
     }
 }
@@ -184,7 +226,8 @@ impl RulesDef {
         let d = Self::default();
         Self {
             castle_max_hp: opt_i32(v, "castleMaxHp").unwrap_or(d.castle_max_hp),
-            second_player_castle_bonus: opt_i32(v, "secondPlayerCastleBonus").unwrap_or(d.second_player_castle_bonus),
+            second_player_castle_bonus: opt_i32(v, "secondPlayerCastleBonus")
+                .unwrap_or(d.second_player_castle_bonus),
             initial_hand: opt_usize(v, "initialHand").unwrap_or(d.initial_hand),
             draw_per_turn: opt_usize(v, "drawPerTurn").unwrap_or(d.draw_per_turn),
             first_turn_draw: opt_usize(v, "firstTurnDraw").unwrap_or(d.first_turn_draw),
@@ -194,11 +237,14 @@ impl RulesDef {
             lane_count: opt_usize(v, "laneCount").unwrap_or(d.lane_count),
             defense_reaction: opt_bool(v, "defenseReaction").unwrap_or(d.defense_reaction),
             advance_after_win: opt_bool(v, "advanceAfterWin").unwrap_or(d.advance_after_win),
-            soldier_castle_damage_multiplier: opt_i32(v, "soldierCastleDamageMultiplier").unwrap_or(d.soldier_castle_damage_multiplier),
+            soldier_castle_damage_multiplier: opt_i32(v, "soldierCastleDamageMultiplier")
+                .unwrap_or(d.soldier_castle_damage_multiplier),
             element_bonus: opt_i32(v, "elementBonus").unwrap_or(d.element_bonus),
             monster_first_round: opt_u32(v, "monsterFirstRound").unwrap_or(d.monster_first_round),
-            monster_cooldown_rounds: opt_u32(v, "monsterCooldownRounds").unwrap_or(d.monster_cooldown_rounds),
-            monster_spawn_chance: opt_f64(v, "monsterSpawnChance").unwrap_or(d.monster_spawn_chance),
+            monster_cooldown_rounds: opt_u32(v, "monsterCooldownRounds")
+                .unwrap_or(d.monster_cooldown_rounds),
+            monster_spawn_chance: opt_f64(v, "monsterSpawnChance")
+                .unwrap_or(d.monster_spawn_chance),
             player_count: opt_usize(v, "playerCount").unwrap_or(d.player_count),
             max_rounds: opt_u32(v, "maxRounds").unwrap_or(d.max_rounds),
             deck_mode: opt_str(v, "deckMode").unwrap_or(d.deck_mode),
@@ -207,20 +253,40 @@ impl RulesDef {
             soldiers_per_turn: opt_usize(v, "soldiersPerTurn").unwrap_or(d.soldiers_per_turn),
             initial_coins: opt_i32(v, "initialCoins").unwrap_or(d.initial_coins),
             coin_per_turn: opt_i32(v, "coinPerTurn").unwrap_or(d.coin_per_turn),
-            monster_attack_growth: opt_i32(v, "monsterAttackGrowth").unwrap_or(d.monster_attack_growth),
+            monster_attack_growth: opt_i32(v, "monsterAttackGrowth")
+                .unwrap_or(d.monster_attack_growth),
             initial_mp: opt_i32(v, "initialMp").unwrap_or(d.initial_mp),
             max_mp: opt_i32(v, "maxMp").unwrap_or(d.max_mp),
             armor_max: opt_i32(v, "armorMax").unwrap_or(d.armor_max),
             poison_turns: opt_i32(v, "poisonTurns"),
             poison_max: opt_i32(v, "poisonMax"),
             coin_cards_per_turn: opt_i32(v, "coinCardsPerTurn").unwrap_or(d.coin_cards_per_turn),
-            second_player_hand_bonus: opt_usize(v, "secondPlayerHandBonus").unwrap_or(d.second_player_hand_bonus),
+            second_player_hand_bonus: opt_usize(v, "secondPlayerHandBonus")
+                .unwrap_or(d.second_player_hand_bonus),
             second_player_armor: opt_i32(v, "secondPlayerArmor").unwrap_or(d.second_player_armor),
             mulligan: opt_bool(v, "mulligan").unwrap_or(d.mulligan),
             overdrive_hp_ratio: opt_f64(v, "overdriveHpRatio"),
             overdrive_attack: opt_i32(v, "overdriveAttack"),
+            night_rounds: opt_i32(v, "nightRounds").unwrap_or(d.night_rounds),
+            night_chance: opt_f64(v, "nightChance").unwrap_or(d.night_chance),
+            night_first_round: opt_i32(v, "nightFirstRound").unwrap_or(d.night_first_round),
             mp_per_turn: opt_i32(v, "mpPerTurn"),
             mp_all_cards: opt_bool(v, "mpAllCards").unwrap_or(d.mp_all_cards),
+            monster_late_bias: opt_f64(v, "monsterLateBias").unwrap_or(d.monster_late_bias),
+            monster_evolve_every: opt_u32(v, "monsterEvolveEvery")
+                .unwrap_or(d.monster_evolve_every),
+            monster_evolve_multiplier: opt_f64(v, "monsterEvolveMultiplier")
+                .unwrap_or(d.monster_evolve_multiplier),
+            reward_lucky_chance: opt_f64(v, "rewardLuckyChance").unwrap_or(d.reward_lucky_chance),
+            night_monster_attack: opt_i32(v, "nightMonsterAttack")
+                .unwrap_or(d.night_monster_attack),
+            night_beast_attack: opt_i32(v, "nightBeastAttack").unwrap_or(d.night_beast_attack),
+            night_stealth_attack: opt_i32(v, "nightStealthAttack")
+                .unwrap_or(d.night_stealth_attack),
+            weather_first_round: opt_u32(v, "weatherFirstRound").unwrap_or(d.weather_first_round),
+            weather_change_chance: opt_f64(v, "weatherChangeChance")
+                .unwrap_or(d.weather_change_chance),
+            second_player_mp: opt_i32(v, "secondPlayerMp").unwrap_or(d.second_player_mp),
         }
     }
 }
@@ -235,6 +301,8 @@ pub struct MonsterDef {
     pub attack_every: u32,
     pub weight: Option<f64>,
     pub reward_rarity: Option<String>,
+    /// 倒したときのコイン（書かなければ0。今のデータはカードのごほうび rewardRarity だけ）
+    pub reward: Option<i32>,
 }
 
 impl MonsterDef {
@@ -248,6 +316,7 @@ impl MonsterDef {
             attack_every: opt_u32(v, "attackEvery").unwrap_or(1),
             weight: opt_f64(v, "weight"),
             reward_rarity: opt_str(v, "rewardRarity"),
+            reward: opt_i32(v, "reward"),
         })
     }
 }
@@ -268,9 +337,10 @@ pub struct UpgradeDef {
 
 impl UpgradeDef {
     pub fn from_json(v: &JsonValue) -> Result<Self, String> {
-        let costs = v.get("costs").and_then(|x| x.as_array()).map(|arr| {
-            arr.iter().filter_map(|e| e.as_i32()).collect()
-        });
+        let costs = v
+            .get("costs")
+            .and_then(|x| x.as_array())
+            .map(|arr| arr.iter().filter_map(|e| e.as_i32()).collect());
         Ok(Self {
             name: opt_str(v, "name").ok_or("UpgradeDef missing name")?,
             effect: opt_str(v, "effect").ok_or("UpgradeDef missing effect")?,
@@ -310,17 +380,18 @@ impl CastleDef {
 #[derive(Debug, Clone)]
 pub struct DeckDef {
     pub name: String,
-    pub cards: BTreeMap<String, u32>,
+    /// デッキに入れるカードと枚数。`data/decks.json` に書かれた順（JS と同じ順で山札を作るため）
+    pub cards: Vec<(String, u32)>,
     pub cost_deck: bool,
 }
 
 impl DeckDef {
     pub fn from_json(v: &JsonValue) -> Result<Self, String> {
-        let mut cards = BTreeMap::new();
+        let mut cards = Vec::new();
         if let Some(m) = v.get("cards").and_then(|x| x.as_object()) {
             for (k, cnt) in m {
                 if let Some(n) = cnt.as_u32() {
-                    cards.insert(k.clone(), n);
+                    cards.push((k.clone(), n));
                 }
             }
         }
@@ -339,6 +410,8 @@ pub struct RarityDef {
     pub color: Option<String>,
     pub mp_cost: Option<i32>,
     pub deck_cost: Option<i32>,
+    /// 合成・ラッキーの「1つ上」の並びに入らない別枠（スペシャル）
+    pub special: bool,
 }
 
 impl RarityDef {
@@ -349,6 +422,7 @@ impl RarityDef {
             color: opt_str(v, "color"),
             mp_cost: opt_i32(v, "mpCost"),
             deck_cost: opt_i32(v, "deckCost"),
+            special: opt_bool(v, "special").unwrap_or(false),
         })
     }
 }
@@ -356,18 +430,84 @@ impl RarityDef {
 #[derive(Debug, Clone)]
 pub struct StageDef {
     pub name: String,
+    /// 毎試合ランダムに選ぶときの重み（JS の pickStage）
+    pub weight: Option<f64>,
     pub element: Option<String>,
     pub element_multiplier: Option<f64>,
     pub mp_per_turn: Option<i32>,
+    /// 夜になる確率（rules.nightChance より優先）・夜が長くなる周回・天候の出やすさの倍率（JS と同じ）
+    pub night_chance: Option<f64>,
+    pub night_rounds_bonus: i32,
+    pub weather_weights: OrderedMap<f64>,
+    /// カードの効果（effect）ごとに、数値（amount。凍結は turns）に足す量（溶岩・氷・遺跡。JS の stageEffectBonus）
+    pub effect_bonus: OrderedMap<i32>,
+    /// 溶岩：ターンの終わりに、手番の人の兵士全員に与える灼熱（盾は効く）
+    pub heat: i32,
+    /// 砂漠：弓兵・魔法使いの射程から引く（最低1）
+    pub range_penalty: i32,
+    /// 氷：進む兵士が止められずに歩き切ったら、この確率で1マス余分に進む
+    pub slip_chance: Option<f64>,
+    /// 溶岩：ターンの終わりに、このマス（自分の城から数えた position）にいる兵士はやけど
+    pub lava_squares: Vec<usize>,
+    /// やけど（amount, turns）
+    pub burn: Option<(i32, i32)>,
+    /// 噴火（chance, amount）：周回の始めに、どこかの道の1マス
+    pub eruption: Option<(f64, i32)>,
 }
 
 impl StageDef {
     pub fn from_json(v: &JsonValue) -> Result<Self, String> {
+        let mut weather_weights = OrderedMap::new();
+        if let Some(m) = v.get("weatherWeights").and_then(|x| x.as_object()) {
+            for (k, w) in m.iter() {
+                if let Some(f) = w.as_f64() {
+                    weather_weights.insert(k.clone(), f);
+                }
+            }
+        }
+        let mut effect_bonus = OrderedMap::new();
+        if let Some(m) = v.get("effectBonus").and_then(|x| x.as_object()) {
+            for (k, b) in m.iter() {
+                if let Some(n) = b.as_f64() {
+                    effect_bonus.insert(k.clone(), n as i32);
+                }
+            }
+        }
         Ok(Self {
             name: opt_str(v, "name").ok_or("StageDef missing name")?,
+            weight: opt_f64(v, "weight"),
             element: opt_str(v, "element"),
             element_multiplier: opt_f64(v, "elementMultiplier"),
             mp_per_turn: opt_i32(v, "mpPerTurn"),
+            night_chance: opt_f64(v, "nightChance"),
+            night_rounds_bonus: opt_i32(v, "nightRoundsBonus").unwrap_or(0),
+            weather_weights,
+            effect_bonus,
+            heat: opt_i32(v, "heat").unwrap_or(0),
+            range_penalty: opt_i32(v, "rangePenalty").unwrap_or(0),
+            slip_chance: opt_f64(v, "slipChance"),
+            lava_squares: v
+                .get("lavaSquares")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|n| n.as_f64())
+                        .map(|n| n as usize)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            burn: v.get("burn").map(|b| {
+                (
+                    opt_i32(b, "amount").unwrap_or(0),
+                    opt_i32(b, "turns").unwrap_or(0),
+                )
+            }),
+            eruption: v.get("eruption").map(|b| {
+                (
+                    opt_f64(b, "chance").unwrap_or(0.0),
+                    opt_i32(b, "amount").unwrap_or(0),
+                )
+            }),
         })
     }
 }
@@ -381,6 +521,9 @@ pub struct WeatherDef {
     pub stop_march: Option<bool>,
     pub sand_damage: Option<i32>,
     pub coin_per_turn: Option<i32>,
+    /// 属性ごとのダメージ・回復の上乗せ（晴れ・雨）と、大雨の雷のダメージ
+    pub element_bonus: OrderedMap<i32>,
+    pub lightning: Option<i32>,
 }
 
 impl WeatherDef {
@@ -392,6 +535,14 @@ impl WeatherDef {
                 None
             }
         });
+        let mut element_bonus = OrderedMap::new();
+        if let Some(m) = v.get("elementBonus").and_then(|x| x.as_object()) {
+            for (k, b) in m.iter() {
+                if let Some(n) = b.as_i32() {
+                    element_bonus.insert(k.clone(), n);
+                }
+            }
+        }
         Ok(Self {
             name: opt_str(v, "name").ok_or("WeatherDef missing name")?,
             weight: opt_f64(v, "weight"),
@@ -400,6 +551,8 @@ impl WeatherDef {
             stop_march: opt_bool(v, "stopMarch"),
             sand_damage: opt_i32(v, "sandDamage"),
             coin_per_turn: opt_i32(v, "coinPerTurn"),
+            element_bonus,
+            lightning: opt_i32(v, "lightning"),
         })
     }
 }
@@ -416,7 +569,9 @@ impl GameSetup {
     pub fn from_json(v: &JsonValue) -> Self {
         let str_list = |k: &str| {
             v.get(k).and_then(|x| x.as_array()).map(|arr| {
-                arr.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()
+                arr.iter()
+                    .filter_map(|e| e.as_str().map(|s| s.to_string()))
+                    .collect()
             })
         };
         Self {
@@ -429,16 +584,17 @@ impl GameSetup {
 }
 
 #[derive(Debug, Clone)]
+/// data/*.json のマップは、書かれた順のまま持つ（JS の Object.keys と同じ順で乱数を使うため）
 pub struct GameConfig {
-    pub cards: BTreeMap<String, CardDef>,
+    pub cards: OrderedMap<CardDef>,
     pub rules: RulesDef,
-    pub monsters: Option<BTreeMap<String, MonsterDef>>,
-    pub upgrades: Option<BTreeMap<String, UpgradeDef>>,
-    pub castles: Option<BTreeMap<String, CastleDef>>,
-    pub decks: Option<BTreeMap<String, DeckDef>>,
-    pub rarities: Option<BTreeMap<String, RarityDef>>,
-    pub stages: Option<BTreeMap<String, StageDef>>,
-    pub weather: Option<BTreeMap<String, WeatherDef>>,
+    pub monsters: Option<OrderedMap<MonsterDef>>,
+    pub upgrades: Option<OrderedMap<UpgradeDef>>,
+    pub castles: Option<OrderedMap<CastleDef>>,
+    pub decks: Option<OrderedMap<DeckDef>>,
+    pub rarities: Option<OrderedMap<RarityDef>>,
+    pub stages: Option<OrderedMap<StageDef>>,
+    pub weather: Option<OrderedMap<WeatherDef>>,
     pub setup: Option<GameSetup>,
     pub seed: u32,
 }
@@ -446,9 +602,9 @@ pub struct GameConfig {
 pub fn parse_map<T>(
     v: &JsonValue,
     parse_item: impl Fn(&JsonValue) -> Result<T, String>,
-) -> Result<BTreeMap<String, T>, String> {
+) -> Result<OrderedMap<T>, String> {
     let map = v.as_object().ok_or("expected JSON object map")?;
-    let mut out = BTreeMap::new();
+    let mut out = OrderedMap::new();
     for (k, val) in map {
         out.insert(k.clone(), parse_item(val)?);
     }
@@ -458,7 +614,7 @@ pub fn parse_map<T>(
 pub fn parse_map_str<T>(
     json: &str,
     parse_item: impl Fn(&JsonValue) -> Result<T, String>,
-) -> Result<BTreeMap<String, T>, String> {
+) -> Result<OrderedMap<T>, String> {
     let val = parse_json(json)?;
     parse_map(&val, parse_item)
 }
@@ -478,7 +634,7 @@ impl GameConfig {
             root: &JsonValue,
             k: &str,
             f: fn(&JsonValue) -> Result<T, String>,
-        ) -> Result<Option<BTreeMap<String, T>>, String> {
+        ) -> Result<Option<OrderedMap<T>>, String> {
             match root.get(k) {
                 Some(sub) if !matches!(sub, JsonValue::Null) => Ok(Some(parse_map(sub, f)?)),
                 _ => Ok(None),
@@ -495,7 +651,10 @@ impl GameConfig {
             rarities: opt_map(v, "rarities", RarityDef::from_json)?,
             stages: opt_map(v, "stages", StageDef::from_json)?,
             weather: opt_map(v, "weather", WeatherDef::from_json)?,
-            setup: v.get("setup").filter(|x| !matches!(x, JsonValue::Null)).map(GameSetup::from_json),
+            setup: v
+                .get("setup")
+                .filter(|x| !matches!(x, JsonValue::Null))
+                .map(GameSetup::from_json),
             seed: opt_u32(v, "seed").unwrap_or(1),
         })
     }

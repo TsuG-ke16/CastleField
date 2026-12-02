@@ -1,0 +1,1396 @@
+{
+  "cases": [
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "common_1",
+        "uncommon_1",
+        "common_1",
+        "common_0",
+        "rare_1",
+        "uncommon_1",
+        "uncommon_1",
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 0
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_2",
+        "epic_0",
+        "uncommon_2",
+        "common_2",
+        "common_1",
+        "common_1",
+        "common_0",
+        "common_0",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 7,
+      "seed": 1
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_1",
+        "rare_1",
+        "common_1",
+        "uncommon_0",
+        "uncommon_0",
+        "common_2",
+        "common_0",
+        "uncommon_1",
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 0,
+      "seed": 2
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "uncommon_1",
+        "common_0",
+        "common_1",
+        "common_0",
+        "uncommon_1",
+        "uncommon_2",
+        "common_2",
+        "rare_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 3
+    },
+    {
+      "count": 10,
+      "ids": [
+        "rare_0",
+        "common_0",
+        "common_1",
+        "common_2",
+        "uncommon_2",
+        "uncommon_1",
+        "uncommon_2",
+        "common_2",
+        "common_1",
+        "uncommon_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 4
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_2",
+        "common_1",
+        "common_1",
+        "uncommon_1",
+        "rare_0",
+        "uncommon_2",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "uncommon_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 5
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_2",
+        "epic_0",
+        "rare_1",
+        "common_0",
+        "common_2",
+        "uncommon_1",
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 5,
+      "seed": 6
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "epic_2",
+        "common_1",
+        "common_0",
+        "common_2",
+        "common_0",
+        "uncommon_1",
+        "common_1",
+        "common_1",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 8,
+      "seed": 7
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_1",
+        "common_2",
+        "common_1",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_2",
+        "uncommon_0",
+        "rare_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 8
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_2",
+        "common_2",
+        "uncommon_2",
+        "common_2",
+        "common_1",
+        "uncommon_1",
+        "common_2",
+        "common_2",
+        "uncommon_1",
+        "rare_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 9
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_2",
+        "uncommon_2",
+        "common_1",
+        "common_0",
+        "common_2",
+        "rare_0",
+        "common_1",
+        "common_2",
+        "common_2",
+        "rare_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 10
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_1",
+        "uncommon_1",
+        "rare_1",
+        "common_1",
+        "uncommon_1",
+        "common_2",
+        "common_2",
+        "uncommon_0",
+        "common_0",
+        "common_1"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 11
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "common_1",
+        "uncommon_1",
+        "epic_1",
+        "common_0",
+        "rare_1",
+        "uncommon_1",
+        "uncommon_1",
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 0
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_2",
+        "epic_0",
+        "uncommon_2",
+        "common_2",
+        "common_1",
+        "common_1",
+        "common_0",
+        "common_0",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 7,
+      "seed": 1
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_1",
+        "rare_1",
+        "common_1",
+        "epic_0",
+        "uncommon_0",
+        "common_2",
+        "common_0",
+        "uncommon_1",
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 0,
+      "seed": 2
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "uncommon_1",
+        "common_0",
+        "epic_1",
+        "common_0",
+        "uncommon_1",
+        "uncommon_2",
+        "common_2",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 3
+    },
+    {
+      "count": 10,
+      "ids": [
+        "rare_0",
+        "common_0",
+        "common_1",
+        "common_2",
+        "epic_2",
+        "uncommon_1",
+        "uncommon_2",
+        "common_2",
+        "common_1",
+        "uncommon_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 4
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_2",
+        "common_1",
+        "common_1",
+        "uncommon_1",
+        "legendary_0",
+        "uncommon_2",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "uncommon_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 5
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_2",
+        "legendary_0",
+        "rare_1",
+        "common_0",
+        "common_2",
+        "uncommon_1",
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 6
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "epic_2",
+        "common_1",
+        "common_0",
+        "common_2",
+        "common_0",
+        "uncommon_1",
+        "common_1",
+        "common_1",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 8,
+      "seed": 7
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_1",
+        "common_2",
+        "common_1",
+        "uncommon_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "common_2",
+        "uncommon_0",
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 8
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_2",
+        "common_2",
+        "uncommon_2",
+        "common_2",
+        "epic_1",
+        "uncommon_1",
+        "common_2",
+        "common_2",
+        "uncommon_1",
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 9
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_2",
+        "uncommon_2",
+        "common_1",
+        "common_0",
+        "epic_2",
+        "rare_0",
+        "common_1",
+        "common_2",
+        "common_2",
+        "rare_0"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 10
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_1",
+        "uncommon_1",
+        "rare_1",
+        "common_1",
+        "epic_1",
+        "common_2",
+        "common_2",
+        "uncommon_0",
+        "common_0",
+        "common_1"
+      ],
+      "per": 3,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 11
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 0
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 1
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 2
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 3
+    },
+    {
+      "count": 1,
+      "ids": [
+        "legendary_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 4
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_2"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 5
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 6
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 7
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_1"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 8
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_2"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 9
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_2"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 10
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_1"
+      ],
+      "per": 3,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 11
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 0
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 1
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 2
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 3
+    },
+    {
+      "count": 1,
+      "ids": [
+        "rare_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 4
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 5
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 6
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 7
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_1"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 8
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 9
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_2"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 10
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_1"
+      ],
+      "per": 3,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 11
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 0
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "epic_0",
+        "common_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 0,
+      "seed": 1
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "rare_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 2
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "rare_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 3
+    },
+    {
+      "count": 10,
+      "ids": [
+        "rare_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "uncommon_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 2,
+      "seed": 4
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 5
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "rare_0",
+        "epic_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 6
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "epic_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 7,
+      "seed": 7
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "rare_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 8
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "rare_0",
+        "common_0",
+        "uncommon_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "common_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 9
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "rare_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "legendary_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 0,
+      "seed": 10
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 10,
+      "seed": 11
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "common_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 0
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "epic_0",
+        "common_0",
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 0,
+      "seed": 1
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "legendary_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 2
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 3
+    },
+    {
+      "count": 10,
+      "ids": [
+        "rare_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "epic_0",
+        "uncommon_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 2,
+      "seed": 4
+    },
+    {
+      "count": 10,
+      "ids": [
+        "uncommon_0",
+        "uncommon_0",
+        "common_0",
+        "uncommon_0",
+        "epic_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 5
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "rare_0",
+        "epic_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 1,
+      "seed": 6
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "epic_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 7,
+      "seed": 7
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "uncommon_0",
+        "epic_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "common_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 8
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "rare_0",
+        "common_0",
+        "uncommon_0",
+        "epic_0",
+        "uncommon_0",
+        "common_0",
+        "rare_0",
+        "common_0",
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 9
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "rare_0",
+        "uncommon_0",
+        "uncommon_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "legendary_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 0,
+      "seed": 10
+    },
+    {
+      "count": 10,
+      "ids": [
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0",
+        "epic_0",
+        "common_0",
+        "common_0",
+        "common_0",
+        "uncommon_0",
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 35,
+      "pityAfter": 5,
+      "seed": 11
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 0
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 1
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 2
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 3
+    },
+    {
+      "count": 1,
+      "ids": [
+        "legendary_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 4
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 5
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 6
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 7
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 8
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 9
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 10
+    },
+    {
+      "count": 1,
+      "ids": [
+        "epic_0"
+      ],
+      "per": 1,
+      "pity": 39,
+      "pityAfter": 0,
+      "seed": 11
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 0
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 1
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 2
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 3
+    },
+    {
+      "count": 1,
+      "ids": [
+        "rare_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 4
+    },
+    {
+      "count": 1,
+      "ids": [
+        "uncommon_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 5
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 6
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 7
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 8
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 9
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 10
+    },
+    {
+      "count": 1,
+      "ids": [
+        "common_0"
+      ],
+      "per": 1,
+      "pity": 0,
+      "pityAfter": 1,
+      "seed": 11
+    }
+  ]
+}

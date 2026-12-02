@@ -173,9 +173,12 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
           placeholder="スキル名・効果で探す…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label="スキル名・効果で探す"
           style={{
             flex: 1,
-            minHeight: 38,
+            // min-width: 0 がないと、入力欄が縮まずに「全リセット」が画面の外へ押し出される（360px幅）
+            minWidth: 0,
+            minHeight: 44,
             borderRadius: 10,
             border: '2px solid #4a2e1a',
             background: '#fffdf7',
@@ -200,7 +203,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             ヒット {matchedCount}件
           </span>
         )}
-        <GameButton size="sm" variant="danger-ruby" onClick={resetSkills}>
+        <GameButton size="sm" variant="danger-ruby" onClick={resetSkills} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           全リセット
         </GameButton>
       </div>
@@ -224,6 +227,8 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             onClick={() => setActiveGroup(null)}
             style={{
               flexShrink: 0,
+              minHeight: 44,
+              minWidth: 44,
               padding: '4px 10px',
               borderRadius: 999,
               border: '2px solid #4a2e1a',
@@ -250,6 +255,8 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
               onClick={() => setActiveGroup(activeGroup === g ? null : g)}
               style={{
                 flexShrink: 0,
+                minHeight: 44,
+                minWidth: 44,
                 padding: '4px 10px',
                 borderRadius: 999,
                 border: '2px solid #4a2e1a',
