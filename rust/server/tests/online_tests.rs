@@ -218,3 +218,848 @@ async fn cpu_level_is_chosen_on_join() {
     }
     let _ = std::fs::remove_file(&db);
 }
+
+async fn guest(app: &axum::Router, name: &str) -> Value {
+    let (_, g) = post(app, "/api/account/guest", json!({ "name": name })).await;
+    json!({ "userId": g["userId"], "secret": g["secret"] })
+}
+
+fn join_body(pass: &str, name: &str, who: Option<&Value>, cpu: bool) -> Value {
+    let mut b = json!({ "passphrase": pass, "name": name, "cpu": cpu });
+    if let Some(w) = who {
+        b["userId"] = w["userId"].clone();
+        b["secret"] = w["secret"].clone();
+    }
+    b
+}
+
+/// 手番の人がターンを終えるのを n 回くり返し、そのあと loser の席が降参する
+async fn play_and_surrender(
+    app: &axum::Router,
+    tokens: &std::collections::HashMap<String, String>,
+    turns: usize,
+    loser: &str,
+) {
+    // マリガン：全員が引き直さずに始める（マリガンがない・済んだときは断られるだけ）
+    for t in tokens.values() {
+        post(
+            app,
+            "/api/action",
+            json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+    }
+    for _ in 0..turns {
+        let any = tokens.values().next().unwrap();
+        let (_, st) = post(
+            app,
+            "/api/action",
+            json!({ "token": any, "method": "getState" }),
+        )
+        .await;
+        let cur = st["state"]["currentPlayer"].as_str().unwrap().to_string();
+        let Some(t) = tokens.get(&cur) else { break };
+        let (_, r) = post(
+            app,
+            "/api/action",
+            json!({ "token": t, "method": "endTurn" }),
+        )
+        .await;
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
+    let (_, r) = post(
+        app,
+        "/api/action",
+        json!({ "token": tokens[loser], "method": "surrender" }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+}
+
+async fn xp_of(app: &axum::Router, who: &Value) -> Value {
+    post(app, "/api/progress", who.clone()).await.1
+}
+
+#[tokio::test]
+async fn server_decided_matches_give_xp_and_level_rewards() {
+    let db = std::env::temp_dir().join(format!("cf_online_xp_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+
+    // 人どうし・4手番以上：勝ち 20+15、負け 20
+    let round = |pass: &'static str| {
+        let app = app.clone();
+        let (a, b) = (a.clone(), b.clone());
+        async move {
+            let (_, ja) = post(&app, "/api/join", join_body(pass, "A", Some(&a), false)).await;
+            let (_, jb) = post(&app, "/api/join", join_body(pass, "B", Some(&b), false)).await;
+            let mut tokens = std::collections::HashMap::new();
+            tokens.insert(
+                ja["playerId"].as_str().unwrap().to_string(),
+                ja["token"].as_str().unwrap().to_string(),
+            );
+            tokens.insert(
+                jb["playerId"].as_str().unwrap().to_string(),
+                jb["token"].as_str().unwrap().to_string(),
+            );
+            (tokens, jb["playerId"].as_str().unwrap().to_string())
+        }
+    };
+    let (tokens, seat_b) = round("xp-1").await;
+    play_and_surrender(&app, &tokens, 4, &seat_b).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 35);
+    assert_eq!(xp_of(&app, &b).await["xp"], 20);
+
+    // すぐ終わった試合（turn が minTurns の4に届かない：2回ターンを終えると turn は3）は0
+    let (tokens, seat_b) = round("xp-2").await;
+    play_and_surrender(&app, &tokens, 2, &seat_b).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 35);
+
+    // もう1回勝つと 70 でレベル2。レベル報酬を受け取れる（1回だけ）
+    let (tokens, seat_b) = round("xp-3").await;
+    play_and_surrender(&app, &tokens, 5, &seat_b).await;
+    let p = xp_of(&app, &a).await;
+    assert_eq!(p["xp"], 70);
+    assert_eq!(p["level"], 2);
+    assert_eq!(p["title"], "見習い兵");
+    assert_eq!(p["rewards"], json!([{ "level": 2, "coins": 20 }]));
+    let before = p["coins"].as_i64().unwrap();
+    let c = post(&app, "/api/progress/claim", a.clone()).await.1;
+    assert_eq!(c["ok"], true, "{c}");
+    assert_eq!(c["coinsGained"], 20);
+    assert_eq!(c["coins"].as_i64().unwrap(), before + 20);
+    let again = post(&app, "/api/progress/claim", with_level(&a, 2)).await.1;
+    assert_eq!(again["reason"], "もう受け取っています");
+    let early = post(&app, "/api/progress/claim", with_level(&a, 3)).await.1;
+    assert_eq!(early["reason"], "まだ受け取れません");
+
+    // CPU が相手：0.5倍（負けて 20×0.5＝10）
+    let b_before = xp_of(&app, &b).await["xp"].as_u64().unwrap();
+    assert_eq!(b_before, 40, "負け2回（すぐ終わった試合は0）");
+    let (_, jc) = post(&app, "/api/join", join_body("xp-cpu", "B", Some(&b), true)).await;
+    let mut tokens = std::collections::HashMap::new();
+    tokens.insert(
+        jc["playerId"].as_str().unwrap().to_string(),
+        jc["token"].as_str().unwrap().to_string(),
+    );
+    let seat = jc["playerId"].as_str().unwrap().to_string();
+    post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "mulligan", "args": [[]] }),
+    )
+    .await;
+    // turn が4になるまで進める（CPU の攻撃で防御を聞かれたら受ける）
+    for _ in 0..30 {
+        let (_, st) = post(
+            &app,
+            "/api/action",
+            json!({ "token": tokens[&seat], "method": "getState" }),
+        )
+        .await;
+        let s = &st["state"];
+        if s["phase"] == "gameOver" || s["turn"].as_u64().unwrap() >= 4 {
+            break;
+        }
+        if s["phase"] == "defend" && s["defense"]["defenderId"] == json!(seat) {
+            post(
+                &app,
+                "/api/action",
+                json!({ "token": tokens[&seat], "method": "passDefense" }),
+            )
+            .await;
+        } else if s["currentPlayer"] == json!(seat) && s["phase"] == "main" {
+            post(
+                &app,
+                "/api/action",
+                json!({ "token": tokens[&seat], "method": "endTurn" }),
+            )
+            .await;
+        }
+    }
+    let (_, st) = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "getState" }),
+    )
+    .await;
+    let enough = st["state"]["turn"].as_u64().unwrap() >= 4;
+    post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&seat], "method": "surrender" }),
+    )
+    .await;
+    let gained = xp_of(&app, &b).await["xp"].as_u64().unwrap() - b_before;
+    assert!(
+        enough,
+        "CPU 戦が4手番まで進んでいない（テストの作りを見直す）"
+    );
+    assert_eq!(gained, 10, "CPU 相手は 0.5 倍（負けて 20×0.5）");
+
+    // 同じアカウントが2つの席にいる試合は数えない
+    let (_, j1) = post(
+        &app,
+        "/api/join",
+        join_body("xp-self", "A", Some(&a), false),
+    )
+    .await;
+    let (_, j2) = post(
+        &app,
+        "/api/join",
+        join_body("xp-self", "A2", Some(&a), false),
+    )
+    .await;
+    let mut tokens = std::collections::HashMap::new();
+    tokens.insert(
+        j1["playerId"].as_str().unwrap().to_string(),
+        j1["token"].as_str().unwrap().to_string(),
+    );
+    tokens.insert(
+        j2["playerId"].as_str().unwrap().to_string(),
+        j2["token"].as_str().unwrap().to_string(),
+    );
+    play_and_surrender(&app, &tokens, 5, j2["playerId"].as_str().unwrap()).await;
+    assert_eq!(xp_of(&app, &a).await["xp"], 70);
+    let _ = std::fs::remove_file(&db);
+}
+
+fn with_level(who: &Value, level: u32) -> Value {
+    let mut v = who.clone();
+    v["level"] = json!(level);
+    v
+}
+
+#[tokio::test]
+async fn equipped_cosmetics_are_sent_to_the_room_when_the_match_starts() {
+    let db = std::env::temp_dir().join(format!("cf_online_cosm_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+    let with = |who: &Value, extra: Value| {
+        let mut v = who.clone();
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    assert_eq!(
+        post(
+            &app,
+            "/api/economy/buy",
+            with(&a, json!({ "itemId": "castle_crimson" }))
+        )
+        .await
+        .1["ok"],
+        true
+    );
+    assert_eq!(
+        post(
+            &app,
+            "/api/collection/equip",
+            with(&a, json!({ "slot": "castle", "itemId": "castle_crimson" }))
+        )
+        .await
+        .1["ok"],
+        true
+    );
+
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("cosm-room", "A", Some(&a), false),
+    )
+    .await;
+    post(
+        &app,
+        "/api/join",
+        join_body("cosm-room", "B", Some(&b), false),
+    )
+    .await;
+    let seat_a = ja["playerId"].as_str().unwrap().to_string();
+    let room = state
+        .rooms
+        .read()
+        .unwrap()
+        .get("cosm-room")
+        .cloned()
+        .unwrap();
+    let room = room.lock().unwrap();
+    let msg = room
+        .ring
+        .iter()
+        .filter_map(|m| m.event.clone())
+        .find(|ev| ev["type"] == "seatCosmetics")
+        .expect("seatCosmetics が流れていない");
+    assert_eq!(msg["seats"][&seat_a], json!({ "castle": "castle_crimson" }));
+    let seat_b = if seat_a == "p1" { "p2" } else { "p1" };
+    assert_eq!(msg["seats"][seat_b], json!({}), "何も付けていない人は空");
+    drop(room);
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn server_counts_period_missions_and_pays_once() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::Arc;
+    let db = std::env::temp_dir().join(format!("cf_online_missions_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    // 2026-11-30（月曜）12:00 JST
+    let clock = Arc::new(AtomicI64::new(1_796_007_600_000));
+    let c = clock.clone();
+    let state = castlefield_server::create_state_with_clock(
+        &repo_root().join("data"),
+        &db,
+        Arc::new(move || c.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    let app = build_router(state, None);
+    let a = guest(&app, "A").await;
+    let b = guest(&app, "B").await;
+
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["ok"], true, "{m}");
+    assert_eq!(m["daily"]["key"], "2026-11-30");
+    assert_eq!(m["weekly"]["key"], "w2026-11-30");
+    assert_eq!(m["daily"]["missions"].as_array().unwrap().len(), 3);
+    let w_play = |v: &Value| {
+        v["weekly"]["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "w_play")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(w_play(&m)["progress"], 0);
+
+    // 達成していないものは受け取れない・画面からの申告の口はない
+    let with = |who: &Value, id: &str| {
+        let mut v = who.clone();
+        v["missionId"] = json!(id);
+        v
+    };
+    let r = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r["reason"], "まだ達成していません");
+    let r = post(&app, "/api/missions/claim", with(&a, "nope")).await.1;
+    assert_eq!(r["reason"], "そのミッションはありません");
+
+    // 合言葉の部屋で5試合（A が勝つ）。すぐ終わった試合でも数える
+    for i in 0..5 {
+        let pass = format!("mi-{i}");
+        let (_, ja) = post(&app, "/api/join", join_body(&pass, "A", Some(&a), false)).await;
+        let (_, jb) = post(&app, "/api/join", join_body(&pass, "B", Some(&b), false)).await;
+        let mut tokens = std::collections::HashMap::new();
+        for j in [&ja, &jb] {
+            tokens.insert(
+                j["playerId"].as_str().unwrap().to_string(),
+                j["token"].as_str().unwrap().to_string(),
+            );
+        }
+        play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    }
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(w_play(&m)["progress"], 5);
+    assert_eq!(w_play(&m)["completed"], true);
+    let w_win = m["weekly"]["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "w_win")
+        .cloned()
+        .unwrap();
+    assert_eq!(w_win["progress"], 3, "目標で止まる");
+    let mb = post(&app, "/api/missions", b.clone()).await.1;
+    assert_eq!(w_play(&mb)["progress"], 5);
+    let b_win = mb["weekly"]["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "w_win")
+        .cloned()
+        .unwrap();
+    assert_eq!(b_win["progress"], 0, "負けた人の勝利は数えない");
+
+    // ホームの札：達成していて受け取っていない数
+    let claimable = ["daily", "weekly", "season"]
+        .iter()
+        .flat_map(|k| m[*k]["missions"].as_array().unwrap().clone())
+        .filter(|x| x["completed"] == true && x["claimed"] == false)
+        .count();
+    assert!(claimable >= 2, "w_play・w_win は達成している");
+    let h = post(&app, "/api/home", a.clone()).await.1;
+    assert_eq!(h["missionsClaimable"], json!(claimable));
+
+    // 受け取りは1回だけ
+    let r = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["granted"], 120);
+    let r2 = post(&app, "/api/missions/claim", with(&a, "w_play"))
+        .await
+        .1;
+    assert_eq!(r2["reason"], "もう受け取っています");
+    let h = post(&app, "/api/home", a.clone()).await.1;
+    assert_eq!(h["missionsClaimable"], json!(claimable - 1));
+
+    // 次の日：デイリーの鍵が変わり、ウィークリーはそのまま
+    clock.fetch_add(24 * 3600 * 1000, Ordering::SeqCst);
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["daily"]["key"], "2026-12-01");
+    assert_eq!(m["weekly"]["key"], "w2026-11-30");
+    assert_eq!(w_play(&m)["claimed"], true);
+    // 次の週：ウィークリーは0から
+    clock.fetch_add(7 * 24 * 3600 * 1000, Ordering::SeqCst);
+    let m = post(&app, "/api/missions", a.clone()).await.1;
+    assert_eq!(m["weekly"]["key"], "w2026-12-07");
+    assert_eq!(w_play(&m)["progress"], 0);
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn idle_rooms_are_recreated_or_removed_and_old_tokens_stop_working() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::Arc;
+    let db = std::env::temp_dir().join(format!("cf_online_cleanup_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let clock = Arc::new(AtomicI64::new(1_796_007_600_000));
+    let c = clock.clone();
+    let state = castlefield_server::create_state_with_clock(
+        &repo_root().join("data"),
+        &db,
+        Arc::new(move || c.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    let app = build_router(state.clone(), None);
+    let tick = |ms: i64| clock.fetch_add(ms, Ordering::SeqCst);
+    let get_state = |tok: &str| json!({ "token": tok, "method": "getState" });
+
+    // 1. 決着した部屋：30秒だれもつないでいなければ、同じ合言葉で新しい部屋になる。古い鍵は使えない
+    let (_, ja) = post(&app, "/api/join", join_body("cl-done", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("cl-done", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    let full = post(&app, "/api/join", join_body("cl-done", "C", None, false))
+        .await
+        .1;
+    assert_eq!(
+        full["reason"], "部屋が満員です",
+        "決着してすぐは作り直さない"
+    );
+    tick(31_000);
+    let jc = post(&app, "/api/join", join_body("cl-done", "C", None, false))
+        .await
+        .1;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert_eq!(jc["started"], false);
+    let (code, old) = post(
+        &app,
+        "/api/action",
+        get_state(ja["token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{old}");
+    let (_, now) = post(
+        &app,
+        "/api/action",
+        get_state(jc["token"].as_str().unwrap()),
+    )
+    .await;
+    assert!(now["state"].is_object(), "{now}");
+
+    // 2. 試合中の部屋は、30秒だれもいなくても作り直さない（つなぎ直しを待つ）。30分で消える
+    let (_, ja) = post(&app, "/api/join", join_body("cl-live", "A", None, false)).await;
+    post(&app, "/api/join", join_body("cl-live", "B", None, false)).await;
+    tick(60_000);
+    let full = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(full["reason"], "部屋が満員です");
+    // 操作すると時計が戻る
+    tick(29 * 60_000);
+    post(
+        &app,
+        "/api/action",
+        get_state(ja["token"].as_str().unwrap()),
+    )
+    .await;
+    tick(29 * 60_000);
+    let full = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(
+        full["reason"], "部屋が満員です",
+        "最後の操作から30分たっていない"
+    );
+    tick(2 * 60_000);
+    let jc = post(&app, "/api/join", join_body("cl-live", "C", None, false))
+        .await
+        .1;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert!(
+        !state.rooms.read().unwrap().contains_key("cl-done"),
+        "30分だれもいない部屋は、ほかの人が入るときに消える"
+    );
+
+    // 3. 部屋は1000まで
+    let room = state.rooms.read().unwrap().get("cl-live").cloned().unwrap();
+    {
+        let mut rooms = state.rooms.write().unwrap();
+        for i in 0..castlefield_server::MAX_ROOMS {
+            rooms.insert(format!("filler-{i}"), room.clone());
+        }
+    }
+    let r = post(&app, "/api/join", join_body("cl-new", "D", None, false))
+        .await
+        .1;
+    assert_eq!(
+        r["reason"],
+        "部屋がいっぱいです。少し待ってから入ってください"
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn passphrase_and_name_lengths_follow_the_spec() {
+    let db = std::env::temp_dir().join(format!("cf_online_len_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let long = "あ".repeat(33);
+    let (code, r) = post(&app, "/api/join", join_body(&long, "A", None, false)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        r["reason"],
+        "合言葉は1〜32文字にしてください（改行などは使えません）"
+    );
+    let (code, _) = post(&app, "/api/join", join_body("a\nb", "A", None, false)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let ok32 = "い".repeat(32);
+    let (_, r) = post(&app, "/api/join", join_body(&ok32, "A", None, false)).await;
+    assert_eq!(r["ok"], true, "32文字は入れる");
+
+    // 表示名：17文字以上は16文字で切る。制御文字は空白、空白だけなら「プレイヤーN」
+    let name = "1234567890abcdefXYZ";
+    post(&app, "/api/join", join_body("len-name", name, None, false)).await;
+    post(
+        &app,
+        "/api/join",
+        join_body("len-name", " \t ", None, false),
+    )
+    .await;
+    let room = state
+        .rooms
+        .read()
+        .unwrap()
+        .get("len-name")
+        .cloned()
+        .unwrap();
+    let room = room.lock().unwrap();
+    assert_eq!(room.seats["p1"], "1234567890abcdef");
+    assert_eq!(room.seats["p2"], "プレイヤー2");
+    drop(room);
+    let _ = std::fs::remove_file(&db);
+}
+
+async fn post_raw(app: &axum::Router, uri: &str, body: String) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let code = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn oversized_or_broken_bodies_get_json_errors() {
+    let db = std::env::temp_dir().join(format!("cf_online_body_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    // 16KB を超える本文は 413
+    let big = json!({ "token": "x", "method": "chat", "args": [{ "text": "あ".repeat(6000) }] })
+        .to_string();
+    assert!(big.len() > 16 * 1024);
+    let (code, r) = post_raw(&app, "/api/action", big).await;
+    assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        r,
+        json!({ "ok": false, "reason": "送る内容が大きすぎます" })
+    );
+    // 壊れた JSON・形の違う本文は 400
+    let (code, r) = post_raw(&app, "/api/action", "{ broken".into()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(r["ok"], false);
+    let (code, r) = post_raw(&app, "/api/join", "{}".into()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "合言葉がない");
+    assert_eq!(r["reason"], "送る内容の形が違います");
+    // API が自分で返す JSON の 400 はそのまま
+    let (code, r) = post(&app, "/api/join", json!({ "passphrase": "  " })).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(r["reason"], "合言葉を入力してください");
+    // デッキの保存は 64KB まで受け取る（鍵が違うので本人確認で断られる＝大きさでは断られない）
+    let deck =
+        json!({ "userId": "nobody", "secret": "x", "pad": "a".repeat(30 * 1024) }).to_string();
+    let (code, _) = post_raw(&app, "/api/decks/put", deck).await;
+    assert_ne!(code, StatusCode::PAYLOAD_TOO_LARGE);
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card() {
+    let db = std::env::temp_dir().join(format!("cf_online_hide_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let (_, ja) = post(&app, "/api/join", join_body("hide-ids", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("hide-ids", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    // マリガンがあれば、2人とも戻さずに始める
+    for t in tokens.values() {
+        post(
+            &app,
+            "/api/action",
+            json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+    }
+    let st = post(
+        &app,
+        "/api/action",
+        json!({ "token": ja["token"], "method": "getState" }),
+    )
+    .await
+    .1;
+    let cur = st["state"]["currentPlayer"].as_str().unwrap().to_string();
+    let other = if cur == "p1" { "p2" } else { "p1" };
+    let other_view = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[other], "method": "getState" }),
+    )
+    .await
+    .1;
+    let their_card = other_view["state"]["players"][other]["hand"][0]["cardId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r1 = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&cur], "method": "playCard", "args": [their_card] }),
+    )
+    .await
+    .1;
+    let r2 = post(
+        &app,
+        "/api/action",
+        json!({ "token": tokens[&cur], "method": "playCard", "args": ["c999"] }),
+    )
+    .await
+    .1;
+    assert_eq!(
+        r1["result"]["reason"], "そのカードは手札にありません",
+        "{r1}"
+    );
+    assert_eq!(r1["result"]["reason"], r2["result"]["reason"]);
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn start_waits_for_the_second_player() {
+    let db = std::env::temp_dir().join(format!("cf_online_start_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("start-alone", "A", None, false),
+    )
+    .await;
+    let r = post(
+        &app,
+        "/api/action",
+        json!({ "token": ja["token"], "method": "start" }),
+    )
+    .await
+    .1;
+    assert_eq!(r["result"]["reason"], "対戦相手を待っています", "{r}");
+    assert_eq!(r["state"]["phase"], "ready");
+    let (_, jb) = post(
+        &app,
+        "/api/join",
+        join_body("start-alone", "B", None, false),
+    )
+    .await;
+    assert_eq!(jb["started"], true, "2人目が入ると始まる");
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn leaving_a_room_is_final_and_the_passphrase_gives_a_new_room() {
+    let db = std::env::temp_dir().join(format!("cf_online_leave_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let state = create_state(&repo_root().join("data"), &db).unwrap();
+    let app = build_router(state.clone(), None);
+    let act = |tok: &Value, method: &str| json!({ "token": tok, "method": method });
+
+    // 始まる前に出ると、席ごと消える（次に入った人がその席に座る）
+    let (_, ja) = post(
+        &app,
+        "/api/join",
+        join_body("leave-ready", "A", None, false),
+    )
+    .await;
+    let r = post(&app, "/api/action", act(&ja["token"], "leave"))
+        .await
+        .1;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let (code, _) = post(&app, "/api/action", act(&ja["token"], "getState")).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "出た人の鍵はもう使えない");
+    let (_, jb) = post(
+        &app,
+        "/api/join",
+        join_body("leave-ready", "B", None, false),
+    )
+    .await;
+    assert_eq!(jb["playerId"], "p1");
+    assert_eq!(jb["started"], false);
+
+    // 決着したあとに出る：相手に知らされ、「もう1回」はできない。同じ合言葉で入るとすぐ新しい部屋
+    let (_, ja) = post(&app, "/api/join", join_body("leave-done", "A", None, false)).await;
+    let (_, jb) = post(&app, "/api/join", join_body("leave-done", "B", None, false)).await;
+    let mut tokens = std::collections::HashMap::new();
+    for j in [&ja, &jb] {
+        tokens.insert(
+            j["playerId"].as_str().unwrap().to_string(),
+            j["token"].as_str().unwrap().to_string(),
+        );
+    }
+    play_and_surrender(&app, &tokens, 1, jb["playerId"].as_str().unwrap()).await;
+    let r = post(&app, "/api/action", act(&ja["token"], "leave"))
+        .await
+        .1;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    {
+        let room = state
+            .rooms
+            .read()
+            .unwrap()
+            .get("leave-done")
+            .cloned()
+            .unwrap();
+        let room = room.lock().unwrap();
+        let left = room
+            .ring
+            .iter()
+            .filter_map(|m| m.event.clone())
+            .find(|e| e["type"] == "seatLeft")
+            .expect("seatLeft が流れていない");
+        assert_eq!(left["playerId"], ja["playerId"]);
+    }
+    let r = post(&app, "/api/action", act(&jb["token"], "rematch"))
+        .await
+        .1;
+    assert_eq!(
+        r["result"]["reason"],
+        "部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）"
+    );
+    let (_, jc) = post(&app, "/api/join", join_body("leave-done", "C", None, false)).await;
+    assert_eq!(jc["ok"], true, "{jc}");
+    assert_eq!(jc["playerId"], "p1");
+    assert_eq!(jc["started"], false, "新しい部屋");
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn account_apis_are_rate_limited_per_ip_but_games_are_not() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let db = std::env::temp_dir().join(format!("cf_online_rl_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
+    let from = |ip: [u8; 4], uri: &str, body: Value| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 40000))));
+        req
+    };
+    // ゲストを作る（認証系）は、同じ IP から1分に30回まで
+    for i in 0..30 {
+        let res = app
+            .clone()
+            .oneshot(from(
+                [198, 51, 100, 1],
+                "/api/account/guest",
+                json!({ "name": format!("g{i}") }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 1],
+            "/api/account/guest",
+            json!({ "name": "x" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(res.headers().get("retry-after").is_some());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["reason"], "操作が多すぎます。少し待ってください");
+    // 別の IP は別に数える
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 2],
+            "/api/account/guest",
+            json!({ "name": "y" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    // 対戦の操作は数えない
+    let res = app
+        .clone()
+        .oneshot(from(
+            [198, 51, 100, 1],
+            "/api/join",
+            join_body("rl-room", "A", None, false),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = std::fs::remove_file(&db);
+}

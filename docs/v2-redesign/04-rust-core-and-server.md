@@ -203,6 +203,7 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - **周回の上限**：Rust は `maxRounds: 0`（上限なし）でも1周目で決着していた。また、決着するときにターン数と手番を進めていて、勝つ人も城HPの多さだけで決めていた。JS どおり、その周回を全員が終えたら手番を進めずに、城HPの割合 → 城HP → 後ろの席で決める
 - **1手ずつ比べるテスト**：`rust/tests/js_vs_rust_stepwise.test.mjs`（83組＋見本デッキ12試合。`infantry+shield` のように混ぜた山札も。CI の rust.yml にも足した）。天候の呪文・サイコロも一致する。ステージのしかけ（属性の倍率・魔法の増加・溶岩・氷・砂漠）も入れて、ステージごとの組と、全カードから作った80組（6つのステージを順に使う）で比べる
 - **CPU の戦い方を比べるテスト**：`rust/tests/js_vs_rust_cpu.test.mjs`。Rust の CPU（`ai.rs`）は `js/game/strategies.js` を移したもの（random・aggro・smart・defensive・rush・pass・guard と、防御の返事・手札を捨てる・マリガン・強化の購入・合成・MP の補給。4陣営・スキルにしかない分岐は入れていない）。JS は `tests/sim/sim.js` と同じ動かし方、Rust は wasm の `cf_sim_step` で、同じ CPU の乱数（`cf_set_cpu_seed`）で1歩ずつ比べる。並べ替えは V8 の二分挿入ソートを写した `js_sort`（速さのない兵士の NaN の比べ方まで同じ）
+- **デバッグ用メソッド**：Rust のコアにも `debug_set_castle_hp`・`debug_set_hand`・`debug_set_deck`（CLAUDE.md「デバッグ用」と同じ。イベントは出さない・断る文も同じ）を足し、wasm から `cf_debug_set_castle_hp`・`cf_debug_set_hand`・`cf_debug_set_deck`（カード種類は JSON の配列）で呼べる。`rust/tests/js_vs_rust_debug.test.mjs` が、始める前に同じ手を入れて CPU 同士で決着まで JS と一致するかを確かめる。**画面（`web/src/engine/wasmAdapter.ts`）はまだ `?debug=1` で JS のエンジンに切り替えている**（Rust のまま使うのは UI 担当の変更）。カードID：JS は山札を作り直した時点で ID を振り、Rust は引いた時点で振るので、ID の数字は同じにならない（種類と並びは同じ）
 - **オンラインの Rust サーバーの CPU の強さ**：`POST /api/join` に `cpuLevel`（`"easy"` / `"normal"` / `"hard"`。`cpu: true` のときだけ使う）を足した。よわい＝defensive・ふつう＝rush・つよい＝smart（CLAUDE.md「ひとりで遊ぶ」と同じ）。省略すると `"hard"`（前からの動き。今の画面は送っていないので変わらない）。ほかの値は「CPU の強さは easy / normal / hard のどれかにしてください」で断る。「もう1回」でも同じ強さのまま。**画面（`web/src/engine/onlineClient.ts` の join）で選んだ強さを送るのは UI 担当の変更**
 - **JSON のキーの順**：Rust の JSON のオブジェクトは辞書順（BTreeMap）だったので、`data/decks.json` の見本デッキ（`{ 種類: 枚数 }` の書かれた順）から作る山札の並びが JS と違った。キーを書かれた順のまま持つ `JsonMap` にし、`DeckDef.cards` も書かれた順の配列にした（同じキーは元の位置で値だけ替わる・比べるときは順を見ない、は JSON.parse・BTreeMap と同じ）
 - **data の順**：`GameConfig` のマップ（cards・monsters・decks など）も、書かれた順のまま持つ `OrderedMap`（`ordered.rs`。API は BTreeMap と同じ）にした。JS は `Object.keys(cardDefs)` の順で乱数を使う（ごほうびのカード・魔物の種類など）ので、辞書順だと同じ種でも選ばれるものが変わる
@@ -212,3 +213,86 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - **護衛**（ゴーレムの `role: "guard"`）：PR #260 で Rust にも入れた（`guard_covers`）。暗殺者・護衛の組も1手ずつ比べている
 - **シャッフル**：上の2つで、同じ種・同じデッキなら JS と Rust で山札の並びが一致する。見本デッキ3組×12の種（魔物・天候・夜なし、決まった手の打ち方）で、全部最後まで1手ずつ一致した（テストには3組×4の種）。魔物・天候・サイコロを入れた試合も、今は一致する（`WORLD` の組と全カードの80組）
 
+
+## 部屋の後片付け（CLAUDE.md STEP 4「30分だれもつないでいない部屋は消す。部屋は全部で1000まで」）
+
+前は Rust のサーバーが部屋を一度も消していなかった。決着した部屋に同じ合言葉で入ると、サーバーを再起動するまでずっと「部屋が満員です」になり、部屋もメモリに残り続けていた。
+
+- 部屋は「最後に人の気配があった時刻」（`Room::last_seen_at`：入った・操作した・WebSocket がつながった／切れた）を持つ。だれかが WebSocket でつないでいる間は「だれもいない」にならない
+- 合言葉で入るたびに（`api_join`）片付ける（`sweep_rooms`）：
+  - だれもつないでいない時間が **30分**（`ROOM_EXPIRE_MS`）を超えた部屋は消す（ランクマッチの部屋も）
+  - 入ろうとしている合言葉の部屋が、**始まる前か決着したあと**で、だれもつないでいない時間が **30秒**（`ROOM_RECREATE_MS`）を超えていれば、作り直す。**試合中の部屋は作り直さない**（つなぎ直しを待つ。CLAUDE.md「試合中に相手が抜けたとき」）。決着したあとの部屋も作り直すのは、この版のサーバーに「部屋を出る（leave）」がなく、決着した部屋の合言葉が使えなくなるため（判断）
+  - 部屋は全部で **1000**（`MAX_ROOMS`）まで。いっぱいなら「部屋がいっぱいです。少し待ってから入ってください」
+- 消した部屋の席の鍵（token）も消す。残すと、同じ合言葉で作り直した部屋の席を古い鍵で操作できてしまうため。古い鍵の操作は 403「部屋に入っていません」
+- SSE（`/api/stream`）のつなぎは数えていない（今の画面は WebSocket だけを使う）
+- テスト：`tests/online_tests.rs` の `idle_rooms_are_recreated_or_removed_and_old_tokens_stop_working`
+
+## 合言葉と表示名の長さ（CLAUDE.md STEP 4「合言葉（1〜32文字）と表示名（1〜16文字）」）
+
+前は Rust のサーバーが、合言葉が空でないことしか確かめていなかった（長い合言葉・長い表示名をそのまま受けていた）。
+
+- 合言葉：前後を取って1〜32文字。33文字以上・改行などの制御文字は 400「合言葉は1〜32文字にしてください（改行などは使えません）」
+- 表示名：**断らずに整える**（制御文字は空白、前後を取り、16文字で切る。空なら「プレイヤーN」）。ゲストを作るときの名前と同じ扱い（`ranked::trim_name`）。断らないのは、画面（`web/src/App.tsx`）の表示名の入力欄が18文字まで打てるため（判断。入力欄を16にするのは UI 担当）
+- テスト：`tests/online_tests.rs` の `passphrase_and_name_lengths_follow_the_spec`
+
+## スタンプは一覧にあるものだけ（CLAUDE.md「チャットとスタンプ」）
+
+前は `/api/action` の `stamp` が、32文字までの任意の文字をそのまま `stampSent` で流していた。画面（`BattleScreen.tsx`）は知らない ID を文字として出すので、チャットの決まり（制御文字を空白・0.6秒ごと）を素通りして文字を連投できた。
+
+- `data/stamps.json` にある ID だけを通す（ほかは「そのスタンプはありません」）。一覧はサーバーの起動時に読み、壊れている・ID のないもの・ID が重なるときは起動を止める
+- 文字のチャットと同じ間隔（`CHAT_INTERVAL_MS`＝0.6秒。文字とスタンプで共通）
+- テスト：`tests/integration_tests.rs`（知らない ID・届く・続けて送る）、`lib.rs` の `broken_gacha_json_stops_startup`（壊れた stamps.json も）
+
+## 本文の大きさと、読めなかった本文への返事（CLAUDE.md STEP 4「壊れた JSON は 400、大きすぎる本文（16KB 超）は 413。どれも `{ ok: false, reason }`」）
+
+前は上限が axum の既定（2MB）で、壊れた JSON・形の違う本文には axum の文字だけの返事（400・415・422）を返していた。
+
+- API の本文は16KB（`BODY_LIMIT`）まで。デッキの保存・取り込み（`/api/decks/put`・`/api/decks/import`）だけ64KB（`DECK_BODY_LIMIT`。4枠ぶんのカードの一覧を送るため）
+- 超えたら 413 `{ ok: false, reason: "送る内容が大きすぎます" }`。壊れた JSON・要る項目がない・Content-Type がないものは 400 `{ ok: false, reason: "送る内容の形が違います" }`（前は 422・415 もあった）
+- API が自分で返した JSON の返事（「合言葉を入力してください」など）はそのまま（`json_rejections` は JSON でない返事だけを置きかえる）。画面・データの配信には効かない
+- テスト：`tests/online_tests.rs` の `oversized_or_broken_bodies_get_json_errors`
+
+## 相手の手札のカード ID を出そうとしたときの文（CLAUDE.md STEP 4「相手の手札にあるかどうかにかかわらず『そのカードは手札にありません』」）
+
+前は、手番の人が相手の手札のカード ID を `playCard` で送ると、コアの答え「あなたの番ではありません」がそのまま返り、ない ID の「そのカードは手札にありません」と文が分かれていた。捨て札などで見えたカード ID が、いま相手の手札にあるかを探れた。
+
+- サーバーで「そのカードは手札にありません」にそろえる（`hide_other_hands`）。コアの文は、ひとりで遊ぶ・同じ端末（JS の Game.js と同じ）のために変えない
+- 合成・捨てる・防御は、もともと自分の手札だけを見て同じ文を返す
+- テスト：`tests/online_tests.rs` の `playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card`（直す前は落ちることを確かめた）
+
+## 1人だけの部屋では `start` を断る
+
+前は、合言葉の部屋に1人だけのとき `/api/action` の `start` を送ると、相手のいないまま試合が始まり、2人目が入ったときの開始の処理（盤面を全員に送る・装備を知らせる）も飛ばされていた（今の画面は `start` を送らない）。2人そろっていなければ「対戦相手を待っています」で断る。テスト：`tests/online_tests.rs` の `start_waits_for_the_second_player`
+
+## オンラインのマリガン（CLAUDE.md「コイントス・後攻の補正・マリガン」：オンラインは `method` に `mulligan`）
+
+前は、Rust のサーバーが `rules.mulligan` を切っていて、`mulligan` の操作もなかった（画面の `onlineAdapter.ts` は送る作りになっていた）。Rust のコアのマリガンも、JS の Game.js（仕様）と違って `mulliganStarted` / `mulliganDone` を出さず、`getState().mulligan` もなかった。
+
+- **コア**（`game.rs`）：JS と同じに
+  - `start()` で `mulliganStarted`（`playerIds`・`firstPlayer`）、引き直したら `mulliganDone`（`playerId`・`count`・`returnedIds`・`cardIds`＝引いたカード）。引き直しで引いたカードは `cardDrawn` では知らせない
+  - `getState().mulligan`：`{ pending: まだ選んでいない人 }`（`phase` が `"mulligan"` のときだけ。ほかは `null`）
+  - 断る文：「今は手札を引き直す場面ではありません」「手札の引き直しはもう選びました」「同じカードを2回選んでいます」「そのカードは手札にありません」。マリガンのないルールで `"ready"` のときに呼ぶとターン1を始める動きは、画面の互換のため残した（JS にはない）
+  - `web/public/wasm/castlefield_wasm.wasm` も作り直した（ひとりで遊ぶ。今までもマリガンはできていた。イベントが増えただけ）
+- **サーバー**：`rules.json` の `mulligan`（今は `true`）をそのまま使う。`/api/action` の `mulligan`：自分の席だけ、自分の番でなくても送れる。`args` は `[cardIds]`（CLAUDE.md）か画面の `[playerId, cardIds]`（`playerId` は見ない）。`mulliganDone` は本人以外に `{ playerId, count }` だけ（前からの `filter_event_for`）
+  - CPU の席は、マリガンの場面になったらすぐ選ぶ（兵士のない手札なら全部戻す。`ai::mulligan_choice`）
+  - ランクマッチもマリガンから始まる。「勝ちを申し出る」（`claimIdle`）は、マリガンのあいだは「まだ選んでいない人」を待たせている側として扱い、自分がまだなら「先に最初の手札を選んでください」
+- テスト：`rust/tests/js_vs_rust_parity.test.mjs`（イベント・`pending`・断る文が JS と同じ）、`tests/integration_tests.rs`（引き直し・相手には枚数だけ・2回目は断る・画面の形の引数・もう1回の試合もマリガンから）、`tests/ranked_tests.rs` の `idle_claim_during_mulligan_blames_the_player_who_has_not_chosen`。試合を進めるほかのテストは、最初に全員が引き直さない手順を足した
+
+## 部屋を出る（`leave`。CLAUDE.md STEP 4「自分から部屋を出る」。旧 Node 版 `server/rooms.js` の leave を移した）
+
+- `/api/action` の `leave`：自分の番でなくても送れる。**もう戻れない**（その席の鍵を消す。以後の操作は 403）
+- 始まる前：席ごと消える（次に入った人がその席に座る）
+- 始まったあと：席に「出た」印（`Room::left`）を付け、部屋に `{ type: "seatLeft", playerId }` を流す。出た人がいる部屋では「もう1回」ができず（「部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）」）、**同じ合言葉で入るとすぐ新しい部屋になる**（30秒待たない）
+- ランクマッチで試合中に出るのは**降参と同じ**（負け。切断・退出で負けを逃れられないように。旧版と同じ）
+- 合言葉の部屋で試合中に出ても、自動では決着しない（旧版と同じ。残った人は「やめる」で出られる）
+- 画面が「タイトルへ戻る」で `leave` を送るのは UI 担当（今は送っていない。送らなくても、部屋は後片付けで消える）
+- テスト：`tests/online_tests.rs` の `leaving_a_room_is_final_and_the_passphrase_gives_a_new_room`、`tests/ranked_tests.rs` の `leaving_a_ranked_match_counts_as_surrender`
+
+## IP ごとの回数の制限（docs/accounts.md「回数の制限：IP ごと。認証系 30回/分、そのほか 240回/分（`429` と `Retry-After`）」）
+
+旧 Node 版にはあったが、Rust のサーバーにはなかった（引き継ぎコードの総当たり・ゲストの大量作成を遅くできなかった）。`rust/server/src/ratelimit.rs`。
+
+- 効かせるのはアカウント系の API だけ（旧版と同じ）。対戦の操作（`/api/join`・`/api/action`・`/api/stream`・`/api/ws`）と、画面・データの配信には効かせない
+- 認証系（ゲストを作る `/api/account/guest`・引き継ぎコードを作る／使う `/api/account/transferCode`・`/api/account/redeem`）は1分に30回、そのほかは240回。超えたら 429 `{ ok: false, reason: "操作が多すぎます。少し待ってください", retryAfterSec }` と `Retry-After`
+- IP は、つないできた相手のアドレス（`main.rs` が `into_make_service_with_connect_info` で渡す）。`CF_TRUST_PROXY=1` のときだけ `X-Forwarded-For` の先頭を信じる。IP が分からないときは数えない。メモリだけで、IP は保存しない
+- テスト：`ratelimit.rs` の中（数え方・数えない道・プロキシ）、`tests/online_tests.rs` の `account_apis_are_rate_limited_per_ip_but_games_are_not`

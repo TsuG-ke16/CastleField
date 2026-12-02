@@ -99,6 +99,9 @@ pub struct Account {
     /// 付けているアイコンフレーム（サーバーの所持品にあるものだけ）。ほかの人にも見える
     #[serde(default)]
     pub icon_frame: Option<String>,
+    /// 公開設定（stats・history・decks・ranking → public / friends / private）。書いていないものは data/profile.json の既定
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -156,7 +159,7 @@ pub struct RankRecord {
     pub claimed_seasons: Vec<u32>,
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(
+pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(
     db: &Database,
     table: TableDefinition<&str, &str>,
     key: &str,
@@ -167,7 +170,36 @@ fn read_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_str(v.value()).ok()
 }
 
-fn write_json<T: Serialize>(
+/// フレンドの名前検索の索引を、全アカウントから作る（起動時に1回。壊れた記録は飛ばす）
+pub(crate) fn build_name_index(
+    db: &Database,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let txn = db.begin_read().map_err(|e| e.to_string())?;
+    let table = match txn.open_table(ACCOUNTS_TABLE) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(out),
+        Err(e) => return Err(e.to_string()),
+    };
+    for r in table.iter().map_err(|e| e.to_string())? {
+        let (k, v) = r.map_err(|e| e.to_string())?;
+        if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
+            out.insert(k.value().to_string(), a.name.to_lowercase());
+        }
+    }
+    Ok(out)
+}
+
+/// アカウントの表示名を、名前検索の索引に入れる（アカウントを書いたあとに呼ぶ）
+pub(crate) fn index_name(state: &AppState, acc: &Account) {
+    state
+        .name_index
+        .lock()
+        .unwrap()
+        .insert(acc.user_id.clone(), acc.name.to_lowercase());
+}
+
+pub(crate) fn write_json<T: Serialize>(
     db: &Database,
     table: TableDefinition<&str, &str>,
     key: &str,
@@ -396,6 +428,28 @@ fn create_ranked_room(
     // 先攻・後攻はサーバーが決める（コイントス）
     let swap = cfg.seed & 2 == 2;
     let (first, second) = if swap { (b, a) } else { (a, b) };
+    // デッキ：それぞれのクラウドの使用中のデッキが、コスト制の決まりに合えばそれ。合わなければ見本のデッキ（docs/accounts.md）
+    for (i, who) in [first, second].into_iter().enumerate() {
+        let Some(deck) = crate::decks::ranked_deck(state, &who.user_id) else {
+            continue;
+        };
+        let id = format!("cloud_p{}", i + 1);
+        if let Some(decks) = cfg.decks.as_mut() {
+            decks.insert(
+                id.clone(),
+                castlefield_core::data::DeckDef {
+                    name: deck.name.clone(),
+                    cards: deck.list.into_iter().collect(),
+                    cost_deck: true,
+                },
+            );
+        }
+        if let Some(list) = cfg.setup.as_mut().and_then(|s| s.decks.as_mut()) {
+            if let Some(slot) = list.get_mut(i) {
+                *slot = id;
+            }
+        }
+    }
     let game = castlefield_core::game::Game::new(cfg)?;
     let mut room = Room::new(game, n as u32);
     room.seats.insert("p1".into(), first.name.clone());
@@ -410,7 +464,9 @@ fn create_ranked_room(
     });
     let evs = room.game.start();
     room.push_events(evs);
+    crate::collection::push_room_cosmetics(state, &mut room);
     room.touch((state.clock)());
+    room.seen((state.clock)());
     let t1 = format!("cf_tok_{}", random_hex(16));
     let t2 = format!("cf_tok_{}", random_hex(16));
     {
@@ -501,21 +557,26 @@ pub struct GuestReq {
     name: Option<String>,
 }
 
+/// 表示名を整える：制御文字は空白、前後を取り、16文字まで。空なら "ゲスト"
 fn clean_name(s: Option<&str>) -> String {
-    let t: String = s
-        .unwrap_or("")
+    let t = trim_name(s);
+    if t.is_empty() {
+        "ゲスト".into()
+    } else {
+        t
+    }
+}
+
+/// 表示名の形をそろえる（制御文字は空白・前後を取る・16文字まで。空のままのこともある）
+pub(crate) fn trim_name(s: Option<&str>) -> String {
+    s.unwrap_or("")
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
         .trim()
         .chars()
         .take(16)
-        .collect();
-    if t.is_empty() {
-        "ゲスト".into()
-    } else {
-        t
-    }
+        .collect()
 }
 
 /// ゲストの本人確認を作る。secret は本人だけが持つ（端末に保存する）
@@ -531,6 +592,7 @@ pub async fn api_account_guest(
         created_at: (state.clock)(),
         avatar: None,
         icon_frame: None,
+        privacy: None,
     };
     let db = state.db.lock().unwrap();
     if let Err(e) = write_json(&db, ACCOUNTS_TABLE, &acc.user_id, &acc) {
@@ -539,6 +601,7 @@ pub async fn api_account_guest(
             Json(json!({ "ok": false, "reason": e })),
         );
     }
+    index_name(state.as_ref(), &acc);
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "userId": acc.user_id, "secret": acc.secret, "name": acc.name })),
@@ -565,7 +628,9 @@ fn auth(state: &AppState, req: &AuthReq) -> Result<Account, (StatusCode, Json<Va
                 if n != a.name {
                     let mut a2 = a.clone();
                     a2.name = n;
-                    let _ = write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2);
+                    if write_json(&db, ACCOUNTS_TABLE, &a2.user_id, &a2).is_ok() {
+                        index_name(state, &a2);
+                    }
                     return Ok(a2);
                 }
             }
@@ -604,7 +669,7 @@ fn constant_eq(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn record_of(state: &AppState, acc: &Account) -> RankRecord {
+pub(crate) fn record_of(state: &AppState, acc: &Account) -> RankRecord {
     let db = state.db.lock().unwrap();
     let mut rec: RankRecord = read_json(&db, RANKED_TABLE, &acc.user_id).unwrap_or_default();
     rec.user_id = acc.user_id.clone();
@@ -822,11 +887,14 @@ pub async fn api_ranked_leaderboard(
         .enumerate()
         .map(|(i, (r, e))| {
             let pos = i as u32 + 1;
+            // 公開設定の ranking が「非公開」なら匿名（旧 Node 版と同じ。「フレンドだけ」は表に出す）
+            let acc = accounts.get(&r.user_id);
+            let hide = acc.is_some_and(|a| crate::profile::privacy_of(&state, a).get("ranking").map(String::as_str) == Some("private"));
             json!({
                 "position": pos,
-                "name": if r.name.is_empty() { "ゲスト".to_string() } else { r.name.clone() },
-                "avatar": accounts.get(&r.user_id).and_then(|a| a.avatar.clone()),
-                "iconFrame": accounts.get(&r.user_id).and_then(|a| a.icon_frame.clone()),
+                "name": if hide { "匿名プレイヤー".to_string() } else if r.name.is_empty() { "ゲスト".to_string() } else { r.name.clone() },
+                "avatar": if hide { None } else { acc.and_then(|a| a.avatar.clone()) },
+                "iconFrame": if hide { None } else { acc.and_then(|a| a.icon_frame.clone()) },
                 "rp": e.rp,
                 "matches": e.matches,
                 "wins": e.wins,
@@ -875,7 +943,24 @@ pub async fn api_ranked_claim_idle(
     }
     // 待たされている側＝今動くべき人（手番か防御）でない人
     let st = state_to_value(&room.game.get_state(None));
-    let acting = if st["phase"] == "defend" {
+    let acting = if st["phase"] == "mulligan" {
+        // マリガン：まだ選んでいない人。自分がまだなら、先に選んでもらう
+        let pending: Vec<String> = st["mulligan"]["pending"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if pending.iter().any(|p| p == &seat) {
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": false, "reason": "先に最初の手札を選んでください" })),
+            );
+        }
+        pending.into_iter().next().unwrap_or_default()
+    } else if st["phase"] == "defend" {
         st["defense"]["defenderId"]
             .as_str()
             .unwrap_or("")
@@ -903,6 +988,7 @@ pub async fn api_ranked_claim_idle(
     let evs = room.game.drain_events();
     room.push_events(evs);
     crate::settle_ranked(&state, &mut room);
+    crate::progress::record_match(&state, &mut room);
     room.push_sync();
     (
         StatusCode::OK,
@@ -1134,6 +1220,7 @@ pub async fn api_account_profile(
             );
         }
     }
+    index_name(&state, &acc);
     let mut v = public_profile(&state, &acc.user_id);
     v["ok"] = json!(true);
     (StatusCode::OK, Json(v))

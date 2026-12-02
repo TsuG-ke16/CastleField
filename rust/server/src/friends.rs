@@ -60,6 +60,12 @@ pub struct Live {
 }
 
 impl Live {
+    /// アカウントを消したとき、その人のオンライン状態と、出した・届いた招待を消す
+    pub(crate) fn forget(&mut self, user: &str) {
+        self.seen.remove(user);
+        self.invites.retain(|i| i.from != user && i.to != user);
+    }
+
     fn touch(&mut self, user: &str, now: i64) {
         if self.seen.len() > 10_000 {
             self.seen.retain(|_, &mut t| now - t <= PRESENCE_MS);
@@ -82,7 +88,7 @@ pub struct RateLimits {
 
 impl RateLimits {
     /// 直近 window_ms に max 回より少なければ1回ぶん記録して true。多ければ記録せず false
-    fn hit(
+    pub(crate) fn hit(
         &mut self,
         user: &str,
         kind: &'static str,
@@ -172,6 +178,129 @@ impl FriendRecord {
             "showOnline": self.show_online,
         })
     }
+}
+
+/// 2人の関係（プロフィールの公開範囲に使う）：(フレンドか, どちらかがブロックしているか)
+pub(crate) fn relation(state: &AppState, a: &str, b: &str) -> Result<(bool, bool), String> {
+    let db = state.db.lock().unwrap();
+    let txn = db.begin_read().map_err(|e| e.to_string())?;
+    let table = match txn.open_table(FRIENDS_TABLE) {
+        Ok(t) => t,
+        Err(TableError::TableDoesNotExist(_)) => return Ok((false, false)),
+        Err(e) => return Err(e.to_string()),
+    };
+    let load = |id: &str| -> Result<FriendRecord, String> {
+        match table.get(id).map_err(|e| e.to_string())? {
+            None => Ok(FriendRecord::default()),
+            Some(v) => serde_json::from_str(v.value())
+                .map_err(|e| format!("フレンドの記録が壊れています: {e}")),
+        }
+    };
+    let ra = load(a)?;
+    let rb = load(b)?;
+    Ok((
+        has(&ra.friends, b),
+        has(&ra.blocked, b) || has(&rb.blocked, a),
+    ))
+}
+
+/// アカウントを消すとき（同じ書き込みトランザクションの中で）：自分のフレンドの記録とコードを消し、
+/// ほかの全員の記録（フレンド・申請・ブロック）から自分を外す（自分をブロックしている人も、表を全部見て外す）
+pub(crate) fn delete_user(txn: &redb::WriteTransaction, uid: &str) -> Result<(), String> {
+    let e = |x: &dyn std::fmt::Display| x.to_string();
+    let mut friends = txn.open_table(FRIENDS_TABLE).map_err(|x| e(&x))?;
+    let mut changed: Vec<(String, String)> = Vec::new();
+    for r in friends.iter().map_err(|x| e(&x))? {
+        let (k, v) = r.map_err(|x| e(&x))?;
+        if k.value() == uid {
+            continue;
+        }
+        let mut rec: FriendRecord = serde_json::from_str(v.value())
+            .map_err(|x| format!("フレンドの記録が壊れています: {x}"))?;
+        let mut hit = false;
+        for list in [
+            &mut rec.friends,
+            &mut rec.incoming,
+            &mut rec.outgoing,
+            &mut rec.blocked,
+        ] {
+            hit |= drop_id(list, uid);
+        }
+        if hit {
+            changed.push((
+                k.value().to_string(),
+                serde_json::to_string(&rec).map_err(|x| e(&x))?,
+            ));
+        }
+    }
+    for (k, v) in &changed {
+        friends.insert(k.as_str(), v.as_str()).map_err(|x| e(&x))?;
+    }
+    friends.remove(uid).map_err(|x| e(&x))?;
+    let mut code_of = txn.open_table(CODE_OF_TABLE).map_err(|x| e(&x))?;
+    let code = code_of
+        .remove(uid)
+        .map_err(|x| e(&x))?
+        .map(|c| c.value().to_string());
+    if let Some(c) = code {
+        let mut codes = txn.open_table(CODES_TABLE).map_err(|x| e(&x))?;
+        codes.remove(c.as_str()).map_err(|x| e(&x))?;
+    }
+    Ok(())
+}
+
+/// データの書き出し用：自分のフレンドコード・設定と、フレンド・申請・ブロックの相手の**名前だけ**（他人の userId は出さない）
+pub(crate) fn export_for(state: &AppState, uid: &str) -> Result<Value, String> {
+    let db = state.db.lock().unwrap();
+    let txn = db.begin_read().map_err(|x| x.to_string())?;
+    let open = |def| match txn.open_table(def) {
+        Ok(t) => Ok(Some(t)),
+        Err(TableError::TableDoesNotExist(_)) => Ok(None),
+        Err(x) => Err(x.to_string()),
+    };
+    let friends = open(FRIENDS_TABLE)?;
+    let code_of = open(CODE_OF_TABLE)?;
+    let accounts = txn.open_table(ACCOUNTS_TABLE).map_err(|x| x.to_string())?;
+    let rec: FriendRecord = match friends
+        .as_ref()
+        .map(|t| t.get(uid))
+        .transpose()
+        .map_err(|x| x.to_string())?
+        .flatten()
+    {
+        Some(v) => serde_json::from_str(v.value())
+            .map_err(|x| format!("フレンドの記録が壊れています: {x}"))?,
+        None => FriendRecord::default(),
+    };
+    let name_of = |id: &str| -> String {
+        accounts
+            .get(id)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Account>(v.value()).ok())
+            .map(|a| a.name)
+            .unwrap_or_else(|| "（不明）".into())
+    };
+    let names = |list: &[Entry]| -> Vec<Value> {
+        list.iter()
+            .map(|x| json!({ "name": name_of(&x.user_id), "at": x.at }))
+            .collect()
+    };
+    let code = code_of
+        .as_ref()
+        .map(|t| t.get(uid))
+        .transpose()
+        .map_err(|x| x.to_string())?
+        .flatten()
+        .map(|v| v.value().to_string());
+    Ok(json!({
+        "code": code,
+        "settings": { "acceptRequests": rec.accept_requests, "searchable": rec.searchable, "acceptInvites": rec.accept_invites, "showOnline": rec.show_online },
+        "friends": names(&rec.friends),
+        "incoming": names(&rec.incoming),
+        "outgoing": names(&rec.outgoing),
+        "blocked": names(&rec.blocked),
+    }))
 }
 
 fn has(list: &[Entry], id: &str) -> bool {
@@ -415,8 +544,6 @@ fn run_read(
 
 const MAX_ID_LEN: usize = 64;
 const MAX_CODE_LEN: usize = 32;
-/// 検索で見る名前の最大数。超えたらそこで打ち切る
-pub const SCAN_LIMIT: usize = 5000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -531,17 +658,22 @@ pub async fn api_search(
         if let Some(u) = c.user_of_code(&ranked::normalize_code(&q))? {
             push(c, &u, &mut results)?;
         }
-        // 表示名の部分一致（大文字小文字は区別しない）。20件集まるか、SCAN_LIMIT 件見たら打ち切る
+        // 表示名の部分一致（大文字小文字は区別しない）。索引（userId の順）から探し、20件集まったら打ち切る
         let needle = q.to_lowercase();
-        for (scanned, r) in c.accounts.iter().map_err(se)?.enumerate() {
-            if results.len() >= MAX_SEARCH || scanned >= SCAN_LIMIT {
+        let hits: Vec<String> = state
+            .name_index
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, name)| name.contains(&needle))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in hits {
+            if results.len() >= MAX_SEARCH {
                 break;
             }
-            let (k, v) = r.map_err(se)?;
-            if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
-                if a.name.to_lowercase().contains(&needle) && c.load(k.value())?.searchable {
-                    push(c, k.value(), &mut results)?;
-                }
+            if c.load(&id)?.searchable {
+                push(c, &id, &mut results)?;
             }
         }
         results.truncate(MAX_SEARCH);

@@ -52,10 +52,82 @@
 - `cargo test`（`tests/wallet_tests.rs` 3件：移行はショップの品だけ・1回だけ・コインは移らない／1日10回まで・次の日に戻る／ミッションはサーバーの数で確かめて1回だけ。ランクマッチで勝ち150・負け40）、`node --test`（1073件）、型チェック・`npm run build`
 - ブラウザ：端末のコイン 99999・偽のランク報酬を持った状態で「サーバーに保存する」→ コイン 2400、スキンだけ移り偽のフレームは移らない → ガチャ1回で 2300 → ミッションで 2450 → 端末の保存を 77777 に書きかえて読み直すと 2450
 
+## 所持品と装備（`rust/server/src/collection.rs`。docs/accounts.md の `/api/collection`・`/api/collection/equip`）
+
+- `POST /api/collection`：`owned`（持っている品）・`equipped`（枠 → 品。持っていない・なくなった品は外して返す）
+- `POST /api/collection/equip`（`slot`・`itemId`。`itemId` が null なら外す）：枠は shop.json の `slots`。キャラ・魔法のスキンは対象ごとに1つ（`charSkin:<対象>`・`spellSkin:<対象>`）。品の `slot`・`target` が枠と同じで、`world` がショップの世界か `all` で、持っている品だけ（Node 版と同じ文：「そこには装備できません」「持っていないアイテムです」）
+- `iconFrame` の枠は、アカウントのアイコンフレーム（フレンド・ランキング・プロフィールに出るもの）と同じにする
+- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。v2 の画面がこれを読んで相手の城・兵士の見た目を変えるのは UI 担当（今の画面は装備を端末に持っている）
+- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`
+
+## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
+
+- `POST /api/home`：`user`（名前・アバター・フレーム）・`title`・`level`（`level`・`xp`・`xpIntoLevel`・`xpForNext`・`maxed`）・`coins`・`points`・`deck`（使用中のデッキの `{ slot, name }` か null）・`stats`（`matches`・`wins`）・`rewardsAvailable`（受け取れるレベル報酬の数）・`missionsClaimable`（今の期間で達成していて受け取っていないミッションの数。`/api/missions`）・`rank`（認定戦の前は null）・`season`（`season`・`startsAt`・`endsAt`）
+- 画面がホームを開くたびに、レベル・お財布・デッキ・ランクを別々に読まなくてすむように
+- テスト：`wallet_tests.rs` の `home_summary_collects_level_coins_deck_and_rank`
+
+## お財布の出入り
+
+- `/api/economy/wallet` の返事に `ledger: [{ currency, delta, reason, balanceAfter, at }]`（新しい順に30件）を足した（docs/accounts.md の `GET /api/wallet`「残高と、直近の出入りの記録」）
+- `currency` は `coins` / `points`。`reason` は `gacha`（ガチャの支払い）・`duplicate`（重複のポイント）・`shop`（コインで買った）・`exchange`（ポイントで交換）・`match`（CPU 対戦などの報酬）・`ranked`（ランクマッチの報酬）・`mission`・`levelReward`
+- コイン・ポイントを動かすところは、すべて `EconomyProfile::add_coins` / `add_points` を通す（直接 `coins +=` しない）。直近50件をお財布の記録に残し、書き出しに入る
+- テスト：`wallet_tests.rs` の `wallet_ledger_records_every_coin_and_point_change`
+
+## ガチャの履歴
+
+- `POST /api/economy/gachaHistory`（`limit`：1〜100、省略すると30）：`history: [{ group, itemId, name, rarity, duplicate, pointsGained, at }]`（新しい順。旧 Node 版の `/api/gacha/history` と同じ中身）。`group` は同じ1回・10連で引いたものに同じ番号（その人の何回目のガチャから始まったか）
+- お財布の記録（`EconomyProfile.gacha_history`）に直近100件だけ残す。アカウントの書き出しに入り（`wallet.gachaHistory`）、削除で消える
+- テスト：`wallet_tests.rs` の `gacha_history_lists_pulls_newest_first`
+
+## プレイヤーレベル（`rust/server/src/progress.rs`。docs/accounts.md「Phase 2：プレイヤーレベル」・`data/progression.json`。旧 Node 版の progress.js を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/progress` | — | `xp`・`level`・`xpIntoLevel`・`xpForNext`・`maxed`・`title`（称号）・`rewards: [{ level, coins }]`（受け取れるレベル報酬）・`coins` |
+| `/api/progress/claim` | `level`（省略すると受け取れるものを全部） | 上と同じに `claimed`（受け取ったレベル）・`coinsGained` |
+
+- 経験値は、**サーバーが勝敗を確定した試合だけ**：合言葉の部屋（`/api/join` に userId・secret を添えて入った席）とランクマッチ。ひとりで遊ぶ・同じ端末はサーバーを通らないので対象外（クライアントの申告を信じない）
+- 1試合 20＋勝ち15。相手の席に本人確認つきの人がいなければ（CPU だけなら）0.5倍（四捨五入）。`turn` が `minTurns`（4）未満で終わった試合は0。同じアカウントが2つ以上の席にいる試合は数えない
+- 試合が決着したとき、操作のあとに1回だけ記録し（`Room.progress_recorded`。「もう1回」で戻す）、その席に `{ type: "progressResult", changes: { 席: { won, xpGained, levelBefore, levelAfter, leveledUp } } }` を送る
+- レベル：次まで 60, 80, 100, …（`base + growth × (レベル − 1)`）。最大100。称号は `titles`
+- レベル報酬：レベル2以上で1レベルにつき1回。コイン（`levelReward.coins`、`milestones` のレベルはその値）はサーバーのお財布に入る。同じレベルは「もう受け取っています」、届いていないレベルは「まだ受け取れません」
+- 経験値・受け取った報酬はお財布の記録（`EconomyProfile.xp`・`level_rewards`）に保存
+- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない。v2 の画面は、レベルを端末の独自の式（勝利×60＋試合×25＋…）で出していて、この API を使っていない（UI 担当。どちらに合わせるかは要確認）
+- テスト：`progress.rs` の単体テスト（レベルの式・`progression.json` を読む）、`tests/online_tests.rs` の `server_decided_matches_give_xp_and_level_rewards`（人どうし・すぐ終わった試合・レベル2と報酬・二重受け取り・CPU 相手・同じアカウント2席）
+
+## アカウントの書き出し・削除（`rust/server/src/account.rs`。docs/accounts.md「データの書き出し」「削除」）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/account/export` | — | `account`（名前・作った日・アバター・フレーム・公開設定）・`wallet`（コイン・ポイント・所持品・戦績・ガチャ回数・ミッション）・`progress`（経験値・レベル・受け取ったレベル報酬）・`ranked`（シーズンごとの RP・試合数。MMR なし）・`social`（フレンドコード・設定・フレンド/申請/ブロックの相手の**名前だけ**） |
+| `/api/account/delete` | `confirm: "delete"` | `ok`。元に戻せない |
+
+- 書き出しには、**ログイン用の鍵（secret）・他人の userId・MMR を入れない**。1時間に3回まで（「書き出しは1時間に3回までです…」）
+- 削除は1つの書き込みトランザクションで：アカウント・お財布・ランクの記録・自分の引き継ぎコード・フレンドの記録とフレンドコード。**ほかの人の記録（フレンド・申請・ブロック）からも外す**（自分をブロックしている人は自分の記録からたどれないので、フレンドの表を全部見る）。メモリの名前検索の索引・オンライン状態・招待・ランクの待ち行列からも外す
+- この版のサーバーは対戦履歴を記録していないので、仕様の「相手の戦績に残る名前を（削除済み）にする」は対象がない。監査ログもない
+- 画面（「アカウント」→「データを書き出す」「アカウントを消す」）は UI 担当
+- テスト：`friends_tests.rs` の `export_has_no_secrets_and_is_rate_limited`・`delete_removes_the_account_everywhere`
+
+## クラウドのデッキ（`rust/server/src/decks.rs`。docs/accounts.md「デッキ」。旧 Node 版の getDecks / putDecks / importDecks を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/decks/get` | `mode`（省略すると `kingdom`） | `active`・`slots`（4枠。`{ name, list }` か null）・`revision` |
+| `/api/decks/put` | `mode`・`active`・`slots`・`baseRevision` | 保存したあとの同じ形。`baseRevision` が今と違えば `{ ok: false, conflict: true, revision }`（ほかの端末の変更を消さない） |
+| `/api/decks/import` | `mode`・`active`・`slots` | 同じ形に `imported`・`skipped`。持っているデッキは消さず、ないものを空き枠へ（同じ名前・同じ中身は飛ばす。何度送っても同じ） |
+
+- 使えるモードは `data/modes.json` の `available`（今は `kingdom` だけ）。ほかは「そのモードは使えません」
+- カードは `data/cards.json` にあるものだけ・1種類1〜99枚・合計1〜300枚・名前は1〜24文字（制御文字は空白・前後の空白は取る）。決まりに合わない形は断る（Node 版と同じ文）
+- 仕様の URL は `GET /api/decks`・`PUT /api/decks`（クッキーのログイン向け）。Rust 版はほかの API と同じく POST で本文に userId・secret を送るので、`/api/decks/get`・`/api/decks/put` にした
+- アカウントの書き出しに入り（`decks: { モード: … }`）、削除で消える
+- ランクマッチ：それぞれのクラウドの使用中のデッキ（王国）が**コスト制の決まりに合えば**それを使い、合わなければ見本のデッキ（p1＝バランス・p2＝突撃。前からの動き）。決まりは JS の `checkCostDeck` と同じ（`decks::check_cost_deck`。data の JSON をそのまま読む。単体テストで JS と同じ文になることを確かめた。いくつも問題があるとき、最初に出る文はカードの並びで JS と違うことがある）
+- 画面（端末のデッキと合わせる・600ms まとめて送る・409 のとき端末の内容をとっておく）は UI 担当
+- テスト：`friends_tests.rs` の `cloud_decks_save_conflict_and_import`
+
 ## まだやっていないこと
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）
-- ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。**`includePriced`・`world` はまだ見ない（今の shop.json では結果は同じ）**。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
+- ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。景品は旧 Node 版の `pool` と同じく、ガチャ限定（`gacha: true`）の品か、`includePriced` なら値段のある品も、そのうち `world` がバナーの世界か `"all"` の品だけ（`gacha::gacha_pool`。起動時に作る。`world` を書かなければ絞らない）。今の data では景品は今までどおり全品（テスト `gacha_pool_with_real_data_is_every_shop_item`）。**端末のガチャ（`web/src/engine/gachaRules.ts`）はまだ `includePriced`・`world` を見ていない（UI 担当。今の data では結果は同じ）**。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
 - ~~端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版~~ → 直した：`web/src/engine/gachaRules.ts` が `data/gacha.json` を読み、サーバーの `gacha.rs`（`roll_many` / `pick_item`）と同じ手順で引く（値段・レアリティの重み・天井・10連の保証・重複のポイントはレアリティごと）。前は、レアリティを見ずに景品から等確率で選び、重複は一律25ポイントだった。`gacha.json` の項目がおかしいときは、その項目だけサーバーと同じ既定値。景品が空なら引かない（コインも減らさない）。テスト：`web/tests/gacha_rules.test.mjs`（CI の web.yml にも足した）
 - ~~ガチャ画面の提供割合が `gacha.json` と違っていた~~（「レジェンド3%・エピック12%・レア35%・コモン50%」と出ていたが、実際の設定は 0.5・3.5・11・25・60） → `gacha.json` から出すようにした。値段・天井の回数・10連の保証の札も `gacha.json` から
 - ~~ショップの値段を画面と完全に同じにすること~~ → 直した：画面とサーバーが同じ決まりで値段を決める（`web/src/engine/gachaRules.ts` の `shopPrice` と `rust/server/src/lib.rs` の `api_economy_buy`）
@@ -64,3 +136,17 @@
   - 端末のお財布でも、画面から渡された値段を使わず、同じ決まりで決め直す
   - `gacha.json` の `exchangeCost` が欠けている・1未満のときは、サーバーは起動を止める（ほかの項目と同じ）
   - テスト：`web/tests/gacha_rules.test.mjs`、`rust/server/src/lib.rs` の `points_exchange_uses_exchange_cost_by_rarity`
+
+## 期間つきのミッション（`/api/missions`・`/api/missions/claim`。docs/accounts.md「Phase 6：ミッション」）
+
+旧 Node 版の `server/accounts/missions.js` を `rust/server/src/missions.rs` に移した。数値は `data/missions.json`（読めない・id が重なる・`metric` が知らないもの・`target` が0のときは起動を止める）。
+
+- **デイリー**（プールから日付で決まる `pickDaily` 個。全員同じ）・**ウィークリー**（月曜 0:00 で切り替わり）・**シーズン**（`seasons.json` のシーズン）。区切りは日本時間。期間の鍵はデイリー `2026-11-30`、ウィークリー `w2026-11-30`（その週の月曜）、シーズン `s1`
+- **進み具合はサーバーが数える**：経験値（`progress::record_match`）を数える席と同じ（本人確認つき・別のアカウントが相手にいる・同じアカウントが2席でない）。すぐ終わった試合も数える（旧版と同じ）。数えるもの：`matches`・`wins`・`rankedMatches`・`rankedWins`、その試合でサーバーが見た `cardsFused`（`fuses`）・`monsterDefeated`（`monsters`）。画面が達成を申告する口はない。ひとりで遊ぶ・同じ端末はサーバーを通らないので数えない
+- `POST /api/missions`（`{ userId, secret }`）→ `{ ok, daily, weekly, season }`。それぞれ `{ key, resetsAt, missions: [{ id, name, metric, target, coins, progress, completed, claimed }] }`
+- `POST /api/missions/claim`（`{ userId, secret, missionId }`）：今の期間の、達成済みで未受け取りのものだけ。コインと「受け取った」は同じ保存で入る（お財布の出入りの理由は `mission`）。断る文：「そのミッションはありません」「そのミッションは、いまはありません」「まだ達成していません」「もう受け取っています」
+- 試合が終わったときの `progressResult` の各席に `missionsCompleted`（その試合で新しく達成したミッションの ID）を足した
+- 記録はお財布（`mission_progress`）。終わったデイリー・ウィークリーの記録は、次に書くときに消す（シーズンは残す）。データの書き出しにも入る
+- デイリーの選び方は旧版（sha256 の並び）と違い FNV-1a の並び（どちらも日付と ID だけで決まる）
+- v2 の画面の「1回きりのミッション」（`data/v2/economy.json`・`/api/economy/mission`）とは別。画面に出すのは UI 担当
+- テスト：`missions.rs` の中（日付・読み込み・検証・イベントの数え方）、`tests/online_tests.rs` の `server_counts_period_missions_and_pays_once`

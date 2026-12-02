@@ -15,7 +15,7 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 | URL | 送るもの | 返すもの |
 |---|---|---|
 | `/api/friends/code` | — | `code`：自分のフレンドコード。なければ作って保存。ずっと変わらず、アカウントごとに一意 |
-| `/api/friends/search` | `q`（1〜16文字） | `results: [{ userId, name, avatar, iconFrame, isFriend, request }]`。`request` は `none` / `outgoing`（自分が送った）/ `incoming`（相手から来た）。コード完全一致を先に、あとは表示名の部分一致（大文字小文字は区別しない）。最大20件（集まった時点で打ち切る。名前を見る数は5000件まで。超えたらそこで打ち切り）。自分と、自分がブロックした相手は出ない |
+| `/api/friends/search` | `q`（1〜16文字） | `results: [{ userId, name, avatar, iconFrame, isFriend, request }]`。`request` は `none` / `outgoing`（自分が送った）/ `incoming`（相手から来た）。コード完全一致を先に、あとは表示名の部分一致（大文字小文字は区別しない）。最大20件（集まった時点で打ち切る）。表示名はサーバーがメモリに持つ索引（userId → 小文字の表示名。起動時に全アカウントから作り、ゲスト登録・名前の変更のたびに直す）から探すので、アカウントが多くても全件の記録を読み直さない（前は全アカウントを順に読み、5000件で打ち切っていた）。自分と、自分がブロックした相手は出ない |
 | `/api/friends/request` | `targetId` または `code` | `state: "pending"`。相手がすでに自分に申請していたら `state: "accepted"`（即成立） |
 | `/api/friends/respond` | `targetId`、`accept`（true/false。**省略はエラー**） | `state: "accepted"` / `"declined"`。拒否は申請を消すだけ（相手には知らせない。再申請できる） |
 | `/api/friends/cancel` | `targetId` | 自分が出した申請の取り消し |
@@ -88,7 +88,7 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 ## 注意（将来のために）
 
 - 検索結果に相手の `userId` を出すことにした（`targetId` に使うため）。つまり検索すると他人の `userId` が分かる。`userId` は本人確認の片割れなので、今後 ID を使う API（観戦・招待など）を足すときは、**別の公開用ID**を作る必要がある
-- 偽のゲストを大量に作って、相手の受信待ち（50件）を埋める嫌がらせができる。回数制限は1人ごとなので、ゲストを作り直せば防げない。「申請を受けない」設定にすれば本人は止められる。ゲスト作成の回数制限はまだない
+- 偽のゲストを大量に作って、相手の受信待ち（50件）を埋める嫌がらせができる。回数制限は1人ごとなので、ゲストを作り直せば防げない。「申請を受けない」設定にすれば本人は止められる。ゲスト作成は IP ごとに1分30回まで（`ratelimit.rs`。docs/accounts.md の回数の制限）。IP を変えれば続けられる
 
 ## 画面（web）
 
@@ -102,11 +102,25 @@ Rust サーバー（`rust/server/src/friends.rs`）にフレンドの保存と A
 - いちばん下に「受け取りの設定」：フレンド申請を受ける・名前検索に出る（ON/OFF。押すとすぐサーバーに保存）
 - 確かめたこと：Rust サーバー（`castlefield-server`）＋ `npm run build` の画面を Playwright で2人ぶん開き、コードで申請 → 相手が承認 → 解除（2回押し）まで。390×844 でボタンがはみ出さない。コンソールのエラーなし
 
+## プロフィールと公開設定（`rust/server/src/profile.rs`。旧 Node 版の profile / updateProfile を移した）
+
+| URL | 送るもの | 返すもの |
+|---|---|---|
+| `/api/profile/view` | `targetId`（省略すると自分） | `profile: { userId, name, avatar, iconFrame, rank, self, isFriend, stats, history, deck, privacy? }`。`stats` は `{ matches, wins }`（見せてよいときだけ。ほかは `null`）。`privacy` は本人にだけ |
+| `/api/profile/settings` | `privacy`（変えたい項目だけ。例 `{ "stats": "friends" }`） | `privacy`（全項目の今の設定） |
+
+- 公開設定は `stats`（戦績）・`history`（対戦履歴）・`decks`（使用デッキ）・`ranking`（ランキングの名前）ごとに `public` / `friends` / `private`。既定と使える値は `data/profile.json`（戦績・ランキングは公開、履歴・デッキは非公開）。アカウントの記録（`Account.privacy`）に保存し、書いていない項目は既定
+- 他人に見せるのは、公開か、「フレンドだけ」でフレンドのときだけ。本人には全部
+- ブロックしている・されている相手には見せない（どちら向きでも「見つかりません」。いない人と同じ文・404）
+- **この版のサーバーは対戦履歴・使用デッキを記録していない**（画面の端末にだけある）ので、`history`・`deck` はいつも `null`。戦績は、サーバーのお財布で数えた試合数・勝利数（`EconomyProfile.matches` / `wins`）
+- ランキング（`/api/ranked/leaderboard`）：`ranking` を「非公開」にした人は「匿名プレイヤー」（アバター・フレームも出さない）。「フレンドだけ」は出す（旧 Node 版と同じ）。順位・RP はそのまま
+- 正しくない設定（知らない項目・知らない値・オブジェクトでない）は「公開設定が正しくありません」で断り、何も変えない
+- 画面（web）はまだ。プロフィールを見る画面・公開設定の画面は UI 担当
+- テスト：`friends_tests.rs` の `profile_shows_only_what_privacy_allows`、`ranked_tests.rs` の `private_ranking_name_is_anonymous_on_the_leaderboard`
+
 ## まだやっていないこと
 
 - 観戦・パーティー
-- 公開設定 `friends`（`docs/accounts.md`）の反映（プロフィールの公開範囲をフレンドにだけ見せる）
-- 表示名の索引（今は全アカウントを順に見る。5000件で打ち切り）
 - 偽アカウントで受信待ちを埋められる問題の対策（1人1時間10件の制限で遅くはなったが、ゲストを作り直せば続けられる）
 
 ## テスト
