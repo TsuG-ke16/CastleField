@@ -9,6 +9,18 @@ fn opt_s(v: &Option<String>) -> JsonValue {
 
 #[derive(Debug, Clone)]
 pub enum GameEvent {
+    /// マリガンの場面が始まった（JS の mulliganStarted）
+    MulliganStarted {
+        player_ids: Vec<String>,
+        first_player: String,
+    },
+    /// 引き直した（JS の mulliganDone。オンラインでは本人以外に playerId と count だけ）
+    MulliganDone {
+        player_id: String,
+        count: usize,
+        returned_ids: Vec<String>,
+        card_ids: Vec<String>,
+    },
     TurnStarted {
         player_id: String,
         turn: u32,
@@ -322,6 +334,41 @@ pub enum GameEvent {
 impl GameEvent {
     pub fn to_json(&self) -> JsonValue {
         match self {
+            GameEvent::MulliganStarted {
+                player_ids,
+                first_player,
+            } => obj(vec![
+                ("type", JsonValue::String("mulliganStarted".into())),
+                (
+                    "playerIds",
+                    JsonValue::Array(player_ids.iter().cloned().map(JsonValue::String).collect()),
+                ),
+                ("firstPlayer", JsonValue::String(first_player.clone())),
+            ]),
+            GameEvent::MulliganDone {
+                player_id,
+                count,
+                returned_ids,
+                card_ids,
+            } => obj(vec![
+                ("type", JsonValue::String("mulliganDone".into())),
+                ("playerId", JsonValue::String(player_id.clone())),
+                ("count", JsonValue::Number(*count as f64)),
+                (
+                    "returnedIds",
+                    JsonValue::Array(
+                        returned_ids
+                            .iter()
+                            .cloned()
+                            .map(JsonValue::String)
+                            .collect(),
+                    ),
+                ),
+                (
+                    "cardIds",
+                    JsonValue::Array(card_ids.iter().cloned().map(JsonValue::String).collect()),
+                ),
+            ]),
             GameEvent::TurnStarted { player_id, turn } => obj(vec![
                 ("type", JsonValue::String("turnStarted".into())),
                 ("playerId", JsonValue::String(player_id.clone())),

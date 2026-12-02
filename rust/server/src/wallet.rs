@@ -105,7 +105,7 @@ pub fn credit_ranked(state: &AppState, db: &Database, user_id: &str, won: bool) 
     let mut p = load_profile(db, user_id);
     let r = &state.economy.ranked_reward;
     let amount = if won { r.win } else { r.loss };
-    p.coins += amount;
+    p.add_coins(amount, "ranked", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(won);
     if let Err(e) = save_profile(db, &p) {
@@ -135,7 +135,56 @@ pub async fn api_wallet(
     let p = load_profile(&db, &acc.user_id);
     let mut v = wallet_value(&state, &p);
     v["ok"] = json!(true);
+    // 直近の出入り（新しい順に30件。docs/accounts.md の GET /api/wallet）
+    v["ledger"] = json!(p.ledger.iter().rev().take(30).collect::<Vec<_>>());
     (StatusCode::OK, Json(v))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReq {
+    user_id: String,
+    secret: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// ガチャの履歴（新しい順。limit は1〜100、省略すると30。旧 Node 版の /api/gacha/history と同じ中身）
+pub async fn api_gacha_history(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<HistoryReq>,
+) -> impl IntoResponse {
+    state.requests_total.fetch_add(1, Ordering::Relaxed);
+    let acc = match ranked::authenticate(&state, &req.user_id, &req.secret) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let p = {
+        let db = state.db.lock().unwrap();
+        load_profile(&db, &acc.user_id)
+    };
+    let limit = req.limit.unwrap_or(30).clamp(1, crate::GACHA_HISTORY_MAX);
+    let name_of = |id: &str| {
+        state
+            .shop_items
+            .iter()
+            .find(|i| i.0 == id)
+            .map(|i| i.1.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let list: Vec<Value> = p
+        .gacha_history
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|g| {
+            json!({
+                "group": g.group, "itemId": g.item_id, "name": name_of(&g.item_id), "rarity": g.rarity,
+                "duplicate": g.duplicate, "pointsGained": g.points_gained, "at": g.at,
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({ "ok": true, "history": list })))
 }
 
 #[derive(Deserialize)]
@@ -223,7 +272,7 @@ pub async fn api_match_reward(
     } else {
         0
     };
-    p.coins += granted;
+    p.add_coins(granted, "match", (state.clock)());
     p.matches += 1;
     p.wins += u32::from(req.won);
     if let Err(e) = save_profile(&db, &p) {
@@ -292,7 +341,7 @@ pub async fn api_mission(
             );
         }
     }
-    p.coins += m.reward;
+    p.add_coins(m.reward, "mission", (state.clock)());
     p.claimed_missions.push(m.id.clone());
     if let Err(e) = save_profile(&db, &p) {
         return (

@@ -1,12 +1,20 @@
 #![forbid(unsafe_code)]
 
+pub mod account;
+pub mod collection;
+pub mod decks;
 pub mod friends;
 pub mod gacha;
+pub mod home;
+pub mod missions;
+pub mod profile;
+pub mod progress;
 pub mod ranked;
+pub mod ratelimit;
 pub mod util;
 pub mod wallet;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +22,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json};
@@ -39,7 +47,7 @@ use castlefield_core::json::parse_json;
 use castlefield_core::model::{GameStateView, PlayTarget};
 use castlefield_core::rng::Mulberry32;
 
-const PROFILES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("profiles");
+pub(crate) const PROFILES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("profiles");
 const RING_CAP: usize = 200;
 
 fn state_to_value(view: &GameStateView) -> Value {
@@ -188,6 +196,90 @@ pub struct EconomyProfile {
     pub match_reward_count: u32,
     #[serde(default)]
     pub claimed_missions: Vec<String>,
+    /// プレイヤーレベルの経験値（サーバーが勝敗を確定した試合だけで増える。progress.rs）
+    #[serde(default)]
+    pub xp: u64,
+    /// 受け取ったレベル報酬のレベル
+    #[serde(default)]
+    pub level_rewards: Vec<u32>,
+    /// 装備（枠 → 品の id。キャラ・魔法のスキンは「枠:対象」。collection.rs）
+    #[serde(default)]
+    pub equipped: BTreeMap<String, String>,
+    /// ガチャの履歴（古い順。直近 GACHA_HISTORY_MAX 件だけ残す）
+    #[serde(default)]
+    pub gacha_history: Vec<GachaLog>,
+    /// コイン・ポイントの出入り（古い順。直近 LEDGER_MAX 件だけ残す）
+    #[serde(default)]
+    pub ledger: Vec<LedgerEntry>,
+    /// 期間つきのミッションの進み具合（今のデイリー・ウィークリーと、シーズン。missions.rs）
+    #[serde(default)]
+    pub mission_progress: Vec<missions::MissionProgress>,
+}
+
+/// お財布の出入りの記録に残す件数
+pub const LEDGER_MAX: usize = 50;
+
+/// お財布の出入り1件（旧 Node 版の coin_ledger と同じ中身）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerEntry {
+    /// "coins" か "points"
+    pub currency: String,
+    pub delta: i32,
+    /// gacha / duplicate / shop / exchange / match / ranked / mission / levelReward
+    pub reason: String,
+    pub balance_after: i32,
+    pub at: i64,
+}
+
+impl EconomyProfile {
+    /// コインを増減して、出入りを記録する（delta が0なら記録しない）
+    pub fn add_coins(&mut self, delta: i32, reason: &str, at: i64) {
+        self.coins += delta;
+        self.note("coins", delta, reason, at);
+    }
+
+    /// ポイントを増減して、出入りを記録する（delta が0なら記録しない）
+    pub fn add_points(&mut self, delta: i32, reason: &str, at: i64) {
+        self.points += delta;
+        self.note("points", delta, reason, at);
+    }
+
+    fn note(&mut self, currency: &str, delta: i32, reason: &str, at: i64) {
+        if delta == 0 {
+            return;
+        }
+        let balance_after = if currency == "coins" {
+            self.coins
+        } else {
+            self.points
+        };
+        self.ledger.push(LedgerEntry {
+            currency: currency.into(),
+            delta,
+            reason: reason.into(),
+            balance_after,
+            at,
+        });
+        let over = self.ledger.len().saturating_sub(LEDGER_MAX);
+        self.ledger.drain(..over);
+    }
+}
+
+/// ガチャの履歴に残す件数（旧 Node 版の /api/gacha/history が返す最大と同じ）
+pub const GACHA_HISTORY_MAX: usize = 100;
+
+/// ガチャ1回ぶんの記録（旧 Node 版の gacha_pulls と同じ中身）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GachaLog {
+    /// 同じ1回・10連で引いたものは同じ番号（その人の何回目のガチャから始まったか）
+    pub group: u32,
+    pub item_id: String,
+    pub rarity: String,
+    pub duplicate: bool,
+    pub points_gained: i32,
+    pub at: i64,
 }
 
 /// 最初から持っている見た目の品（ショップにはない）
@@ -208,6 +300,12 @@ impl Default for EconomyProfile {
             match_reward_day: 0,
             match_reward_count: 0,
             claimed_missions: Vec::new(),
+            xp: 0,
+            level_rewards: Vec::new(),
+            gacha_history: Vec::new(),
+            ledger: Vec::new(),
+            equipped: BTreeMap::new(),
+            mission_progress: Vec::new(),
         }
     }
 }
@@ -240,6 +338,14 @@ pub struct Room {
     pub connections: HashMap<String, u32>,
     /// 合言葉の部屋で「もう1回」を押した席（人が全員押したら、同じ部屋・同じ席で新しい試合）
     pub rematch_votes: std::collections::BTreeSet<String>,
+    /// この試合の経験値をもう記録したか（progress::record_match。新しい試合で false に戻す）
+    pub progress_recorded: bool,
+    /// この試合で席ごとに数えたもの（合成の回数・魔物のとどめ）。ミッションの進み具合に使う。新しい試合で空に戻す
+    pub match_stats: HashMap<String, missions::MatchStats>,
+    /// 最後に人の気配があった時刻（入った・操作した・WebSocket がつながった／切れた。ミリ秒）。部屋の後片付けに使う
+    pub last_seen_at: i64,
+    /// 試合のあとに自分から部屋を出た席（`leave`。もう戻れない。いると「もう1回」はできず、同じ合言葉で入ると新しい部屋になる）
+    pub left: std::collections::BTreeSet<String>,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
 }
@@ -261,12 +367,30 @@ impl Room {
             users: HashMap::new(),
             connections: HashMap::new(),
             rematch_votes: std::collections::BTreeSet::new(),
+            progress_recorded: false,
+            match_stats: HashMap::new(),
+            last_seen_at: 0,
+            left: std::collections::BTreeSet::new(),
             last_chat_at: HashMap::new(),
         }
     }
 
     pub fn touch(&mut self, now_ms: i64) {
         self.last_action_at = now_ms;
+    }
+
+    /// 人の気配があった（後片付けの時計を戻す）
+    pub fn seen(&mut self, now_ms: i64) {
+        self.last_seen_at = self.last_seen_at.max(now_ms);
+    }
+
+    /// だれも WebSocket でつないでいない時間（だれかつないでいれば 0）
+    pub fn idle_for(&self, now_ms: i64) -> i64 {
+        if self.connections.values().any(|n| *n > 0) {
+            0
+        } else {
+            (now_ms - self.last_seen_at).max(0)
+        }
     }
 
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
@@ -284,8 +408,17 @@ impl Room {
 
     /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
     pub fn run_cpus(&mut self) {
+        // マリガン：CPU の席は、まだ選んでいなければすぐ選ぶ（兵士のない手札なら全部戻す。JS の mulliganChoice）
+        if self.game.phase() == "mulligan" {
+            for seat in self.cpu_seats.clone() {
+                let ids = castlefield_core::ai::mulligan_choice(&self.game, &seat);
+                let _ = self.game.mulligan(&seat, &ids);
+                let evs = self.game.drain_events();
+                self.push_events(evs);
+            }
+        }
         for _ in 0..8 {
-            if self.game.phase() == "gameOver" {
+            if self.game.phase() == "gameOver" || self.game.phase() == "mulligan" {
                 break;
             }
             // 攻撃を受けて防御を選ぶのが CPU なら、その CPU を動かす（CPU は防御しないで受ける）
@@ -377,10 +510,12 @@ impl Room {
 
     fn push_event(&mut self, event: GameEvent) {
         self.seq += 1;
+        let value = event_to_value(&event);
+        missions::count_event(&mut self.match_stats, &value);
         let msg = SequencedMsg {
             seq: self.seq,
             kind: "event".into(),
-            event: Some(event_to_value(&event)),
+            event: Some(value),
             state: None,
             playable: None,
             upgrades: None,
@@ -404,6 +539,12 @@ pub struct AppState {
     pub base_config: GameConfig,
     pub shop_items: Vec<ShopItem>,
     pub gacha: gacha::GachaConfig,
+    /// ガチャの景品（shop.json の品を gacha.json の world・includePriced で絞ったもの）
+    pub gacha_pool: Vec<ShopItem>,
+    /// shop.json の中身（装備の枠・品の slot・target・world を見る）
+    pub shop_json: Value,
+    /// 送れるスタンプの ID（data/stamps.json。画面とサーバーが同じ一覧を読む）
+    pub stamp_ids: Vec<String>,
     pub rooms: RwLock<HashMap<String, Arc<Mutex<Room>>>>,
     pub tokens: RwLock<HashMap<String, (String, String)>>,
     pub db: Mutex<Database>,
@@ -411,8 +552,24 @@ pub struct AppState {
     pub requests_total: AtomicU64,
     pub ranked: ranked::RankedConfig,
     pub matchmaker: Mutex<ranked::Matchmaker>,
+    /// IP ごとの回数の制限（ratelimit.rs）
+    pub ip_limits: Mutex<ratelimit::IpLimiter>,
+    /// `CF_TRUST_PROXY=1`：リバースプロキシの後ろ。X-Forwarded-For を信じる
+    pub trust_proxy: bool,
     /// 今の時刻（ミリ秒）。テストで差しかえる
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// フレンドの名前検索の索引（userId → 小文字にした表示名。userId の順）。検索のたびに全アカウントを読まないため
+    pub name_index: Mutex<std::collections::BTreeMap<String, String>>,
+    /// data/profile.json の公開設定（既定と使える値）
+    pub profile_cfg: profile::ProfileConfig,
+    /// data/progression.json（プレイヤーレベル）
+    pub progress_cfg: progress::ProgressConfig,
+    /// 期間つきのミッション（data/missions.json）
+    pub missions_cfg: missions::MissionsConfig,
+    /// クラウドのデッキを保存できるモード（data/modes.json の available）
+    pub deck_modes: Vec<String>,
+    /// コスト制のデッキの決まりを確かめる data（ランクマッチでクラウドのデッキを使えるか）
+    pub cost_deck_data: decks::CostDeckData,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
     /// フレンドの検索・申請の回数制限
@@ -503,8 +660,8 @@ pub fn load_config_from_dir(data_dir: &Path) -> Result<(GameConfig, Vec<ShopItem
     let read = |f: &str| fs::read_to_string(data_dir.join(f)).map_err(|e| format!("{f}: {e}"));
     let cards = parse_map_str(&read("cards.json")?, CardDef::from_json)?;
     let rules_json = parse_json(&read("rules.json")?)?;
-    let mut rules = RulesDef::from_json(&rules_json);
-    rules.mulligan = false;
+    // マリガン（CLAUDE.md「コイントス・後攻の補正・マリガン」）は rules.json のまま。オンラインは method の mulligan で選ぶ
+    let rules = RulesDef::from_json(&rules_json);
     let monsters = parse_map_str(&read("monsters.json")?, MonsterDef::from_json)?;
     let upgrades = parse_map_str(&read("upgrades.json")?, UpgradeDef::from_json)?;
     let castles = parse_map_str(&read("castles.json")?, CastleDef::from_json)?;
@@ -597,15 +754,31 @@ pub fn create_state_with_clock(
         }
         write_txn.commit().map_err(|e| e.to_string())?;
     }
+    // フレンドの名前検索の索引（userId → 小文字にした表示名）。起動時に全アカウントから作り、名前を書くたびに直す
+    let name_index = ranked::build_name_index(&db)?;
     let (base_config, shop_items) = load_config_from_dir(data_dir)?;
     let ranked_cfg = ranked::load_ranked_config(data_dir)?;
     let economy = wallet::load_economy_config(data_dir)?;
+    let profile_cfg = profile::load_profile_config(data_dir)?;
+    let progress_cfg = progress::load_progress_config(data_dir)?;
+    let missions_cfg = missions::load_missions_config(data_dir)?;
+    let deck_modes = decks::load_deck_modes(data_dir);
+    let cost_deck_data = decks::load_cost_deck_data(data_dir)?;
     let gacha = gacha::load_gacha_config(data_dir)?;
+    let shop_json: Value = std::fs::read_to_string(data_dir.join("shop.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    let gacha_pool = gacha::gacha_pool(&gacha, &shop_items, &shop_json);
+    let stamp_ids = load_stamp_ids(data_dir)?;
     Ok(Arc::new(AppState {
         started_at: Instant::now(),
         base_config,
         shop_items,
         gacha,
+        gacha_pool,
+        shop_json,
+        stamp_ids,
         rooms: RwLock::new(HashMap::new()),
         tokens: RwLock::new(HashMap::new()),
         db: Mutex::new(db),
@@ -613,12 +786,55 @@ pub fn create_state_with_clock(
         requests_total: AtomicU64::new(0),
         ranked: ranked_cfg,
         matchmaker: Mutex::new(ranked::Matchmaker::default()),
+        ip_limits: Mutex::new(ratelimit::IpLimiter::default()),
+        trust_proxy: std::env::var("CF_TRUST_PROXY").is_ok_and(|v| v == "1"),
         clock,
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
         friend_limits: Mutex::new(friends::RateLimits::default()),
         friend_live: Mutex::new(friends::Live::default()),
+        name_index: Mutex::new(name_index),
+        profile_cfg,
+        progress_cfg,
+        missions_cfg,
+        deck_modes,
+        cost_deck_data,
     }))
+}
+
+/// API の本文の上限（CLAUDE.md STEP 4「大きすぎる本文（16KB 超）は 413」）
+pub const BODY_LIMIT: usize = 16 * 1024;
+/// デッキの保存・取り込みだけは大きめ（4枠ぶんのカードの一覧を送るため）
+pub const DECK_BODY_LIMIT: usize = 64 * 1024;
+
+/// 本文が読めなかったときの返事（axum の文字だけの返事）を `{ ok: false, reason }` にそろえる。
+/// 大きすぎる本文は 413、壊れた JSON・形の違う本文・Content-Type がないものは 400（CLAUDE.md STEP 4）。
+/// API が自分で返した JSON の返事はそのまま
+async fn json_rejections(res: axum::response::Response) -> axum::response::Response {
+    let status = res.status();
+    let is_json = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if is_json {
+        return res;
+    }
+    match status {
+        StatusCode::PAYLOAD_TOO_LARGE => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "reason": "送る内容が大きすぎます" })),
+        )
+            .into_response(),
+        StatusCode::BAD_REQUEST
+        | StatusCode::UNPROCESSABLE_ENTITY
+        | StatusCode::UNSUPPORTED_MEDIA_TYPE => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "reason": "送る内容の形が違います" })),
+        )
+            .into_response(),
+        _ => res,
+    }
 }
 
 pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router {
@@ -634,11 +850,35 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/economy/gacha", post(api_economy_gacha))
         .route("/api/economy/buy", post(api_economy_buy))
         .route("/api/economy/wallet", post(wallet::api_wallet))
+        .route("/api/economy/gachaHistory", post(wallet::api_gacha_history))
         .route("/api/economy/migrate", post(wallet::api_migrate))
         .route("/api/economy/matchReward", post(wallet::api_match_reward))
         .route("/api/economy/mission", post(wallet::api_mission))
         .route("/api/account/guest", post(ranked::api_account_guest))
         .route("/api/account/profile", post(ranked::api_account_profile))
+        .route("/api/profile/view", post(profile::api_profile_view))
+        .route("/api/profile/settings", post(profile::api_profile_settings))
+        .route("/api/progress", post(progress::api_progress))
+        .route("/api/home", post(home::api_home))
+        .route("/api/collection", post(collection::api_collection))
+        .route(
+            "/api/collection/equip",
+            post(collection::api_collection_equip),
+        )
+        .route("/api/account/export", post(account::api_account_export))
+        .route("/api/decks/get", post(decks::api_decks_get))
+        .route(
+            "/api/decks/put",
+            post(decks::api_decks_put).layer(DefaultBodyLimit::max(DECK_BODY_LIMIT)),
+        )
+        .route(
+            "/api/decks/import",
+            post(decks::api_decks_import).layer(DefaultBodyLimit::max(DECK_BODY_LIMIT)),
+        )
+        .route("/api/account/delete", post(account::api_account_delete))
+        .route("/api/progress/claim", post(progress::api_progress_claim))
+        .route("/api/missions", post(missions::api_missions))
+        .route("/api/missions/claim", post(missions::api_missions_claim))
         .route("/api/account/transferCode", post(ranked::api_transfer_code))
         .route("/api/account/redeem", post(ranked::api_transfer_redeem))
         .route("/api/friends/code", post(friends::api_code))
@@ -674,6 +914,13 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
             "/api/ranked/claimSeason",
             post(ranked::api_ranked_claim_season),
         )
+        // 本文は16KBまで（CLAUDE.md STEP 4）。読めなかった本文への返事も { ok: false, reason } にそろえる
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(axum::middleware::map_response(json_rejections))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            ratelimit::rate_limit,
+        ))
         .layer(CorsLayer::permissive())
         .with_state(state);
 
@@ -777,6 +1024,78 @@ pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     out
 }
 
+/// チャット（文字・スタンプ）をつづけて送れる間隔（CLAUDE.md「チャットとスタンプ」：0.6秒ごと）
+pub const CHAT_INTERVAL_MS: i64 = 600;
+
+/// data/stamps.json の ID の一覧（読めない・形が違う・ID が重なるときは起動を止める）
+fn load_stamp_ids(data_dir: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(data_dir.join("stamps.json"))
+        .map_err(|e| format!("stamps.json: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("stamps.json: {e}"))?;
+    let mut ids: Vec<String> = Vec::new();
+    for s in v.as_array().ok_or("stamps.json: 配列にしてください")? {
+        let id = s
+            .get("id")
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .ok_or("stamps.json: id のないスタンプがあります")?;
+        if ids.iter().any(|x| x == id) {
+            return Err(format!("stamps.json: id「{id}」が重なっています"));
+        }
+        ids.push(id.to_string());
+    }
+    Ok(ids)
+}
+
+/// 合言葉の長さの上限（CLAUDE.md STEP 4）
+pub const MAX_PASSPHRASE_LEN: usize = 32;
+
+/// 部屋は全部でこの数まで（CLAUDE.md STEP 4）
+pub const MAX_ROOMS: usize = 1000;
+/// だれもつないでいない時間がこれを超えた部屋は消す（30分）
+pub const ROOM_EXPIRE_MS: i64 = 30 * 60 * 1000;
+/// 始まる前・決着したあとの部屋で、だれもつないでいない時間がこれを超えたら、同じ合言葉で入った人のために作り直す（30秒）
+pub const ROOM_RECREATE_MS: i64 = 30 * 1000;
+
+/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す
+/// （残すと、同じ合言葉で作り直した部屋の席を古い鍵で操作できてしまう）。
+/// `joining` は今入ろうとしている合言葉：その部屋が始まる前か決着したあとで、30秒だれもいなければ作り直すために消す
+pub fn sweep_rooms(
+    state: &AppState,
+    rooms: &mut HashMap<String, Arc<Mutex<Room>>>,
+    now: i64,
+    joining: Option<&str>,
+) -> Vec<String> {
+    let removed: Vec<String> = rooms
+        .iter()
+        .filter(|(key, r)| {
+            let Ok(room) = r.lock() else { return false };
+            let idle = room.idle_for(now);
+            if idle >= ROOM_EXPIRE_MS {
+                return true;
+            }
+            joining == Some(key.as_str())
+                && room.ranked.is_none()
+                && (!room.left.is_empty()
+                    || (idle >= ROOM_RECREATE_MS
+                        && matches!(room.game.phase(), "ready" | "gameOver")))
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    if removed.is_empty() {
+        return removed;
+    }
+    for k in &removed {
+        rooms.remove(k);
+    }
+    state
+        .tokens
+        .write()
+        .unwrap()
+        .retain(|_, (pass, _)| !removed.contains(pass));
+    removed
+}
+
 async fn api_join(
     State(state): State<Arc<AppState>>,
     Json(req): Json<JoinReq>,
@@ -787,6 +1106,15 @@ async fn api_join(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "reason": "合言葉を入力してください" })),
+        );
+    }
+    // 合言葉は1〜32文字（CLAUDE.md STEP 4）。制御文字は入れられない
+    if pass.chars().count() > MAX_PASSPHRASE_LEN || pass.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({ "ok": false, "reason": "合言葉は1〜32文字にしてください（改行などは使えません）" }),
+            ),
         );
     }
 
@@ -808,8 +1136,11 @@ async fn api_join(
         _ => None,
     };
 
+    let now = (state.clock)();
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap();
+        // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す
+        sweep_rooms(&state, &mut rooms, now, Some(&pass));
         if let Some(existing) = rooms.get(&pass) {
             if existing.lock().unwrap().ranked.is_some() {
                 return (
@@ -818,6 +1149,13 @@ async fn api_join(
                 );
             }
             existing.clone()
+        } else if rooms.len() >= MAX_ROOMS {
+            return (
+                StatusCode::OK,
+                Json(
+                    json!({ "ok": false, "reason": "部屋がいっぱいです。少し待ってから入ってください" }),
+                ),
+            );
         } else if pass.starts_with("ranked:") {
             return (
                 StatusCode::OK,
@@ -841,7 +1179,9 @@ async fn api_join(
                     )
                 }
             };
-            let r = Arc::new(Mutex::new(Room::new(game, seq)));
+            let mut room = Room::new(game, seq);
+            room.seen(now);
+            let r = Arc::new(Mutex::new(room));
             rooms.insert(pass.clone(), r.clone());
             r
         }
@@ -859,9 +1199,10 @@ async fn api_join(
                 Json(json!({ "ok": false, "reason": "部屋が満員です" })),
             );
         };
-        let pname = req
-            .name
-            .clone()
+        room.seen(now);
+        // 表示名は1〜16文字（CLAUDE.md STEP 4）。長い名前は断らずに16文字で切る（画面の入力欄は18文字まで打てるため）。空なら「プレイヤーN」
+        let pname = Some(ranked::trim_name(req.name.as_deref()))
+            .filter(|n| !n.is_empty())
             .unwrap_or_else(|| format!("プレイヤー{}", &seat_id[1..]));
         room.seats.insert(seat_id.clone(), pname);
 
@@ -880,6 +1221,7 @@ async fn api_join(
             room.touch((state.clock)());
             let evs = room.game.start();
             room.push_events(evs);
+            collection::push_room_cosmetics(&state, &mut room);
             // コイントスで CPU が先攻なら、すぐ動かす（動かさないと、人の番が来ずに止まる）
             room.run_cpus();
             // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
@@ -927,6 +1269,16 @@ fn action_to_value(r: castlefield_core::model::ActionResult) -> Value {
     serde_json::from_str(&r.to_json_string()).unwrap_or(json!({ "ok": false }))
 }
 
+/// 手番の人が相手の手札のカードを出そうとしたとき、コアは「あなたの番ではありません」と答える（ひとりで遊ぶ・同じ端末向け。JS の Game.js と同じ）。
+/// オンラインでは、文の違いから相手の手札が分からないように「そのカードは手札にありません」にそろえる（CLAUDE.md STEP 4）。
+/// 手番でない人の操作は、コアを呼ぶ前に断っているので、ここに来るのは手番の人だけ
+fn hide_other_hands(mut v: Value) -> Value {
+    if v["ok"] == false && v["reason"] == "あなたの番ではありません" {
+        v["reason"] = json!("そのカードは手札にありません");
+    }
+    v
+}
+
 fn parse_target_opt(v: Option<&Value>) -> Option<PlayTarget> {
     v.and_then(|x| PlayTarget::from_json_str(&x.to_string()))
 }
@@ -948,6 +1300,7 @@ async fn api_action(
             Json(json!({ "ok": false, "reason": "部屋が見つかりません" })),
         );
     };
+    room_arc.lock().unwrap().seen((state.clock)());
 
     let mut room = room_arc.lock().unwrap();
     // 防御は、攻撃を受けている人だけが送れる
@@ -969,9 +1322,14 @@ async fn api_action(
         );
     }
     let result = match req.method.as_str() {
+        // 2人そろっていなければ始めない（相手のいないまま始まり、2人目が入ったときの開始の処理も飛ばされるため）
+        "start" if room.seats.len() < 2 => {
+            json!({ "ok": false, "reason": "対戦相手を待っています" })
+        }
         "start" => {
             let evs = room.game.start();
             room.push_events(evs);
+            collection::push_room_cosmetics(&state, &mut room);
             json!({ "ok": true })
         }
         "playCard" => {
@@ -986,7 +1344,7 @@ async fn api_action(
             let r = room.game.play_card(cid, tgt.as_ref());
             let evs = room.game.drain_events();
             room.push_events(evs);
-            action_to_value(r)
+            hide_other_hands(action_to_value(r))
         }
         "defend" => {
             let cid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
@@ -1058,6 +1416,43 @@ async fn api_action(
             room.push_events(evs);
             action_to_value(r)
         }
+        // マリガン（最初の手札の引き直し）：自分の席だけ。自分の番でなくても送れる。
+        // args は [cardIds]（CLAUDE.md）か、画面の [playerId, cardIds]（playerId は見ない。いつも自分の席）
+        "mulligan" => {
+            let ids: Option<Vec<String>> = req.args.iter().find_map(|v| v.as_array()).map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
+            match ids {
+                Some(ids) if ids.len() <= 16 => {
+                    let r = room.game.mulligan(&seat_id, &ids);
+                    let evs = room.game.drain_events();
+                    room.push_events(evs);
+                    action_to_value(r)
+                }
+                _ => json!({ "ok": false, "reason": "引き直すカードのIDを配列で渡してください" }),
+            }
+        }
+        // 部屋を出る（CLAUDE.md STEP 4 の leave）。もう戻れない（席の鍵を消す）。ランクマッチで試合中に出るのは降参と同じ
+        "leave" => {
+            if room.ranked.is_some() && room.game.phase() != "gameOver" {
+                let _ = room.game.surrender(&seat_id);
+                let evs = room.game.drain_events();
+                room.push_events(evs);
+            }
+            if room.game.phase() == "ready" {
+                // 始まる前：席ごと消える（次に入った人がこの席に座る）
+                room.seats.remove(&seat_id);
+            } else {
+                room.left.insert(seat_id.clone());
+                room.rematch_votes.remove(&seat_id);
+                room.push_raw(json!({ "type": "seatLeft", "playerId": seat_id }));
+            }
+            room.users.remove(&seat_id);
+            state.tokens.write().unwrap().remove(&req.token);
+            json!({ "ok": true })
+        }
         "surrender" => {
             let r = room.game.surrender(&seat_id);
             let evs = room.game.drain_events();
@@ -1066,6 +1461,9 @@ async fn api_action(
         }
         // もう1回：試合が終わったあと、人の席が全員押したら、同じ部屋・同じ席・同じ設定で新しい試合を始める
         // （CLAUDE.md の STEP 4 の rematch。CPU は押さない。ランクマッチは待合室で次の相手を探す）
+        "rematch" if !room.left.is_empty() => {
+            json!({ "ok": false, "reason": "部屋を出た人がいるので、もう1回はできません（同じ合言葉で入ると新しい部屋になります）" })
+        }
         "rematch" => {
             if room.ranked.is_some() {
                 return (
@@ -1097,9 +1495,12 @@ async fn api_action(
                     Ok(g) => {
                         room.game = g;
                         room.rematch_votes.clear();
+                        room.progress_recorded = false;
+                        room.match_stats.clear();
                         room.touch((state.clock)());
                         let evs = room.game.start();
                         room.push_events(evs);
+                        collection::push_room_cosmetics(&state, &mut room);
                         room.run_cpus();
                         room.push_sync();
                         json!({ "ok": true, "started": true })
@@ -1139,7 +1540,7 @@ async fn api_action(
             } else if room
                 .last_chat_at
                 .get(&seat_id)
-                .is_some_and(|&t| now - t < 600)
+                .is_some_and(|&t| now - t < CHAT_INTERVAL_MS)
             {
                 json!({ "ok": false, "reason": "少し待ってから送ってください" })
             } else {
@@ -1148,17 +1549,24 @@ async fn api_action(
                 json!({ "ok": true })
             }
         }
+        // スタンプ：data/stamps.json にあるものだけ（画面は知らない ID を文字として出すので、チャットの決まりを素通りさせない）。
+        // 文字のチャットと同じく 0.6 秒ごと
         "stamp" => {
-            let sid: String = req
-                .args
-                .first()
-                .and_then(|v| v.as_str())
-                .unwrap_or("hello")
-                .chars()
-                .take(32)
-                .collect();
-            room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
-            json!({ "ok": true })
+            let sid = req.args.first().and_then(|v| v.as_str()).unwrap_or("");
+            let now = (state.clock)();
+            if !state.stamp_ids.iter().any(|s| s == sid) {
+                json!({ "ok": false, "reason": "そのスタンプはありません" })
+            } else if room
+                .last_chat_at
+                .get(&seat_id)
+                .is_some_and(|&t| now - t < CHAT_INTERVAL_MS)
+            {
+                json!({ "ok": false, "reason": "少し待ってから送ってください" })
+            } else {
+                room.last_chat_at.insert(seat_id.clone(), now);
+                room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
+                json!({ "ok": true })
+            }
         }
         _ => json!({ "ok": false, "reason": "未対応の操作です" }),
     };
@@ -1169,6 +1577,7 @@ async fn api_action(
         room.touch((state.clock)());
     }
     settle_ranked(&state, &mut room);
+    progress::record_match(&state, &mut room);
     room.push_sync();
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
@@ -1260,7 +1669,8 @@ async fn api_ws(
     let Some(room_arc) = state.rooms.read().unwrap().get(&pass).cloned() else {
         return (StatusCode::NOT_FOUND, "room missing").into_response();
     };
-    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq))
+    let clock = state.clock.clone();
+    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq, clock))
 }
 
 /// その席向けの今の盤面
@@ -1273,11 +1683,13 @@ fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
 struct SeatGuard {
     room: Arc<Mutex<Room>>,
     seat: String,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 impl Drop for SeatGuard {
     fn drop(&mut self) {
         if let Ok(mut room) = self.room.lock() {
             room.seat_disconnected(&self.seat);
+            room.seen((self.clock)());
         }
     }
 }
@@ -1287,6 +1699,7 @@ async fn handle_ws(
     room_arc: Arc<Mutex<Room>>,
     seat_id: String,
     last_seq: u64,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 ) {
     let (missed, snapshot_msg, mut rx) = {
         let room = room_arc.lock().unwrap();
@@ -1307,6 +1720,7 @@ async fn handle_ws(
     let conn_msg = {
         let mut room = room_arc.lock().unwrap();
         room.seat_connected(&seat_id);
+        room.seen(clock());
         SequencedMsg {
             seq: room.seq,
             kind: "event".into(),
@@ -1319,6 +1733,7 @@ async fn handle_ws(
     let _guard = SeatGuard {
         room: room_arc.clone(),
         seat: seat_id.clone(),
+        clock,
     };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）
@@ -1501,7 +1916,7 @@ pub(crate) fn gacha_pull(
     count: u32,
     rng: &mut Mulberry32,
 ) -> Result<Vec<Value>, String> {
-    if state.shop_items.is_empty() {
+    if state.gacha_pool.is_empty() {
         return Err("ガチャの景品がありません".into());
     }
     let cost = if count == 10 {
@@ -1512,27 +1927,41 @@ pub(crate) fn gacha_pull(
     if prof.coins < cost {
         return Err("コインが足りません".into());
     }
-    prof.coins -= cost;
+    let now = (state.clock)();
+    prof.add_coins(-cost, "gacha", now);
     let (picks, pity) =
-        gacha::roll_many(&state.gacha, &state.shop_items, rng, prof.pity_count, count);
+        gacha::roll_many(&state.gacha, &state.gacha_pool, rng, prof.pity_count, count);
     prof.pity_count = pity;
     let mut results = Vec::new();
+    let group = prof.gacha_rolls + 1;
     for picked in picks {
         prof.gacha_rolls += 1;
         let is_new = !prof.owned_skins.contains(&picked.0);
+        let mut gained = 0;
         if is_new {
             prof.owned_skins.push(picked.0.clone());
         } else {
-            prof.points += state
+            gained = state
                 .gacha
                 .duplicate_points
                 .get(&picked.2)
                 .copied()
                 .unwrap_or(0);
+            prof.add_points(gained, "duplicate", now);
         }
+        prof.gacha_history.push(GachaLog {
+            group,
+            item_id: picked.0.clone(),
+            rarity: picked.2.clone(),
+            duplicate: !is_new,
+            points_gained: gained,
+            at: now,
+        });
         results
             .push(json!({ "id": picked.0, "name": picked.1, "rarity": picked.2, "isNew": is_new }));
     }
+    let over = prof.gacha_history.len().saturating_sub(GACHA_HISTORY_MAX);
+    prof.gacha_history.drain(..over);
     Ok(results)
 }
 
@@ -1590,7 +2019,7 @@ async fn api_economy_buy(
                 Json(json!({ "ok": false, "reason": "ポイントが足りません" })),
             );
         }
-        prof.points -= pt_price;
+        prof.add_points(-pt_price, "exchange", (state.clock)());
     } else {
         if prof.coins < *base_price {
             return (
@@ -1598,7 +2027,7 @@ async fn api_economy_buy(
                 Json(json!({ "ok": false, "reason": "コインが足りません" })),
             );
         }
-        prof.coins -= *base_price;
+        prof.add_coins(-*base_price, "shop", (state.clock)());
     }
     prof.owned_skins.push(req.item_id);
     if let Err(e) = save_profile(&db, &prof) {
@@ -1629,6 +2058,16 @@ mod gacha_state_tests {
             std::env::temp_dir().join(format!("cf_gacha_unit_{name}_{}.redb", std::process::id()));
         let _ = fs::remove_file(&db);
         (create_state(&root.join("data"), &db).unwrap(), db)
+    }
+
+    #[test]
+    fn gacha_pool_with_real_data_is_every_shop_item() {
+        // 今の data/gacha.json（includePriced: true・world: kingdom）と shop.json（全品 kingdom）では、景品は今までどおり全品
+        let (st, dbp) = state("pool");
+        assert!(!st.gacha_pool.is_empty());
+        assert_eq!(st.gacha_pool, st.shop_items);
+        drop(st);
+        let _ = fs::remove_file(dbp);
     }
 
     #[test]
@@ -1689,7 +2128,7 @@ mod gacha_state_tests {
     #[test]
     fn empty_shop_is_refused_without_charging() {
         let (mut st, dbp) = state("empty");
-        Arc::get_mut(&mut st).unwrap().shop_items.clear();
+        Arc::get_mut(&mut st).unwrap().gacha_pool.clear();
         let mut prof = EconomyProfile {
             user_id: "u3".into(),
             coins: 1000,
@@ -1736,6 +2175,17 @@ mod gacha_state_tests {
         fs::remove_file(tmp.join("gacha.json")).unwrap();
         let _ = fs::remove_file(&db);
         assert!(create_state(&tmp, &db).is_err(), "欠けている");
+        // スタンプの一覧も、壊れている・ID が重なるときは起動を止める
+        copy(&root.join("data"), &tmp);
+        for body in [
+            "{ broken",
+            "[{\"id\":\"a\"},{\"id\":\"a\"}]",
+            "[{\"icon\":\"x\"}]",
+        ] {
+            fs::write(tmp.join("stamps.json"), body).unwrap();
+            let _ = fs::remove_file(&db);
+            assert!(create_state(&tmp, &db).is_err(), "{body}");
+        }
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_file(db);
     }
@@ -1841,6 +2291,8 @@ mod gacha_state_tests {
         );
         cfg.rules.deck_mode = "own".into();
         cfg.rules.defense_reaction = true;
+        // このテストは防御だけを見る（マリガンは別のテスト）
+        cfg.rules.mulligan = false;
         if let Some(setup) = cfg.setup.as_mut() {
             setup.first_player = Some("p1".into());
             setup.decks = Some(vec!["allFire".into(), "allReflect".into()]);

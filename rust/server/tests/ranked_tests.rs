@@ -94,6 +94,16 @@ async fn post(e: &Env, uri: &str, body: &Value) -> Value {
 
 /// 2人を組み合わせて、(a の席, b の席) の (token, playerId) を返す
 async fn match_two(e: &Env, a: &Value, b: &Value) -> ((String, String), (String, String)) {
+    match_two_opts(e, a, b, true).await
+}
+
+/// `mulligan` が false なら、最初の手札を選ぶ前（phase "mulligan"）のまま返す
+async fn match_two_opts(
+    e: &Env,
+    a: &Value,
+    b: &Value,
+    mulligan: bool,
+) -> ((String, String), (String, String)) {
     let qa = post(e, "/api/ranked/queue", a).await;
     assert_eq!(qa["state"], "queued");
     let mut qb = post(e, "/api/ranked/queue", b).await;
@@ -117,10 +127,23 @@ async fn match_two(e: &Env, a: &Value, b: &Value) -> ((String, String), (String,
     let (x, y) = (seat(&sa), seat(&qb));
     assert_ne!(x.0, y.0);
     assert_ne!(x.1, y.1);
-    assert_eq!(sa["gameState"]["phase"], "main");
+    assert_eq!(sa["gameState"]["phase"], "mulligan");
     // 本人の手札は見え、相手の手札は見えない
     assert!(sa["gameState"]["players"][&x.1]["hand"].is_array());
     assert!(sa["gameState"]["players"][&y.1]["hand"].is_null());
+    if !mulligan {
+        return (x, y);
+    }
+    // 最初の手札：2人とも引き直さずに始める
+    for t in [&x.0, &y.0] {
+        let r = post(
+            e,
+            "/api/action",
+            &json!({ "token": t, "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
     (x, y)
 }
 
@@ -544,4 +567,146 @@ async fn public_profile_frame_must_be_owned_and_is_shown_to_opponent() {
     .await;
     assert_eq!(r["ok"], true);
     assert!(r["iconFrame"].is_null());
+}
+
+#[tokio::test]
+async fn private_ranking_name_is_anonymous_on_the_leaderboard() {
+    let e = env("boardprivacy");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    for _ in 0..5 {
+        let (_, (tb, _)) = match_two(&e, &a, &b).await;
+        post(
+            &e,
+            "/api/action",
+            &json!({ "token": tb, "method": "surrender", "args": [] }),
+        )
+        .await;
+    }
+    // 「フレンドだけ」は表に出す（旧 Node 版と同じ。匿名にするのは「非公開」だけ）
+    let mut body = a.clone();
+    body["privacy"] = json!({ "ranking": "friends" });
+    assert_eq!(post(&e, "/api/profile/settings", &body).await["ok"], true);
+    let (_, board) = req(&e.app, "GET", "/api/ranked/leaderboard?limit=10", None).await;
+    assert_eq!(board["entries"][0]["name"], "Alice");
+
+    body["privacy"] = json!({ "ranking": "private" });
+    assert_eq!(post(&e, "/api/profile/settings", &body).await["ok"], true);
+    let (_, board) = req(&e.app, "GET", "/api/ranked/leaderboard?limit=10", None).await;
+    let first = &board["entries"][0];
+    assert_eq!(first["name"], "匿名プレイヤー");
+    assert_eq!(first["avatar"], Value::Null);
+    assert_eq!(first["position"], 1, "順位と RP はそのまま");
+    assert!(first["rp"].is_number());
+    assert_eq!(board["entries"][1]["name"], "Bob");
+}
+
+#[tokio::test]
+async fn ranked_uses_the_cloud_deck_when_it_follows_the_cost_rules() {
+    let e = env("clouddeck");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    // コモンだけ9種×10枚＝コスト90（コスト制の決まりに合う）
+    let commons = [
+        "infantry",
+        "scout",
+        "apprenticeArcher",
+        "apprenticeMage",
+        "fireball",
+        "shield",
+        "sandbag",
+        "minorHeal",
+        "bolt",
+    ];
+    let list: serde_json::Map<String, Value> =
+        commons.iter().map(|t| (t.to_string(), json!(10))).collect();
+    let mut body = a.clone();
+    body["slots"] = json!([{ "name": "コモン", "list": list }]);
+    assert_eq!(post(&e, "/api/decks/put", &body).await["ok"], true);
+    // Bob のクラウドのデッキは決まりに合わない（コスト10）→ 見本のデッキ
+    let mut bad = b.clone();
+    bad["slots"] = json!([{ "name": "少ない", "list": { "infantry": 10 } }]);
+    assert_eq!(post(&e, "/api/decks/put", &bad).await["ok"], true);
+
+    let ((ta, pa), (tb, pb)) = match_two(&e, &a, &b).await;
+    let mine = |token: String, seat: String| {
+        let e = &e;
+        async move {
+            let st = post(
+                e,
+                "/api/action",
+                &json!({ "token": token, "method": "getState" }),
+            )
+            .await;
+            let hand: Vec<String> = st["state"]["players"][&seat]["hand"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["type"].as_str().unwrap().to_string())
+                .collect();
+            (hand, st["state"]["deckCount"].as_u64().unwrap())
+        }
+    };
+    let (hand, deck) = mine(ta, pa).await;
+    assert!(
+        hand.iter().all(|t| commons.contains(&t.as_str())),
+        "クラウドのデッキのカードだけ：{hand:?}"
+    );
+    assert_eq!(deck + hand.len() as u64, 90, "山札＋手札＝90枚");
+    // Bob は見本のデッキ（決まりに合わないクラウドのデッキは使わない）
+    let (hand_b, deck_b) = mine(tb, pb).await;
+    assert_ne!(deck_b + hand_b.len() as u64, 10);
+    assert!(
+        hand_b.iter().any(|t| !commons.contains(&t.as_str())) || deck_b + hand_b.len() as u64 != 90
+    );
+}
+
+#[tokio::test]
+async fn idle_claim_during_mulligan_blames_the_player_who_has_not_chosen() {
+    let e = env("mulidle");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let ((ta, pa), (tb, _pb)) = match_two_opts(&e, &a, &b, false).await;
+    // まだ2人とも選んでいない：自分も選んでいないので申し出られない
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["reason"], "先に最初の手札を選んでください");
+    // A だけ選ぶ。B が選ばないまま時間がたつと、A が勝ちを申し出られる
+    let r = post(
+        &e,
+        "/api/action",
+        &json!({ "token": ta, "method": "mulligan", "args": [[]] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": tb })).await;
+    assert_eq!(r["reason"], "先に最初の手札を選んでください");
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["ok"], false, "まだ待つ時間が足りない: {r}");
+    e.clock.fetch_add(181_000, Ordering::SeqCst);
+    let r = post(&e, "/api/ranked/claimIdle", &json!({ "token": ta })).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["state"]["winner"], pa.as_str());
+}
+
+#[tokio::test]
+async fn leaving_a_ranked_match_counts_as_surrender() {
+    let e = env("rleave");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let ((ta, _pa), (tb, pb)) = match_two(&e, &a, &b).await;
+    let r = post(
+        &e,
+        "/api/action",
+        &json!({ "token": ta, "method": "leave" }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let st = post(
+        &e,
+        "/api/action",
+        &json!({ "token": tb, "method": "getState" }),
+    )
+    .await;
+    assert_eq!(st["state"]["phase"], "gameOver");
+    assert_eq!(st["state"]["winner"], pb.as_str(), "出た人の負け");
 }

@@ -156,9 +156,43 @@ async fn join_play_reconnect_finish_and_reward() {
     assert_eq!(conns["event"]["seats"][&pa], true, "{conns}");
     assert_eq!(conns["event"]["seats"][&pb], true, "{conns}");
 
-    // 先に入っていた A にも、始まったあとの盤面が届く
+    // 先に入っていた A にも、始まったあとの盤面が届く（最初はマリガン）
     let (_, st1) = read_until_state(&mut wa).await;
-    assert_ne!(st1["state"]["phase"], "ready");
+    assert_eq!(st1["state"]["phase"], "mulligan");
+    // マリガン：A は1枚引き直し、B はそのまま。B には A の引き直した枚数だけが届く
+    let a_hand = st1["state"]["players"][&pa]["hand"].clone();
+    let back = a_hand[0]["cardId"].as_str().unwrap().to_string();
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": ta, "method": "mulligan", "args": [[back]] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let md = read_until_event(&mut wb, "mulliganDone").await;
+    assert_eq!(
+        md["event"],
+        json!({ "type": "mulliganDone", "playerId": pa, "count": 1 })
+    );
+    let again = post(
+        &s,
+        "/api/action",
+        json!({ "token": ta, "method": "mulligan", "args": [[]] }),
+    )
+    .await;
+    assert_eq!(again["result"]["reason"], "手札の引き直しはもう選びました");
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "mulligan", "args": [pb, []] }),
+    )
+    .await;
+    assert_eq!(
+        r["result"]["ok"], true,
+        "画面の形 [playerId, cardIds] も受ける: {r}"
+    );
+    assert_eq!(r["state"]["phase"], "main");
+    let (_, st1) = read_until_state(&mut wa).await;
     let mut last_seq = st1["seq"].as_u64().unwrap();
 
     // 手番の人には、手札の各カードを今出せるか（playable）が届く。手番でない人は全部 ok:false
@@ -359,6 +393,31 @@ async fn join_play_reconnect_finish_and_reward() {
     .await;
     assert_eq!(r["result"]["reason"], "1〜40文字で入れてください");
 
+    // スタンプ：data/stamps.json にあるものだけ。知らない ID（文字を送る抜け道）は断る。文字と同じく 0.6 秒ごと
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["ばーか"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["reason"], "そのスタンプはありません");
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["gg"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let st = read_until_event(&mut wa, "stampSent").await;
+    assert_eq!(st["event"]["stampId"], "gg");
+    let r = post(
+        &s,
+        "/api/action",
+        json!({ "token": tb, "method": "stamp", "args": ["nice"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["reason"], "少し待ってから送ってください");
+
     // もう1回：片方だけでは始まらず、相手に票が知らされる。2人とも押すと、同じ部屋・同じ席で新しい試合
     let r = post(
         &s,
@@ -383,7 +442,11 @@ async fn join_play_reconnect_finish_and_reward() {
             break st;
         }
     };
-    assert_eq!(fresh["state"]["turn"], 1);
+    assert_eq!(
+        fresh["state"]["phase"], "mulligan",
+        "新しい試合はマリガンから"
+    );
+    assert_eq!(fresh["state"]["turn"], 0);
     for p in [&pa, &pb] {
         assert_eq!(
             fresh["state"]["players"][p]["castleHp"],
@@ -473,6 +536,16 @@ async fn cpu_moves_first_when_it_wins_the_coin_toss() {
         )
         .await;
         assert_eq!(j["started"], true, "{j}");
+        // 最初はマリガン：CPU はもう選んでいて、人だけが残っている
+        assert_eq!(j["state"]["phase"], "mulligan", "{j}");
+        assert_eq!(j["state"]["mulligan"]["pending"], json!(["p1"]));
+        let m = post(
+            &s,
+            "/api/action",
+            json!({ "token": j["token"], "method": "mulligan", "args": [[]] }),
+        )
+        .await;
+        let j = json!({ "state": m["state"] });
         // 人が動く番になっている（自分のメインか、CPU に攻められて防御を選ぶところ）
         let st = &j["state"];
         let human_to_act = (st["phase"] == "main" && st["currentPlayer"] == "p1")

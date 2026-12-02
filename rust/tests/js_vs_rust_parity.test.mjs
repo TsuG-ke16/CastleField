@@ -203,6 +203,61 @@ test('JS Game.js and Rust WASM execute mulligan swap and enter Turn 1 identicall
   }
 });
 
+test('JS Game.js and Rust WASM emit the same mulligan events, pending list and rejection reasons', () => {
+  const cfg = buildConfig({ rules: { mulligan: true }, seed: 91 });
+  const jsGame = createJsGame(cfg);
+  const jsEvents = [];
+  for (const t of ['mulliganStarted', 'mulliganDone', 'turnStarted', 'cardDrawn']) {
+    jsGame.on(t, (data) => jsEvents.push({ type: t, ...data }));
+  }
+  jsGame.start();
+  const h = wasm.newGame(cfg);
+  try {
+    const rsEvents = [...wasm.callStr((x) => wasm.e.cf_start(x), h)];
+    const pick = (evs) => evs.filter((e) => e.type.startsWith('mulligan') || e.type === 'turnStarted' || e.type === 'cardDrawn');
+    assert.deepEqual(pick(rsEvents), pick(jsEvents));
+    const jsS = jsGame.getState('p1');
+    const rsS = wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p1');
+    assert.deepEqual(rsS.mulligan, jsS.mulligan);
+    assert.deepEqual(rsS.mulligan, { pending: ['p1', 'p2'] });
+
+    const rsMul = (pid, ids) =>
+      wasm.callStr((x, pp, pl, cp, cl) => wasm.e.cf_mulligan(x, pp, pl, cp, cl), h, pid, JSON.stringify(ids));
+    // 断る文が同じ：同じカードを2回・手札にないカード
+    const dup = [jsS.players.p1.hand[0].cardId, jsS.players.p1.hand[0].cardId];
+    const rdup = [rsS.players.p1.hand[0].cardId, rsS.players.p1.hand[0].cardId];
+    assert.equal(rsMul('p1', rdup).reason, jsGame.mulligan('p1', dup).reason);
+    assert.equal(rsMul('p1', ['nope']).reason, jsGame.mulligan('p1', ['nope']).reason);
+
+    // p1 は2枚引き直す。mulliganDone の枚数と戻したカードの数が同じで、cardDrawn は出ない
+    jsEvents.length = 0;
+    assert.equal(jsGame.mulligan('p1', jsS.players.p1.hand.slice(0, 2).map((c) => c.cardId)).ok, true);
+    assert.equal(rsMul('p1', rsS.players.p1.hand.slice(0, 2).map((c) => c.cardId)).ok, true);
+    const rsDone = wasm.callStr((x) => wasm.e.cf_drain_events(x), h);
+    const strip = (evs) => pick(evs).map(({ type, playerId, count, returnedIds, cardIds }) => ({ type, playerId, count, returned: returnedIds?.length, drawn: cardIds?.length }));
+    assert.deepEqual(strip(rsDone), strip(jsEvents));
+    assert.equal(rsDone.filter((e) => e.type === 'cardDrawn').length, 0);
+    assert.equal(rsMul('p1', []).reason, jsGame.mulligan('p1', []).reason, 'もう選んだ');
+    assert.deepEqual(
+      wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p1').mulligan,
+      jsGame.getState('p1').mulligan
+    );
+
+    // p2 がそのままにすると、先攻のターン1が始まる（mulligan は null に戻る）
+    jsEvents.length = 0;
+    assert.equal(jsGame.mulligan('p2', []).ok, true);
+    assert.equal(rsMul('p2', []).ok, true);
+    const rsEnd = wasm.callStr((x) => wasm.e.cf_drain_events(x), h);
+    assert.deepEqual(strip(rsEnd).map((e) => e.type), strip(jsEvents).map((e) => e.type));
+    const rsMain = wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p1');
+    assert.equal(rsMain.mulligan, null);
+    assert.equal(jsGame.getState('p1').mulligan, null);
+    assert.equal(rsMul('p2', []).reason, jsGame.mulligan('p2', []).reason, '場面が終わった');
+  } finally {
+    wasm.e.cf_free(h);
+  }
+});
+
 test('JS Game.js and Rust WASM match defense reflection damage and surrender resolution', () => {
   const decks = readJson('decks.json');
   decks.testP1 = { name: 'p1', cards: { reflect: 10 }, costDeck: false };

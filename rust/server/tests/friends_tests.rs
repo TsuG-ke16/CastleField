@@ -1169,3 +1169,385 @@ async fn friend_in_a_started_room_is_in_match() {
     e.advance(10 * 60_000 + 1);
     assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
 }
+
+#[tokio::test]
+async fn name_search_follows_renames_and_survives_restart() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let db = std::env::temp_dir().join(format!("cf_friends_nameindex_{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    let clock = Arc::new(AtomicI64::new(1_793_491_200_000));
+    let make = |clock: Arc<AtomicI64>| Env {
+        app: build_router(
+            create_state_with_clock(
+                &root.join("data"),
+                &db,
+                Arc::new(move || clock.load(Ordering::SeqCst)),
+            )
+            .unwrap(),
+            None,
+        ),
+        db: std::env::temp_dir().join("cf_friends_nameindex_unused.redb"),
+        clock: Arc::new(AtomicI64::new(0)),
+    };
+    let found = |r: &Value| ids(&r["results"]);
+
+    let e = make(clock.clone());
+    let me = guest(&e, "me").await;
+    let other = guest(&e, "OldKnight").await;
+    let oid = other["userId"].as_str().unwrap().to_string();
+    assert_eq!(
+        found(&f(&e, &me, "search", json!({ "q": "oldknight" })).await),
+        vec![oid.clone()]
+    );
+
+    // 名前を変えると、新しい名前で見つかり、古い名前では見つからない
+    let r = post(
+        &e,
+        "/api/account/profile",
+        with(&other, json!({ "name": "NewPaladin" })),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(found(&f(&e, &me, "search", json!({ "q": "oldknight" })).await).is_empty());
+    assert_eq!(
+        found(&f(&e, &me, "search", json!({ "q": "paladin" })).await),
+        vec![oid.clone()]
+    );
+
+    // サーバーを起動し直しても（索引は記録から作り直す）見つかる
+    drop(e);
+    let e2 = make(clock.clone());
+    assert_eq!(
+        found(&f(&e2, &me, "search", json!({ "q": "NEWPAL" })).await),
+        vec![oid]
+    );
+    drop(e2);
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test]
+async fn profile_shows_only_what_privacy_allows() {
+    let e = env("profileprivacy");
+    let owner = guest(&e, "Owner").await;
+    let friend = guest(&e, "Friend").await;
+    let stranger = guest(&e, "Stranger").await;
+    befriend(&e, &owner, &friend).await;
+    let view = |who: &Value| {
+        post(
+            &e,
+            "/api/profile/view",
+            with(who, json!({ "targetId": owner["userId"] })),
+        )
+    };
+
+    // 既定：戦績は公開、履歴・デッキは非公開（この版のサーバーは記録していないので、いつも null）
+    let v = view(&stranger).await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["profile"]["name"], "Owner");
+    assert_eq!(v["profile"]["stats"]["matches"], 0);
+    assert_eq!(v["profile"]["history"], Value::Null);
+    assert!(
+        v["profile"].get("privacy").is_none(),
+        "他人には公開設定を見せない"
+    );
+    assert!(v["profile"].get("secret").is_none());
+
+    // 本人は全部と公開設定
+    let me = post(&e, "/api/profile/view", with(&owner, json!({}))).await;
+    assert_eq!(me["profile"]["self"], true);
+    assert_eq!(me["profile"]["privacy"]["stats"], "public");
+    assert_eq!(me["profile"]["privacy"]["history"], "private");
+
+    // 戦績を「フレンドだけ」に：フレンドには見え、ほかの人には見えない
+    let s = post(
+        &e,
+        "/api/profile/settings",
+        with(&owner, json!({ "privacy": { "stats": "friends" } })),
+    )
+    .await;
+    assert_eq!(s["ok"], true, "{s}");
+    assert_eq!(s["privacy"]["stats"], "friends");
+    assert_eq!(
+        s["privacy"]["ranking"], "public",
+        "書かなかった項目は変わらない"
+    );
+    assert!(view(&friend).await["profile"]["stats"].is_object());
+    assert_eq!(view(&stranger).await["profile"]["stats"], Value::Null);
+    assert_eq!(view(&friend).await["profile"]["isFriend"], true);
+
+    // 「非公開」なら、フレンドにも見えない（本人には見える）
+    post(
+        &e,
+        "/api/profile/settings",
+        with(&owner, json!({ "privacy": { "stats": "private" } })),
+    )
+    .await;
+    assert_eq!(view(&friend).await["profile"]["stats"], Value::Null);
+    assert!(
+        post(&e, "/api/profile/view", with(&owner, json!({}))).await["profile"]["stats"]
+            .is_object()
+    );
+
+    // 正しくない設定は断る（変わらない）
+    for bad in [
+        json!({ "stats": "everyone" }),
+        json!({ "level": "public" }),
+        json!("public"),
+        json!({ "stats": 1 }),
+    ] {
+        let r = post(
+            &e,
+            "/api/profile/settings",
+            with(&owner, json!({ "privacy": bad })),
+        )
+        .await;
+        assert_eq!(r["ok"], false, "{bad}");
+        assert_eq!(r["reason"], "公開設定が正しくありません");
+    }
+    assert_eq!(
+        post(&e, "/api/profile/view", with(&owner, json!({}))).await["profile"]["privacy"]["stats"],
+        "private"
+    );
+
+    // ブロックしている・されている相手には見せない（どちら向きでも「見つかりません」）
+    f(
+        &e,
+        &owner,
+        "block",
+        json!({ "targetId": stranger["userId"] }),
+    )
+    .await;
+    let blocked = view(&stranger).await;
+    assert_eq!(blocked["ok"], false);
+    assert_eq!(blocked["reason"], "見つかりません");
+    let other_way = post(
+        &e,
+        "/api/profile/view",
+        with(&owner, json!({ "targetId": stranger["userId"] })),
+    )
+    .await;
+    assert_eq!(other_way["reason"], "見つかりません");
+
+    // いない人
+    let none = post(
+        &e,
+        "/api/profile/view",
+        with(&friend, json!({ "targetId": "g_nobody" })),
+    )
+    .await;
+    assert_eq!(none["reason"], "見つかりません");
+    // 本人確認が要る
+    let anon = post(
+        &e,
+        "/api/profile/view",
+        json!({ "userId": owner["userId"], "secret": "wrong", "targetId": owner["userId"] }),
+    )
+    .await;
+    assert_eq!(anon["ok"], false);
+}
+
+#[tokio::test]
+async fn export_has_no_secrets_and_is_rate_limited() {
+    let e = env("export");
+    let me = guest(&e, "Exporter").await;
+    let pal = guest(&e, "Pal").await;
+    befriend(&e, &me, &pal).await;
+    let x = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(x["ok"], true, "{x}");
+    assert_eq!(x["account"]["name"], "Exporter");
+    assert_eq!(x["social"]["friends"][0]["name"], "Pal");
+    let text = x.to_string();
+    assert!(
+        !text.contains(me["secret"].as_str().unwrap()),
+        "ログイン用の鍵を出さない"
+    );
+    assert!(
+        !text.contains(pal["userId"].as_str().unwrap()),
+        "他人の userId を出さない"
+    );
+    assert!(!text.contains("mmr"), "MMR を出さない");
+    for _ in 0..2 {
+        assert_eq!(
+            post(&e, "/api/account/export", me.clone()).await["ok"],
+            true
+        );
+    }
+    let fourth = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(fourth["ok"], false);
+    e.advance(3_600_001);
+    assert_eq!(
+        post(&e, "/api/account/export", me.clone()).await["ok"],
+        true,
+        "1時間たてばまた書き出せる"
+    );
+}
+
+#[tokio::test]
+async fn delete_removes_the_account_everywhere() {
+    let e = env("delete");
+    let gone = guest(&e, "GoneSoon").await;
+    let pal = guest(&e, "Pal").await;
+    let blocker = guest(&e, "Blocker").await;
+    let waiting = guest(&e, "Waiting").await;
+    befriend(&e, &gone, &pal).await;
+    f(&e, &blocker, "block", json!({ "targetId": gone["userId"] })).await;
+    f(
+        &e,
+        &gone,
+        "request",
+        json!({ "targetId": waiting["userId"] }),
+    )
+    .await;
+    let code = post(&e, "/api/account/transferCode", gone.clone()).await;
+    assert_eq!(code["ok"], true, "{code}");
+
+    // 確認の文字が要る
+    let no = post(&e, "/api/account/delete", gone.clone()).await;
+    assert_eq!(no["ok"], false);
+    assert_eq!(
+        post(
+            &e,
+            "/api/account/delete",
+            with(&gone, json!({ "confirm": "delete" }))
+        )
+        .await["ok"],
+        true
+    );
+
+    // もう本人確認できない
+    assert_eq!(post(&e, "/api/progress", gone.clone()).await["ok"], false);
+    // ほかの人の記録からも外れる
+    assert!(list(&e, &pal).await["friends"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(list(&e, &blocker).await["blocked"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(list(&e, &waiting).await["incoming"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // 名前でも見つからない・プロフィールも見つからない
+    assert!(
+        f(&e, &pal, "search", json!({ "q": "GoneSoon" })).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let pv = post(
+        &e,
+        "/api/profile/view",
+        with(&pal, json!({ "targetId": gone["userId"] })),
+    )
+    .await;
+    assert_eq!(pv["reason"], "見つかりません");
+    // 引き継ぎコードも使えない
+    let r = post(&e, "/api/account/redeem", json!({ "code": code["code"] })).await;
+    assert_eq!(r["ok"], false, "{r}");
+}
+
+fn deck(name: &str, list: Value) -> Value {
+    json!({ "name": name, "list": list })
+}
+
+#[tokio::test]
+async fn cloud_decks_save_conflict_and_import() {
+    let e = env("decks");
+    let me = guest(&e, "DeckUser").await;
+    let get = |who: &Value| post(&e, "/api/decks/get", who.clone());
+
+    // 最初は空の4枠
+    let d0 = get(&me).await;
+    assert_eq!(d0["ok"], true, "{d0}");
+    assert_eq!(d0["slots"], json!([null, null, null, null]));
+    assert_eq!(d0["revision"], 0);
+
+    // 保存（名前の前後の空白は取る・active は中身のある枠に）
+    let a = deck("  攻め  ", json!({ "infantry": 10, "knight": 5 }));
+    let r = post(
+        &e,
+        "/api/decks/put",
+        with(
+            &me,
+            json!({ "active": 3, "slots": [null, a], "baseRevision": 0 }),
+        ),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["revision"], 1);
+    assert_eq!(r["active"], 1, "空の枠は active にならない");
+    assert_eq!(r["slots"][1]["name"], "攻め");
+
+    // ほかの端末が先に変えていたら断る（上書きしない）
+    let stale = post(
+        &e,
+        "/api/decks/put",
+        with(
+            &me,
+            json!({ "slots": [deck("x", json!({ "infantry": 1 }))], "baseRevision": 0 }),
+        ),
+    )
+    .await;
+    assert_eq!(stale["ok"], false);
+    assert_eq!(stale["conflict"], true);
+    assert_eq!(stale["revision"], 1);
+    assert_eq!(get(&me).await["slots"][1]["name"], "攻め");
+
+    // 正しくないデッキは断る
+    for bad in [
+        json!({ "slots": [deck("a", json!({ "noSuchCard": 1 }))] }),
+        json!({ "slots": [deck("a", json!({ "infantry": 0 }))] }),
+        json!({ "slots": [deck("a", json!({ "infantry": 100 }))] }),
+        json!({ "slots": [deck("   ", json!({ "infantry": 1 }))] }),
+        json!({ "slots": [null, null, null, null, null] }),
+        json!({ "slots": "deck" }),
+    ] {
+        let r = post(&e, "/api/decks/put", with(&me, bad.clone())).await;
+        assert_eq!(r["ok"], false, "{bad}");
+    }
+    // 使えないモード
+    assert_eq!(
+        post(
+            &e,
+            "/api/decks/get",
+            with(&me, json!({ "mode": "classic" }))
+        )
+        .await["reason"],
+        "そのモードは使えません"
+    );
+
+    // 取り込み：持っているデッキは消さず、同じものは飛ばし、ないものを空き枠へ。何度送っても同じ
+    let b = deck("守り", json!({ "wall": 4, "heal": 2 }));
+    let imp = json!({ "active": 1, "slots": [deck("攻め", json!({ "infantry": 10, "knight": 5 })), b.clone()] });
+    let i1 = post(&e, "/api/decks/import", with(&me, imp.clone())).await;
+    assert_eq!(i1["imported"], true, "{i1}");
+    assert_eq!(i1["slots"][0]["name"], "守り");
+    assert_eq!(i1["slots"][1]["name"], "攻め");
+    assert_eq!(i1["active"], 1, "もとからあったので active は変えない");
+    let rev = i1["revision"].clone();
+    let i2 = post(&e, "/api/decks/import", with(&me, imp)).await;
+    assert_eq!(i2["imported"], false);
+    assert_eq!(i2["revision"], rev, "何度送っても同じ");
+
+    // 書き出しに入り、アカウントを消すとデッキも消える
+    let x = post(&e, "/api/account/export", me.clone()).await;
+    assert_eq!(x["decks"]["kingdom"]["slots"][1]["name"], "攻め");
+    assert_eq!(
+        post(
+            &e,
+            "/api/account/delete",
+            with(&me, json!({ "confirm": "delete" }))
+        )
+        .await["ok"],
+        true
+    );
+    let me2 = guest(&e, "Other").await;
+    assert_eq!(get(&me2).await["slots"], json!([null, null, null, null]));
+}
