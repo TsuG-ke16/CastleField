@@ -63,6 +63,19 @@ export async function loadAllGameData(): Promise<LoadedGameData> {
   return cachedData;
 }
 
+let cachedStories: Record<string, string> | null = null;
+
+/** 図鑑のカードのストーリー文（data/card-stories.json。通常モードのカードだけにある）。読めなければ空 */
+export async function loadCardStories(): Promise<Record<string, string>> {
+  if (cachedStories) return cachedStories;
+  try {
+    cachedStories = await fetchJson<Record<string, string>>('/data/card-stories.json');
+  } catch {
+    cachedStories = {};
+  }
+  return cachedStories;
+}
+
 export interface ModeBundle {
   mode: ModeId;
   cards: Record<string, CardDef>;
