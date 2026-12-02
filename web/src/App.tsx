@@ -11,6 +11,8 @@ import { ParchmentSheet } from './components/ui/Surfaces';
 import { GameButton, RoundButton } from './components/ui/GameButton';
 import { FramedAvatar, iconFrameImage } from './components/ui/FramedAvatar';
 import { rankedApi } from './engine/rankedClient';
+import { FriendInviteToast } from './screens/FriendInviteToast';
+import { findResumableRanked, findResumableRoom } from './engine/onlineResume';
 
 const BattleScreen = lazy(() => import('./screens/BattleScreen').then((m) => ({ default: m.BattleScreen })));
 const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ default: m.DeckScreen })));
@@ -130,12 +132,13 @@ export function App() {
     setPlayMode,
     setOnlinePassphrase,
     setSelectedStageId,
+    invitedRoom,
+    setInvitedRoom,
   } = useAppStore();
   const [skillTreeOpen, setSkillTreeOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(playerName);
-  const [invitedRoom, setInvitedRoom] = useState<string | null>(null);
   const shopItems = (data?.shop as { items?: Record<string, { name?: string; slot?: string }> } | undefined)?.items;
   const shopName = (id: string) => (shopItems && !Array.isArray(shopItems) && shopItems[id]?.name) || id;
   // 持っているアイコンフレーム（絵のあるものだけ）
@@ -173,6 +176,35 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [walletMessage, setWalletMessage]);
 
+  // 同じタブでページを読み直したとき、合言葉の部屋の試合が続いていれば、元の席につなぎ直す
+  const resumeCasualBattle = useAppStore((st) => st.resumeCasualBattle);
+  useEffect(() => {
+    if (loading) return;
+    let alive = true;
+    void (async () => {
+      const { onlineServerUrl: url, playerName: name } = useAppStore.getState();
+      const room = await findResumableRoom(url);
+      if (!alive || useAppStore.getState().inBattle) return;
+      if (room) {
+        resumeCasualBattle(room);
+        return;
+      }
+      const ranked = await findResumableRanked(url, name);
+      if (alive && ranked && !useAppStore.getState().inBattle) {
+        useAppStore.getState().startRankedBattle({
+          token: ranked.token,
+          playerId: ranked.playerId,
+          opponentName: ranked.opponentName,
+          opponent: ranked.opponent ?? null,
+          state: ranked.gameState,
+        });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [loading, resumeCasualBattle]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -182,9 +214,9 @@ export function App() {
       setPlayMode('casual');
       setOnlinePassphrase(room);
       if (stage) setSelectedStageId(stage);
-      setInvitedRoom(room);
+      setInvitedRoom({ passphrase: room, label: `招待ルーム「${room}」準備OK！` });
     }
-  }, [setPlayMode, setOnlinePassphrase, setSelectedStageId]);
+  }, [setPlayMode, setOnlinePassphrase, setSelectedStageId, setInvitedRoom]);
 
   useEffect(() => {
     if (!loading) {
@@ -288,6 +320,7 @@ export function App() {
       <TopBar onOpenNotice={() => setNoticeOpen(true)} onOpenProfile={() => setProfileOpen(true)} />
 
       <main style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <FriendInviteToast />
         {tab === 'battle' ? <HomeBackdrop tab={tab} mode={mode} quality={quality} /> : <TabBackdrop tab={tab} />}
 
         {tab === 'battle' && invitedRoom && (
@@ -312,7 +345,7 @@ export function App() {
               fontWeight: 900,
             }}
           >
-            <span>招待ルーム「{invitedRoom}」準備OK！「出陣する！」で入室できます</span>
+            <span>{invitedRoom.label}「出陣する！」で入室できます</span>
             <button
               type="button"
               onClick={() => setInvitedRoom(null)}
@@ -449,7 +482,7 @@ export function App() {
                     ランクマッチのシーズン報酬でもらえます（最高到達ランクのフレーム）
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}>
                     {[null, ...ownedFrames].map((fid) => (
                       <button
                         key={fid ?? 'none'}
@@ -481,7 +514,7 @@ export function App() {
 
               <div>
                 <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アバターを選択</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
                   {AVATAR_CHOICES.map((cid) => (
                     <button
                       key={cid}

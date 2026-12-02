@@ -1,5 +1,5 @@
 {
-  "_note": "ガチャの設定（確率・価格・救済はすべて仮。サーバーだけが読む）。景品は shop.json の items のうち gacha を true にしたもの（price が null のもの）に加えて、価格のあるものも出る",
+  "_note": "ガチャの設定（確率・価格・救済はすべて仮。サーバー（rust/server）と端末（web/src/engine/gachaRules.ts）の両方が読む。同じ種なら同じ結果になる）。景品は shop.json の items のうち gacha を true にしたもの（price が null のもの）に加えて、価格のあるものも出る",
   "banners": {
     "standard": {
       "name": "ふつうのガチャ",

@@ -17,6 +17,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  min-height: 44px;
   background: none;
   border: none;
   padding: 2px 4px;
@@ -72,6 +73,17 @@
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
   box-shadow: inset 0 1px 0 rgba(255, 245, 210, 0.35), 0 2px 0 rgba(74, 46, 26, 0.45);
   cursor: pointer;
+  position: relative;
+}
+
+/* 見た目は小さいまま、押せる範囲だけ上下に広げる（44px 以上。画面仕様書の受け入れ基準） */
+.coinChip::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  bottom: -8px;
 }
 
 .bottomDock {
@@ -81,7 +93,7 @@
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: end;
   gap: 4px;
   padding: 6px 8px calc(8px + var(--cf-safe-bottom));
