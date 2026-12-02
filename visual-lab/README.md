@@ -1,3 +1,5 @@
+> **Phase 2の現行実装・検証・制約は [PHASE2.md](PHASE2.md) を参照してください。以下はPhase 1時点の記録です。**
+
 # CastleField Atelier — 独立ビジュアル試作
 
 既存ゲームから独立した PixiJS 8 / WebGL 実験場。**商用品質の完成版ではなく、画風承認とリグ検証のための試作**です。Rust / WASM / サーバー / ゲーム画面 / ルール / 既存画像は変更していません。main `89a6d12` から `feature/visual-animation-lab` を作成。未統合PR #302, #304–308 等の既存画面・アセット整理には触れていません。
