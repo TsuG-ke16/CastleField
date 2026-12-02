@@ -231,6 +231,49 @@ test('defense reflection blocks spell and reflects damage to attacker', () => {
   }
 });
 
+test('debug exports: normal cases, broken input is rejected with JS-compatible messages', () => {
+  const h = wasm.newGame(buildConfig({ seed: 7 }));
+  try {
+    wasm.callStr((x) => wasm.e.cf_start(x), h);
+    const st = () => wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, 'p1');
+    const hp = (pid, v) => wasm.callStr((x, p, l) => wasm.e.cf_debug_set_castle_hp(x, p, l, v), h, pid);
+    const hand = (pid, t) => wasm.callStr((x, p, l, a, b) => wasm.e.cf_debug_set_hand(x, p, l, a, b), h, pid, t);
+    const deck = (t, pid) => wasm.callStr((x, a, b, p, l) => wasm.e.cf_debug_set_deck(x, a, b, p, l), h, t, pid);
+
+    assert.deepEqual(hp('p2', 7), { ok: true });
+    assert.equal(wasm.callStr((x, p, l) => wasm.e.cf_get_state(x, p, l), h, '').players.p2.castleHp, 7);
+    assert.equal(hp('p2', 0).ok, false);
+    assert.equal(hp('p2', 2.5).ok, false);
+    assert.equal(hp('p2', Number.NaN).ok, false);
+    assert.equal(hp('p2', 99999).ok, false);
+
+    assert.deepEqual(hand('p1', '["infantry","knight"]'), { ok: true });
+    assert.deepEqual(st().players.p1.hand.map((c) => c.type), ['infantry', 'knight']);
+    assert.equal(hand('p1', '[]').ok, true);
+    assert.equal(st().players.p1.handCount, 0);
+
+    // 壊れた入力：黙って空や欠落にしない
+    const notArray = { ok: false, reason: 'カード種類を配列で渡してください' };
+    assert.deepEqual(hand('p1', '{oops'), notArray);
+    assert.deepEqual(hand('p1', '"infantry"'), notArray);
+    assert.deepEqual(hand('p1', '{"a":1}'), notArray);
+    assert.deepEqual(hand('p1', '[1]'), { ok: false, reason: '"1" というカードはありません' });
+    assert.deepEqual(hand('p1', '["infantry", null]'), { ok: false, reason: '"null" というカードはありません' });
+    assert.deepEqual(hand('p1', '["nope"]'), { ok: false, reason: '"nope" というカードはありません' });
+    assert.equal(hand('', '["infantry"]').ok, false);
+    assert.equal(hand('p9', '["infantry"]').ok, false);
+    assert.equal(st().players.p1.handCount, 0, '失敗した呼び出しで手札は変わらない');
+
+    assert.deepEqual(deck('not json', ''), notArray);
+    assert.deepEqual(deck('[2]', 'p1'), { ok: false, reason: '"2" というカードはありません' });
+    assert.equal(deck('["infantry"]', 'p9').ok, false);
+    assert.deepEqual(deck('["infantry","knight"]', ''), { ok: true });
+    assert.deepEqual(deck('["infantry","knight"]', 'p1'), { ok: true });
+  } finally {
+    wasm.e.cf_free(h);
+  }
+});
+
 test('200-game WASM benchmark completes cleanly under budget', () => {
   const cfg = buildConfig({ rules: { deckMode: 'cost' }, seed: 1 });
   const t0 = performance.now();

@@ -206,7 +206,67 @@ fn debug_set_castle_hp_rejected_after_game_over() {
 }
 
 #[test]
-fn debug_set_hand_replaces_hand_with_fresh_ids() {
+fn debug_set_hand_replaces_hand_keeping_ids_of_kept_cards() {
+    let mut g = started_game(5, true);
+    assert!(g.debug_set_hand("p1", &types(&["infantry", "knight", "infantry"])).ok);
+    let hand_of = |g: &Game| -> Vec<(String, String)> {
+        g.get_state(Some("p1")).players["p1"]
+            .hand
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|c| (c.card_id.clone(), c.card_type.clone()))
+            .collect()
+    };
+    let first = hand_of(&g);
+    let kinds: Vec<&str> = first.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(kinds, vec!["infantry", "knight", "infantry"]);
+    let mut ids: Vec<&String> = first.iter().map(|(i, _)| i).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "ID は重ならない");
+
+    // knight と infantry を1枚ずつ残し、fireball を足す
+    assert!(g.debug_set_hand("p1", &types(&["knight", "fireball", "infantry"])).ok);
+    let second = hand_of(&g);
+    assert_eq!(second[0], first[1], "knight は元の ID");
+    assert_eq!(second[2], first[0], "infantry は先に見つかった ID");
+    assert!(!first.iter().any(|(i, _)| i == &second[1].0), "fireball は新しい ID");
+    assert_eq!(second[1].1, "fireball");
+
+    assert!(g.debug_set_hand("p1", &[]).ok);
+    assert_eq!(g.get_state(Some("p1")).players["p1"].hand_count, 0);
+    assert!(g.drain_events().is_empty());
+}
+
+#[test]
+fn debug_set_hand_removing_one_card_keeps_other_ids() {
+    let mut g = started_game(5, true);
+    let before: Vec<(String, String)> = g.get_state(Some("p1")).players["p1"]
+        .hand
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|c| (c.card_id.clone(), c.card_type.clone()))
+        .collect();
+    let rest: Vec<String> = before.iter().skip(1).map(|(_, t)| t.clone()).collect();
+    assert!(g.debug_set_hand("p1", &rest).ok);
+    let after: Vec<(String, String)> = g.get_state(Some("p1")).players["p1"]
+        .hand
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|c| (c.card_id.clone(), c.card_type.clone()))
+        .collect();
+    // 同じ種類が複数あっても、残りの枚数は元の ID（外した1枚のぶんの ID だけが消える）
+    assert_eq!(after.len(), before.len() - 1);
+    for (id, t) in &after {
+        assert!(before.iter().any(|(bi, bt)| bi == id && bt == t), "{id} は元の手札の ID のはず");
+    }
+}
+
+#[test]
+fn debug_set_hand_fresh_ids_for_added_cards_and_limit() {
     let mut g = started_game(5, true);
     let before: Vec<String> = g.get_state(Some("p1")).players["p1"]
         .hand
@@ -215,21 +275,16 @@ fn debug_set_hand_replaces_hand_with_fresh_ids() {
         .iter()
         .map(|c| c.card_id.clone())
         .collect();
-    let r = g.debug_set_hand("p1", &types(&["infantry", "fireball", "infantry"]));
-    assert!(r.ok, "{:?}", r.reason);
+    assert!(g.debug_set_hand("p1", &types(&["zzz_none"])).reason.is_some());
+    assert!(g.debug_set_hand("p1", &types(&["knight"])).ok);
     let st = g.get_state(Some("p1"));
-    let hand = st.players["p1"].hand.as_ref().unwrap();
-    let kinds: Vec<&str> = hand.iter().map(|c| c.card_type.as_str()).collect();
-    assert_eq!(kinds, vec!["infantry", "fireball", "infantry"]);
-    assert_eq!(st.players["p1"].hand_count, 3);
-    let mut ids: Vec<&String> = hand.iter().map(|c| &c.card_id).collect();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), 3);
-    assert!(hand.iter().all(|c| !before.contains(&c.card_id)));
-    assert!(g.debug_set_hand("p1", &[]).ok);
-    assert_eq!(g.get_state(Some("p1")).players["p1"].hand_count, 0);
-    assert!(g.drain_events().is_empty());
+    let id = st.players["p1"].hand.as_ref().unwrap()[0].card_id.clone();
+    assert!(!before.contains(&id), "足したカードは新しい ID");
+    let many = vec!["infantry"; Game::DEBUG_MAX_CARDS + 1];
+    assert!(!g.debug_set_hand("p1", &types(&many)).ok);
+    assert!(!g.debug_set_deck(&types(&many), Some("p1")).ok);
+    let max_ok = vec!["infantry"; Game::DEBUG_MAX_CARDS];
+    assert!(g.debug_set_deck(&types(&max_ok), Some("p1")).ok);
 }
 
 #[test]
@@ -250,7 +305,7 @@ fn debug_set_hand_rejects_unknown_card_and_discard_phase() {
 
 #[test]
 fn debug_set_deck_draws_in_given_order() {
-    // 1人1つの山札：自分の番に先頭から引く
+    // 1人1つの山札：自分の番に先頭から引く（2枚目以降の順まで）
     let mut g = started_game(9, false);
     assert!(g.debug_set_hand("p1", &[]).ok);
     let r = g.debug_set_deck(&types(&["knight", "infantry", "fireball"]), Some("p1"));
@@ -260,16 +315,31 @@ fn debug_set_deck_draws_in_given_order() {
     assert!(g.end_turn().ok);
     let st = g.get_state(Some("p1"));
     let kinds: Vec<String> = st.players["p1"].hand.as_ref().unwrap().iter().map(|c| c.card_type.clone()).collect();
-    assert_eq!(&kinds[..2], &["knight".to_string(), "infantry".to_string()]);
+    assert_eq!(kinds, types(&["knight", "infantry", "fireball"]), "{kinds:?}");
 
-    // 共通の山札：次に引く人（p2）が先頭から引く
+    // 共通の山札：次に引く人（p2）が、増えた札として先頭から順に引く
     let mut g = started_game(9, true);
+    let ids_of = |g: &Game| -> Vec<(String, String)> {
+        g.get_state(Some("p2")).players["p2"]
+            .hand
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|c| (c.card_id.clone(), c.card_type.clone()))
+            .collect()
+    };
+    let before = ids_of(&g);
     assert!(g.debug_set_deck(&types(&["knight", "infantry", "fireball"]), None).ok);
-    assert_eq!(g.get_state(Some("p1")).deck_count, Some(3));
     assert!(g.end_turn().ok);
-    let st = g.get_state(Some("p2"));
-    let kinds: Vec<String> = st.players["p2"].hand.as_ref().unwrap().iter().map(|c| c.card_type.clone()).collect();
-    assert!(kinds.contains(&"knight".to_string()), "{kinds:?}");
+    let after = ids_of(&g);
+    let added: Vec<String> = after
+        .iter()
+        .filter(|(id, _)| !before.iter().any(|(b, _)| b == id))
+        .map(|(_, t)| t.clone())
+        .collect();
+    assert!(!added.is_empty());
+    assert_eq!(added[0], "knight", "増えた札: {added:?}");
+    assert_eq!(added, types(&["knight", "infantry", "fireball"])[..added.len()].to_vec());
 }
 
 #[test]
@@ -302,4 +372,66 @@ fn failed_debug_calls_do_not_change_the_game() {
         g.get_state(None).to_json_string()
     };
     assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn debug_changes_before_start_survive_start() {
+    let mut cfg = load_real_config(11);
+    cfg.rules.deck_mode = "cost".into();
+    let mut g = Game::new(cfg).unwrap();
+    assert_eq!(g.phase(), "ready");
+    assert!(g.debug_set_hand("p1", &types(&["knight", "knight"])).ok);
+    assert!(g.debug_set_castle_hp("p1", 5.0).ok);
+    assert!(g.debug_set_deck(&types(&["fireball", "fireball", "fireball"]), Some("p1")).ok);
+    g.start();
+    let st = g.get_state(Some("p1"));
+    let kinds: Vec<String> = st.players["p1"].hand.as_ref().unwrap().iter().map(|c| c.card_type.clone()).collect();
+    assert!(kinds.starts_with(&types(&["knight", "knight"])), "{kinds:?}");
+    assert_eq!(st.players["p1"].castle_hp, 5);
+}
+
+#[test]
+fn debug_hand_and_deck_allowed_after_game_over_but_hp_is_not() {
+    let mut g = started_game(5, true);
+    g.surrender("p1");
+    assert_eq!(g.phase(), "gameOver");
+    assert!(g.debug_set_hand("p1", &types(&["infantry"])).ok);
+    assert!(g.debug_set_deck(&types(&["infantry"]), None).ok);
+    assert!(!g.debug_set_castle_hp("p1", 5.0).ok);
+}
+
+#[test]
+fn debug_set_deck_unknown_player_fails_in_shared_mode_too() {
+    let mut g = started_game(5, true);
+    let r = g.debug_set_deck(&types(&["infantry"]), Some("p9"));
+    assert!(!r.ok);
+    assert_eq!(r.reason.as_deref(), Some("そのプレイヤーはいません"));
+}
+
+#[test]
+fn debug_set_hand_during_mulligan_is_allowed_and_mulligan_continues() {
+    let mut cfg = load_real_config(13);
+    cfg.rules.mulligan = true;
+    let mut g = Game::new(cfg).unwrap();
+    g.start();
+    assert_eq!(g.phase(), "mulligan");
+    assert!(g.debug_set_hand("p1", &types(&["knight", "infantry"])).ok);
+    let st = g.get_state(Some("p1"));
+    let ids: Vec<String> = st.players["p1"].hand.as_ref().unwrap().iter().map(|c| c.card_id.clone()).collect();
+    assert_eq!(ids.len(), 2);
+    // 新しい ID でマリガンできる
+    assert!(g.mulligan("p1", &ids[..1]).ok);
+    assert!(g.mulligan("p2", &[]).ok);
+    assert_eq!(g.phase(), "main");
+}
+
+#[test]
+fn debug_set_castle_hp_updates_overdrive_in_state() {
+    let mut g = started_game(5, true);
+    let max = g.get_state(None).players["p2"].castle_max_hp;
+    assert!(!g.get_state(None).players["p2"].overdrive);
+    assert!(g.debug_set_castle_hp("p2", 1.0).ok);
+    assert!(g.get_state(None).players["p2"].overdrive);
+    assert!(g.debug_set_castle_hp("p2", max as f64).ok);
+    assert!(!g.get_state(None).players["p2"].overdrive);
 }

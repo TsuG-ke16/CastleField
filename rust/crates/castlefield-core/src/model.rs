@@ -224,6 +224,7 @@ pub struct PlayerView {
     pub max_mp: i32,
     pub castle_type: Option<String>,
     pub max_hand: usize,
+    pub overdrive: bool,
     pub soldiers: Vec<Soldier>,
 }
 
@@ -249,6 +250,7 @@ impl PlayerView {
             ("maxMp", JsonValue::Number(self.max_mp as f64)),
             ("castleType", opt_jv_str(&self.castle_type)),
             ("maxHand", JsonValue::Number(self.max_hand as f64)),
+            ("overdrive", JsonValue::Bool(self.overdrive)),
             ("soldiers", JsonValue::Array(self.soldiers.iter().map(|s| s.to_json()).collect())),
         ])
     }

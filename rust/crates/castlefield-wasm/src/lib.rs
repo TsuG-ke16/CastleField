@@ -10,7 +10,7 @@ use castlefield_core::data::GameConfig;
 use castlefield_core::events::events_to_json_string;
 use castlefield_core::game::Game;
 use castlefield_core::json::{obj, JsonValue};
-use castlefield_core::model::PlayTarget;
+use castlefield_core::model::{ActionResult, PlayTarget};
 use castlefield_core::rng::Mulberry32;
 use castlefield_core::sim::run_simulation;
 
@@ -424,7 +424,10 @@ pub unsafe extern "C" fn cf_debug_set_hand(
     let Ok(types_str) = (unsafe { read_str(types_ptr, types_len) }) else {
         return -1;
     };
-    let types = parse_string_list(&types_str);
+    let types = match parse_type_list(&types_str) {
+        Ok(t) => t,
+        Err(msg) => return set_output(ActionResult::err(msg).to_json_string()),
+    };
     with_game_mut(handle, |g| g.inner.debug_set_hand(&pid, &types).to_json_string())
 }
 
@@ -445,7 +448,10 @@ pub unsafe extern "C" fn cf_debug_set_deck(
         Ok(_) => None,
         Err(code) => return code,
     };
-    let types = parse_string_list(&types_str);
+    let types = match parse_type_list(&types_str) {
+        Ok(t) => t,
+        Err(msg) => return set_output(ActionResult::err(msg).to_json_string()),
+    };
     with_game_mut(handle, |g| g.inner.debug_set_deck(&types, pid.as_deref()).to_json_string())
 }
 
@@ -486,6 +492,29 @@ pub unsafe extern "C" fn cf_run_benchmark(
     };
     let summary = run_simulation(&config, games_count, seed);
     set_output(summary.to_json_string())
+}
+
+/// デバッグ用：カード種類の配列を厳しく読む（壊れた JSON・配列でない値・文字列でない要素を黙って捨てない）。
+/// 文は JS 版 Game.js の debugSet* と同じ。
+fn parse_type_list(s: &str) -> Result<Vec<String>, String> {
+    const NOT_ARRAY: &str = "カード種類を配列で渡してください";
+    let JsonValue::Array(arr) = castlefield_core::json::parse_json(s).map_err(|_| NOT_ARRAY.to_string())? else {
+        return Err(NOT_ARRAY.to_string());
+    };
+    arr.into_iter()
+        .map(|v| match v.as_str() {
+            Some(x) => Ok(x.to_string()),
+            None => Err(format!("\"{}\" というカードはありません", json_plain(&v))),
+        })
+        .collect()
+}
+
+/// JS の `${value}` に近い文字列（文字列でない要素の表示用）
+fn json_plain(v: &JsonValue) -> String {
+    match v {
+        JsonValue::Null => "null".to_string(),
+        other => other.to_json_string(),
+    }
 }
 
 fn parse_string_list(s: &str) -> Vec<String> {

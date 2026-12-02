@@ -310,6 +310,7 @@ impl Game {
                     max_mp: p.max_mp,
                     castle_type: p.castle_type.clone(),
                     max_hand: p.max_hand,
+                    overdrive: p.overdrive,
                     soldiers: p.soldiers.clone(),
                 },
             );
@@ -1165,10 +1166,16 @@ impl Game {
         ActionResult::ok()
     }
 
-    // ---- デバッグ用（?debug=1 の画面からだけ呼ぶ。JS版 Game.js の debugSet* と同じ挙動） ----
+    // ---- デバッグ用（?debug=1 の画面からだけ呼ぶ。JS版 Game.js の debugSet* に合わせる） ----
     // どれもイベントは出さない。呼んだあとは get_state を読み直す。呼ばない限りゲームに影響しない。
+    // 注意：Rust の山札はカード種類だけを持ち、カード ID は引いたときに振る。
+    // そのため JS 版とは ID の番号が一致しない（ゲームの中身は同じ）。
 
-    /// 城HPを変える（1〜その城の上限の整数）。背水の陣の状態も合わせる。
+    /// 手札・山札に積める枚数の上限（画面の入力ミスで巨大な配列を作らないため）
+    pub const DEBUG_MAX_CARDS: usize = 500;
+
+    /// 城HPを変える（1〜その城の上限の整数。`gameOver` では不可）。
+    /// 背水の陣の状態も、この城HPで判定し直す（イベントは出さない）。
     pub fn debug_set_castle_hp(&mut self, player_id: &str, hp: f64) -> ActionResult {
         if !self.players.contains_key(player_id) {
             return ActionResult::err("そのプレイヤーはいません");
@@ -1187,7 +1194,9 @@ impl Game {
         ActionResult::ok()
     }
 
-    /// 手札をカード種類の並びで作り直す。カードIDは新しく振る（元の手札はゲームから消える）。
+    /// 手札をカード種類の並びで作り直す。元の手札にある同じ種類のカードは ID を引き継ぎ
+    /// （1枚外しただけで全部の ID が変わらないように）、足したぶんは新しい ID を振る。
+    /// 元の手札から外したカードは、山札にも捨て札にも戻らずゲームから消える。
     pub fn debug_set_hand(&mut self, player_id: &str, types: &[String]) -> ActionResult {
         if !self.players.contains_key(player_id) {
             return ActionResult::err("そのプレイヤーはいません");
@@ -1195,16 +1204,26 @@ impl Game {
         if self.phase == "discard" {
             return ActionResult::err("手札を捨てている途中は変えられません");
         }
-        if let Some(bad) = self.find_unknown_type(types) {
+        if let Some(bad) = self.check_debug_types(types) {
             return ActionResult::err(bad);
         }
+        let mut old: Vec<Option<HandCard>> = self.players[player_id].hand.iter().cloned().map(Some).collect();
         let mut hand = Vec::with_capacity(types.len());
         for t in types {
-            self.next_card_seq += 1;
-            hand.push(HandCard {
-                card_id: format!("c{:02}", self.next_card_seq),
-                card_type: t.clone(),
-            });
+            let reuse = old
+                .iter_mut()
+                .find(|c| c.as_ref().is_some_and(|c| &c.card_type == t))
+                .and_then(|c| c.take());
+            match reuse {
+                Some(c) => hand.push(c),
+                None => {
+                    self.next_card_seq = self.next_card_seq.saturating_add(1);
+                    hand.push(HandCard {
+                        card_id: format!("c{:02}", self.next_card_seq),
+                        card_type: t.clone(),
+                    });
+                }
+            }
         }
         self.players.get_mut(player_id).unwrap().hand = hand;
         ActionResult::ok()
@@ -1213,7 +1232,7 @@ impl Game {
     /// 山札をカード種類の並びで作り直す。配列の先頭から順に引かれる。
     /// 共通の山札のときは共通の山札、1人1つのときは player_id（省略すると手番の人）の山札。
     pub fn debug_set_deck(&mut self, types: &[String], player_id: Option<&str>) -> ActionResult {
-        if let Some(bad) = self.find_unknown_type(types) {
+        if let Some(bad) = self.check_debug_types(types) {
             return ActionResult::err(bad);
         }
         let owner = player_id.unwrap_or_else(|| self.current_player_id()).to_string();
@@ -1230,7 +1249,10 @@ impl Game {
         ActionResult::ok()
     }
 
-    fn find_unknown_type(&self, types: &[String]) -> Option<String> {
+    fn check_debug_types(&self, types: &[String]) -> Option<String> {
+        if types.len() > Self::DEBUG_MAX_CARDS {
+            return Some(format!("カードは{}枚までです", Self::DEBUG_MAX_CARDS));
+        }
         types
             .iter()
             .find(|t| !self.config.cards.contains_key(t.as_str()))
