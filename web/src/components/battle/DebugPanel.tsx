@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameEngineAdapter } from '../../engine/adapter';
 import type { ActionResult, CardDef, GameState } from '../../engine/types';
 import { GameButton } from '../ui/GameButton';
@@ -13,22 +13,40 @@ interface DebugPanelProps {
   side: 'p1' | 'p2';
   /** 変更が通ったあとに呼ぶ（盤面の選択を解いて状態を読み直す） */
   onChanged: () => void;
+  /** デバッグ操作が成功したときに呼ぶ（この試合は戦績・報酬に記録しない） */
+  onUsed: () => void;
+  /** 同じ端末で遊ぶときの手番交代の目隠し画面では隠す */
+  hidden?: boolean;
+}
+
+/** 試験・手動確認用に window.castlefield へ出す口（?debug=1 のときだけ） */
+interface DebugApi {
+  adapter: GameEngineAdapter | null;
+  getState: (viewerId: string | null) => GameState | null;
+  refresh: () => void;
+  setCastleHp: (playerId: string, hp: number) => ActionResult;
+  setHand: (types: string[], playerId?: string) => ActionResult;
+  setDeck: (types: string[], playerId?: string) => ActionResult;
 }
 
 const SEATS: Array<'p1' | 'p2'> = ['p1', 'p2'];
 const seatName = (pid: string) => (pid === 'p1' ? 'プレイヤー1' : 'プレイヤー2');
+const FAILED: ActionResult = { ok: false, reason: '変更できませんでした' };
 
 /**
  * デバッグ用パネル（URL に ?debug=1 のときだけ BattleScreen が遅延読み込みする）。
  * 城HP・手札・山札の先頭を、エンジンのデバッグ操作で直接変える。イベントは出ない。
  */
-export default function DebugPanel({ adapter, state, cards, side, onChanged }: DebugPanelProps) {
+export default function DebugPanel({ adapter, state, cards, side, onChanged, onUsed, hidden = false }: DebugPanelProps) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [hpDraft, setHpDraft] = useState<Record<string, string>>({});
   const [handPick, setHandPick] = useState('');
+  const [handText, setHandText] = useState('');
   const [deckQueue, setDeckQueue] = useState<string[]>([]);
   const [deckPick, setDeckPick] = useState('');
+  const [deckText, setDeckText] = useState('');
+  const liveRef = useRef<DebugApi | null>(null);
 
   const typeKeys = useMemo(
     () => Object.keys(cards).sort((a, b) => (cards[a].name || a).localeCompare(cards[b].name || b, 'ja')),
@@ -40,33 +58,74 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
     setDeckPick((v) => (v && cards[v] ? v : typeKeys[0]));
   }, [typeKeys, cards]);
 
-  if (!adapter || !state || !adapter.debugSetCastleHp || !adapter.debugSetHand || !adapter.debugSetDeck) {
-    return null;
-  }
+  // window.castlefield（Playwright などから触る口）。パネルが消えたら外す
+  useEffect(() => {
+    const host = window as unknown as { castlefield?: DebugApi };
+    host.castlefield = {
+      get adapter() {
+        return liveRef.current?.adapter ?? null;
+      },
+      getState: (v) => liveRef.current?.getState(v) ?? null,
+      refresh: () => liveRef.current?.refresh(),
+      setCastleHp: (pid, hp) => liveRef.current?.setCastleHp(pid, hp) ?? FAILED,
+      setHand: (t, pid) => liveRef.current?.setHand(t, pid) ?? FAILED,
+      setDeck: (t, pid) => liveRef.current?.setDeck(t, pid) ?? FAILED,
+    };
+    return () => {
+      delete host.castlefield;
+    };
+  }, []);
 
   const nameOf = (t: string) => cards[t]?.name ?? t;
-  const hand = state.players[side]?.hand ?? [];
+  const hand = state?.players[side]?.hand ?? [];
 
-  const run = (res: ActionResult | undefined, okText: string) => {
-    if (!res || res.ok === false) {
-      setMessage(res?.reason ?? '変更できませんでした');
-      return;
+  /** エンジンの呼び出しを、例外も含めて ActionResult にそろえる。成功したら印をつけて画面を読み直す */
+  const run = (fn: () => ActionResult | undefined, okText: string): ActionResult => {
+    let res: ActionResult;
+    try {
+      res = fn() ?? FAILED;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setMessage(`デバッグ操作に失敗しました：${msg}`);
+      return { ok: false, reason: msg };
+    }
+    if (res.ok === false) {
+      setMessage(res.reason ?? FAILED.reason ?? '変更できませんでした');
+      return res;
     }
     setMessage(okText);
+    onUsed();
     onChanged();
+    return res;
   };
 
-  const setHp = (pid: string, hp: number) => {
-    run(adapter.debugSetCastleHp?.(pid, hp), `${seatName(pid)}の城HPを${hp}にしました`);
+  const doHp = (pid: string, hp: number) =>
+    run(() => adapter?.debugSetCastleHp?.(pid, hp), `${seatName(pid)}の城HPを${hp}にしました`);
+  const doHand = (types: string[], pid: string = side) =>
+    run(() => adapter?.debugSetHand?.(pid, types), `手札を${types.length}枚にしました`);
+  const doDeck = (types: string[], pid: string = side) =>
+    run(() => adapter?.debugSetDeck?.(types, pid), `山札を${types.length}枚にしました（上から順に引かれます）`);
+
+  liveRef.current = {
+    adapter,
+    getState: (v) => adapter?.getState(v) ?? null,
+    refresh: onChanged,
+    setCastleHp: doHp,
+    setHand: (t, pid) => doHand(t, pid),
+    setDeck: (t, pid) => doDeck(t, pid),
   };
 
-  const setHand = (types: string[]) => {
-    run(adapter.debugSetHand?.(side, types), `手札を${types.length}枚にしました`);
-  };
+  /** 「infantry,fireball」や「歩兵、ファイアボール」を、カード種類の並びにする */
+  const parseTypes = (text: string): string[] =>
+    text
+      .split(/[,、\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((tok) => (cards[tok] ? tok : (typeKeys.find((k) => cards[k].name === tok) ?? tok)));
 
-  const applyDeck = () => {
-    run(adapter.debugSetDeck?.(deckQueue, side), `山札を${deckQueue.length}枚にしました（上から順に引かれます）`);
-  };
+  if (hidden || !adapter || !state || !adapter.debugSetCastleHp || !adapter.debugSetHand || !adapter.debugSetDeck) {
+    return null;
+  }
 
   return (
     <>
@@ -88,7 +147,7 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
                 閉じる
               </GameButton>
             </div>
-            <p className={styles.note}>開発用です。イベントは出ません。</p>
+            <p className={styles.note}>開発用です。使うと、この試合は戦績・報酬に記録されません。</p>
             {message && (
               <p className={styles.message} role="status" data-testid="debug-message">
                 {message}
@@ -121,7 +180,7 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
                       variant="primary-gold"
                       data-testid={`debug-hp-set-${pid}`}
                       onClick={() => {
-                        setHp(pid, draft.trim() === '' ? NaN : Number(draft));
+                        doHp(pid, draft.trim() === '' ? Number.NaN : Number(draft));
                         setHpDraft((d) => {
                           const rest = { ...d };
                           delete rest[pid];
@@ -147,7 +206,7 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
                     key={c.cardId}
                     type="button"
                     className={styles.chip}
-                    onClick={() => setHand(hand.filter((_, j) => j !== i).map((x) => x.type))}
+                    onClick={() => doHand(hand.filter((_, j) => j !== i).map((x) => x.type))}
                     aria-label={`${nameOf(c.type)}を手札から外す`}
                   >
                     {nameOf(c.type)} ×
@@ -172,12 +231,26 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
                   size="sm"
                   variant="primary-gold"
                   data-testid="debug-hand-add"
-                  onClick={() => setHand([...hand.map((c) => c.type), handPick])}
+                  onClick={() => doHand([...hand.map((c) => c.type), handPick])}
                 >
                   手札に足す
                 </GameButton>
-                <GameButton size="sm" onClick={() => setHand([])}>
+                <GameButton size="sm" onClick={() => doHand([])}>
                   全部外す
+                </GameButton>
+              </div>
+              <div className={styles.row}>
+                <input
+                  className={styles.text}
+                  type="text"
+                  value={handText}
+                  placeholder="infantry,fireball,knight"
+                  aria-label="手札をカード種類で入れる"
+                  data-testid="debug-hand-text"
+                  onChange={(e) => setHandText(e.target.value)}
+                />
+                <GameButton size="sm" data-testid="debug-hand-text-set" onClick={() => doHand(parseTypes(handText))}>
+                  この手札にする
                 </GameButton>
               </div>
             </section>
@@ -216,11 +289,25 @@ export default function DebugPanel({ adapter, state, cards, side, onChanged }: D
                 </GameButton>
               </div>
               <div className={styles.row}>
-                <GameButton size="sm" variant="primary-gold" data-testid="debug-deck-apply" onClick={applyDeck}>
+                <GameButton size="sm" variant="primary-gold" data-testid="debug-deck-apply" onClick={() => doDeck(deckQueue)}>
                   この並びで山札を作り直す
                 </GameButton>
                 <GameButton size="sm" onClick={() => setDeckQueue([])}>
                   並びを空にする
+                </GameButton>
+              </div>
+              <div className={styles.row}>
+                <input
+                  className={styles.text}
+                  type="text"
+                  value={deckText}
+                  placeholder="knight,infantry,fireball"
+                  aria-label="山札をカード種類で入れる"
+                  data-testid="debug-deck-text"
+                  onChange={(e) => setDeckText(e.target.value)}
+                />
+                <GameButton size="sm" data-testid="debug-deck-text-set" onClick={() => doDeck(parseTypes(deckText))}>
+                  この山札にする
                 </GameButton>
               </div>
               <p className={styles.note}>

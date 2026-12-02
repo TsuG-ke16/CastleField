@@ -174,6 +174,8 @@ export function BattleScreen() {
   const statsAccRef = useRef({ damageDealt: 0, cardsPlayed: 0, monstersDefeated: 0 });
   const popCounterRef = useRef(0);
   const recordedMatchRef = useRef(false);
+  const debugUsedRef = useRef(false);
+  const [debugUsed, setDebugUsed] = useState(false);
   const viewerSideRef = useRef<'p1' | 'p2'>('p1');
   const battleLogRef = useRef<string[]>([]);
   battleLogRef.current = battleLog;
@@ -190,6 +192,8 @@ export function BattleScreen() {
     let created: GameEngineAdapter | null = null;
     statsAccRef.current = { damageDealt: 0, cardsPlayed: 0, monstersDefeated: 0 };
     recordedMatchRef.current = false;
+    debugUsedRef.current = false;
+    setDebugUsed(false);
     setOnlineError(null);
     setOnlineStatus(null);
     setConfirmedSide('p1');
@@ -379,7 +383,11 @@ export function BattleScreen() {
           const w = String(ev.winner || '');
           const won = w === myS;
           const finalSt = adapter.getState(myS);
-          if (!recordedMatchRef.current) {
+          if (!recordedMatchRef.current && debugUsedRef.current) {
+            // デバッグで状態を変えた試合は、戦績・ミッション・報酬に記録しない
+            recordedMatchRef.current = true;
+            soundManager.play(won ? 'victory' : 'defeat');
+          } else if (!recordedMatchRef.current) {
             recordedMatchRef.current = true;
             recordMatchResult(won, statsAccRef.current.cardsPlayed);
             addMatchHistory({
@@ -1796,6 +1804,7 @@ export function BattleScreen() {
             setMatchSeed(Date.now());
           }}
           rematchLabel={playMode === 'ranked' ? '次の相手を探す' : undefined}
+          notice={debugUsed ? 'デバッグを使ったため、記録・報酬はありません' : undefined}
           rankedChange={playMode === 'ranked' ? rankedChange : undefined}
           coinReward={
             playMode === 'ranked'
@@ -1814,9 +1823,17 @@ export function BattleScreen() {
             state={gameState}
             cards={cards}
             side={activeSide}
+            hidden={showHandoff}
+            onUsed={() => {
+              debugUsedRef.current = true;
+              setDebugUsed(true);
+            }}
             onChanged={() => {
+              // 手札の ID が変わるので、選びかけの状態を全部解く
               setSelectedCard(null);
               setTargets([]);
+              setMulliganSelected([]);
+              setDiscardSelected([]);
               refreshState();
             }}
           />

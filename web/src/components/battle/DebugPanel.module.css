@@ -75,7 +75,8 @@
 }
 
 .input,
-.select {
+.select,
+.text {
   min-height: 40px;
   padding: 2px 8px;
   border: 2px solid var(--cf-ink);
@@ -91,7 +92,8 @@
   width: 76px;
 }
 
-.select {
+.select,
+.text {
   flex: 1 1 140px;
   min-width: 0;
 }

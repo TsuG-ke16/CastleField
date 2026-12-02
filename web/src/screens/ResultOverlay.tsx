@@ -20,6 +20,8 @@ interface ResultOverlayProps {
   rankedChange?: RankedChange | null;
   /** 獲得コイン（null は計算中）。省略すると勝ち150・負け40 */
   coinReward?: number | null;
+  /** 記録・報酬を出さないときの理由（デバッグを使った試合） */
+  notice?: string;
   progression?: {
     level: number;
     title: string;
@@ -92,9 +94,10 @@ export function ResultOverlay({
   rematchLabel,
   rankedChange,
   coinReward,
+  notice,
   progression,
   battleLog,
-}: ResultOverlayProps) {
+}:ResultOverlayProps) {
   const [showLog, setShowLog] = useState(false);
 
   return (
@@ -153,16 +156,24 @@ export function ResultOverlay({
               <span>倒した魔物</span>
               <span className="tabular">{monstersDefeated}</span>
             </div>
-            <div className={`${styles.summaryRow} ${styles.summaryRowDivider}`}>
-              <span>獲得コイン</span>
-              <span className={`tabular ${styles.rewardAccent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <PaintedIcon name="coin" size={14} />{coinReward === null ? '…' : `+${coinReward ?? (won ? 150 : 40)}`}
-              </span>
-            </div>
-            <div className={styles.summaryRow}>
-              <span>獲得経験値</span>
-              <span className={`tabular ${styles.xpAccent}`}>+{won ? 85 : 25} XP</span>
-            </div>
+            {notice ? (
+              <div className={`${styles.summaryRow} ${styles.summaryRowDivider}`} role="status" data-testid="result-notice">
+                <span>{notice}</span>
+              </div>
+            ) : (
+              <>
+                <div className={`${styles.summaryRow} ${styles.summaryRowDivider}`}>
+                  <span>獲得コイン</span>
+                  <span className={`tabular ${styles.rewardAccent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <PaintedIcon name="coin" size={14} />{coinReward === null ? '…' : `+${coinReward ?? (won ? 150 : 40)}`}
+                  </span>
+                </div>
+                <div className={styles.summaryRow}>
+                  <span>獲得経験値</span>
+                  <span className={`tabular ${styles.xpAccent}`}>+{won ? 85 : 25} XP</span>
+                </div>
+              </>
+            )}
           </div>
 
           {progression && (
