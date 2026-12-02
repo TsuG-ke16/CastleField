@@ -72,7 +72,7 @@ node js/ui/build-precache.js
 
 Playwrightは環境のものを使用し、パッケージは追加していない。UI検証では実際のSkillTreeView/モデル/データを読み、隔離したメモリ保存を使う。ブラウザの通常操作で開始する対戦スモークは別の既存テストで確認する。
 
-比較画像: `assets/review/kingdom-fantasy/before-{home,tree}-{pc,mobile}.png` と `after-*`。before/afterは軽量2D表示で条件を統一。3Dは別途 `after-home-3d.png` で確認する。
+比較画像（削除済み。履歴にある）: `assets/review/kingdom-fantasy/before-{home,tree}-{pc,mobile}.png` と `after-*`。before/afterは軽量2D表示で条件を統一。3Dは別途 `after-home-3d.png` で確認する。
 
 ## 未対応と提案
 

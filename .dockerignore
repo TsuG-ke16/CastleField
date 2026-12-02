@@ -9,6 +9,7 @@ data-store
 *.redb
 .env
 assets/review
+art-sources
 assets/models/diorama
 ui-tests
 tests
