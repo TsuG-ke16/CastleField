@@ -859,7 +859,7 @@ PR #184 のフィールド設計資料（`review/field-backgrounds-v2/`）およ
 
 ## 第3版の画像配信（2026-11-27）
 
-生成した14枚のPNG原画を `assets/review/kingdom-fantasy-v3/sources/` へ保存し、Pillow/libwebpで配信用WebPを `assets/ui/kingdom-v2/` に生成。原画のデザインは変更しない。カード・人物・枠は無劣化、効果アイコンは品質95、アルファは全て保持。元画像の利用条件は上記と同じ。
+生成した14枚のPNG原画を `art-sources/kingdom-fantasy-v3/` へ保存し、Pillow/libwebpで配信用WebPを `assets/ui/kingdom-v2/` に生成。原画のデザインは変更しない。カード・人物・枠は無劣化、効果アイコンは品質95、アルファは全て保持。元画像の利用条件は上記と同じ。
 
 ## CastleField v2 リデザイン素材（2026-11-27）
 - `assets/v2/ui/buttons/*.webp`（新規制作ボタン5種・旧ボタン流用なし）: Gemini Image Generation + Sharp 9-slice 加工（2026-11-27）

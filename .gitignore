@@ -28,6 +28,8 @@ ui-tests/review/
 assets/v2/blender/previews/
 assets/models/diorama/renders/
 assets/models/diorama/tripo_refs/
+# art-sources/card-materials/build.py の出力（作り直せる）
+art-sources/card-materials/*/
 
 # update.sh のフロントのビルド用作業コピー
 .cf-stage/

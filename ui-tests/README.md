@@ -26,7 +26,7 @@ Playwrightのブラウザ配置を環境で変えている場合は `PLAYWRIGHT_
 
 既存サーバーに対して `UI_TEST_URL=http://127.0.0.1:3000 node ui-tests/navigation-edgecases.js` で実タップ、接続失敗からの再試行、共通/個別山札、ローカル名を確認する。`ui-tests/home-offline.js` は実PWAを保存し、通信を切って設定・スキル編集・モード切替・対戦開始を行う。
 
-遷移図と役割の監査は [画面構成の再設計](../docs/navigation-redesign.md)、完成画面とログは [レビュー資料](../assets/review/navigation-v4/README.md)。
+遷移図と役割の監査は [画面構成の再設計](../docs/navigation-redesign.md)、完成画面とログは レビュー資料（削除済み：`../assets/review/navigation-v4/README.md`）。
 
 ## デッキ編成
 

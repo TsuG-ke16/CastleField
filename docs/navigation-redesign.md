@@ -150,7 +150,7 @@ UI_TEST_URL=http://127.0.0.1:3000 UI_TEST_CHROMIUM=/usr/bin/chromium UI_REVIEW_D
 node js/ui/build-precache.js
 ```
 
-[完成画面と検証ログ](../assets/review/navigation-v4/README.md)。今回の差分ではjs/game/、data/、server/、既存tests/を変更していない。main.jsは画面の接続、既存開始処理の呼び出し、表示中の操作ロック/背面描画の制御のみを変更。ゲームルール・カード性能・スキル効果・取得条件・CPU戦略・オンラインの部屋プロトコルは変更していない。
+完成画面と検証ログ（削除済み：`../assets/review/navigation-v4/README.md`）。今回の差分ではjs/game/、data/、server/、既存tests/を変更していない。main.jsは画面の接続、既存開始処理の呼び出し、表示中の操作ロック/背面描画の制御のみを変更。ゲームルール・カード性能・スキル効果・取得条件・CPU戦略・オンラインの部屋プロトコルは変更していない。
 
 
 ## 補助画面・対戦中の遷移の棚卸し
@@ -214,4 +214,4 @@ flowchart LR
 
 ## 第5版の画面別の仕上げ
 
-[ホームの城拡大、対戦入口、宝箱、商品検索、装備プレビューと検証](player-layout-v5.md)を参照。第4版の検証記録は過去版のものとして維持し、最新画面は[player-layout-v5](../assets/review/player-layout-v5/README.md)へ収録。
+[ホームの城拡大、対戦入口、宝箱、商品検索、装備プレビューと検証](player-layout-v5.md)を参照。第4版の検証記録は過去版のものとして維持し、最新画面はplayer-layout-v5（削除済み：`../assets/review/player-layout-v5/README.md`）へ収録。
