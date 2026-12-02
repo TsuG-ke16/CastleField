@@ -25,6 +25,8 @@ Castle Field のホーム画面向けに、**Tripo Studio 3DスカルプトPBR�
 | ターンテーブル画像 | `assets/models/diorama/renders/turntable_sheet.png` | 45°刻み8方向コンタクトシート（2×4） |
 | ターンテーブル動画 | `assets/models/diorama/renders/turntable_4factions.mp4` | 960×540 / 24fps / 96フレーム（1,013.6 KB、4陣営ホームカメラの360°旋回） |
 
+> 上の `renders/` と `tripo_refs/` の画像は削除済み（古い参考画像が AI の絵づくりに混ざらないように。履歴にはある）。必要ならモデルから作り直す。
+
 ---
 
 ## 2. 3D空間構造とデザイン

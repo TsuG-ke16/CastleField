@@ -1,0 +1,16 @@
+# Docker のビルドに使わないもの（イメージが 250MB 以上軽くなる。assets/review はレビュー用の画像）
+.git
+**/node_modules
+web/dist
+rust/target
+rust/server/target
+data-store
+*.db
+*.redb
+.env
+assets/review
+art-sources
+assets/models/diorama
+ui-tests
+tests
+docs
