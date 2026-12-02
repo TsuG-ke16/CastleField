@@ -61,6 +61,8 @@ pub enum GameEvent {
         from: usize,
         to: usize,
         cause: Option<String>,
+        /// 氷のステージで滑って1マス余分に進んだ（JS の slipped: true）
+        slipped: bool,
     },
     SoldiersClashed {
         road_id: String,
@@ -283,6 +285,12 @@ pub enum GameEvent {
         name: Option<String>,
         previous_name: Option<String>,
     },
+    /// 溶岩のステージの噴火（このあと、そのマスの兵士の soldierDamaged（eruption）→ statusApplied（burn））
+    StageEruption {
+        road_id: String,
+        square: usize,
+        amount: i32,
+    },
     /// 大雨の雷（このあと castleDamaged）
     WeatherLightning {
         player_id: String,
@@ -415,15 +423,22 @@ impl GameEvent {
                 from,
                 to,
                 cause,
-            } => obj(vec![
-                ("type", JsonValue::String("soldierMoved".into())),
-                ("playerId", JsonValue::String(player_id.clone())),
-                ("soldierId", JsonValue::String(soldier_id.clone())),
-                ("roadId", JsonValue::String(road_id.clone())),
-                ("from", JsonValue::Number(*from as f64)),
-                ("to", JsonValue::Number(*to as f64)),
-                ("cause", opt_s(cause)),
-            ]),
+                slipped,
+            } => {
+                let mut v = vec![
+                    ("type", JsonValue::String("soldierMoved".into())),
+                    ("playerId", JsonValue::String(player_id.clone())),
+                    ("soldierId", JsonValue::String(soldier_id.clone())),
+                    ("roadId", JsonValue::String(road_id.clone())),
+                    ("from", JsonValue::Number(*from as f64)),
+                    ("to", JsonValue::Number(*to as f64)),
+                    ("cause", opt_s(cause)),
+                ];
+                if *slipped {
+                    v.push(("slipped", JsonValue::Bool(true)));
+                }
+                obj(v)
+            }
             GameEvent::SoldiersClashed { road_id, square } => obj(vec![
                 ("type", JsonValue::String("soldiersClashed".into())),
                 ("roadId", JsonValue::String(road_id.clone())),
@@ -866,6 +881,16 @@ impl GameEvent {
                 ("playerId", opt_s(player_id)),
                 ("name", opt_s(name)),
                 ("previousName", opt_s(previous_name)),
+            ]),
+            GameEvent::StageEruption {
+                road_id,
+                square,
+                amount,
+            } => obj(vec![
+                ("type", JsonValue::String("stageEruption".into())),
+                ("roadId", JsonValue::String(road_id.clone())),
+                ("square", JsonValue::Number(*square as f64)),
+                ("amount", JsonValue::Number(*amount as f64)),
             ]),
             GameEvent::WeatherLightning { player_id, amount } => obj(vec![
                 ("type", JsonValue::String("weatherLightning".into())),

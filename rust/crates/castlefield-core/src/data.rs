@@ -439,6 +439,20 @@ pub struct StageDef {
     pub night_chance: Option<f64>,
     pub night_rounds_bonus: i32,
     pub weather_weights: OrderedMap<f64>,
+    /// カードの効果（effect）ごとに、数値（amount。凍結は turns）に足す量（溶岩・氷・遺跡。JS の stageEffectBonus）
+    pub effect_bonus: OrderedMap<i32>,
+    /// 溶岩：ターンの終わりに、手番の人の兵士全員に与える灼熱（盾は効く）
+    pub heat: i32,
+    /// 砂漠：弓兵・魔法使いの射程から引く（最低1）
+    pub range_penalty: i32,
+    /// 氷：進む兵士が止められずに歩き切ったら、この確率で1マス余分に進む
+    pub slip_chance: Option<f64>,
+    /// 溶岩：ターンの終わりに、このマス（自分の城から数えた position）にいる兵士はやけど
+    pub lava_squares: Vec<usize>,
+    /// やけど（amount, turns）
+    pub burn: Option<(i32, i32)>,
+    /// 噴火（chance, amount）：周回の始めに、どこかの道の1マス
+    pub eruption: Option<(f64, i32)>,
 }
 
 impl StageDef {
@@ -451,6 +465,14 @@ impl StageDef {
                 }
             }
         }
+        let mut effect_bonus = OrderedMap::new();
+        if let Some(m) = v.get("effectBonus").and_then(|x| x.as_object()) {
+            for (k, b) in m.iter() {
+                if let Some(n) = b.as_f64() {
+                    effect_bonus.insert(k.clone(), n as i32);
+                }
+            }
+        }
         Ok(Self {
             name: opt_str(v, "name").ok_or("StageDef missing name")?,
             weight: opt_f64(v, "weight"),
@@ -460,6 +482,32 @@ impl StageDef {
             night_chance: opt_f64(v, "nightChance"),
             night_rounds_bonus: opt_i32(v, "nightRoundsBonus").unwrap_or(0),
             weather_weights,
+            effect_bonus,
+            heat: opt_i32(v, "heat").unwrap_or(0),
+            range_penalty: opt_i32(v, "rangePenalty").unwrap_or(0),
+            slip_chance: opt_f64(v, "slipChance"),
+            lava_squares: v
+                .get("lavaSquares")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|n| n.as_f64())
+                        .map(|n| n as usize)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            burn: v.get("burn").map(|b| {
+                (
+                    opt_i32(b, "amount").unwrap_or(0),
+                    opt_i32(b, "turns").unwrap_or(0),
+                )
+            }),
+            eruption: v.get("eruption").map(|b| {
+                (
+                    opt_f64(b, "chance").unwrap_or(0.0),
+                    opt_i32(b, "amount").unwrap_or(0),
+                )
+            }),
         })
     }
 }
