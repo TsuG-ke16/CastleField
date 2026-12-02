@@ -46,6 +46,75 @@ fn state_to_value(view: &GameStateView) -> Value {
     serde_json::from_str(&view.to_json_string()).unwrap_or(Value::Null)
 }
 
+/// コイントス：先攻を p1・p2 のどちらにするか（合言葉の部屋。ランクマッチは席を入れかえて決める）
+fn coin_toss_first() -> &'static str {
+    if gacha::random_seed() & 1 == 1 {
+        "p2"
+    } else {
+        "p1"
+    }
+}
+
+/// その席の手札の各カードを今出せるか・出せる対象（旧サーバーの state の `playable` と同じ形）。
+/// 画面はこれで、押す前に出せない理由を出し、光らせる場所を決める（推測しないで済む）
+/// `[{ cardId, ok, reason?, needsTarget?, targets: [PlayTarget] }]`
+pub fn playable_for(game: &Game, seat: &str) -> Value {
+    let st = state_to_value(&game.get_state(Some(seat)));
+    let hand = st["players"][seat]["hand"].as_array().cloned().unwrap_or_default();
+    let phase = game.phase().to_string();
+    let defender = st["defense"]["defenderId"].as_str().unwrap_or("").to_string();
+    let targets_json = |ts: Vec<PlayTarget>| -> Value { Value::Array(ts.iter().map(|t| serde_json::from_str(&t.to_json().to_json_string()).unwrap_or(Value::Null)).collect()) };
+    let out: Vec<Value> = hand
+        .iter()
+        .filter_map(|c| c["cardId"].as_str().map(|s| s.to_string()))
+        .map(|card_id| {
+            let (mut v, targets) = if phase == "defend" {
+                if defender == seat {
+                    (action_to_value(game.can_defend(&card_id, None)), targets_json(game.get_defense_targets(&card_id)))
+                } else {
+                    (json!({ "ok": false, "reason": "相手が防御を選んでいます" }), json!([]))
+                }
+            } else if phase == "main" && game.current_player_id() == seat {
+                (action_to_value(game.can_play_card(&card_id, None)), targets_json(game.get_targets(&card_id)))
+            } else if phase == "gameOver" {
+                (json!({ "ok": false, "reason": "試合は終わりました" }), json!([]))
+            } else {
+                (json!({ "ok": false, "reason": "あなたの番ではありません" }), json!([]))
+            };
+            // コアは「対象を選んでください」を ok:false で返すが、出せるカードなので約束（CLAUDE.md の canPlayCard）どおり
+            // { ok: true, needsTarget: true } にそろえる
+            if v["needsTarget"] == true {
+                v["ok"] = json!(true);
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("reason");
+                }
+            }
+            v["cardId"] = json!(card_id);
+            v["targets"] = targets;
+            v
+        })
+        .collect();
+    Value::Array(out)
+}
+
+/// その席が今買える強化（`{ upgradeId: { ok, reason? } }`。旧サーバーの state の `upgrades` と同じ形）。
+/// 自分のメインの場面でなければ、全部 ok:false
+pub fn upgrades_for(game: &Game, seat: &str) -> Value {
+    let mut m = serde_json::Map::new();
+    let my_main = game.phase() == "main" && game.current_player_id() == seat;
+    if let Some(ups) = game.config.upgrades.as_ref() {
+        for id in ups.keys() {
+            let v = if my_main {
+                action_to_value(game.can_buy_upgrade(id))
+            } else {
+                json!({ "ok": false, "reason": "あなたの番ではありません" })
+            };
+            m.insert(id.clone(), v);
+        }
+    }
+    Value::Object(m)
+}
+
 fn event_to_value(ev: &GameEvent) -> Value {
     serde_json::from_str(&ev.to_json().to_json_string()).unwrap_or(Value::Null)
 }
@@ -59,6 +128,12 @@ pub struct SequencedMsg {
     pub event: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
+    /// state と一緒に送る、その席の手札の各カードを今出せるか（`playable_for`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playable: Option<Value>,
+    /// state と一緒に送る、その席が今買える強化（`upgrades_for`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upgrades: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +205,14 @@ pub struct Room {
     pub ranked: Option<RankedMeta>,
     /// 最後に操作があった時刻（ミリ秒。ランクマッチの放置の判定に使う）
     pub last_action_at: i64,
+    /// 合言葉の部屋で、本人確認つきで入った人（席 → userId）。フレンドの「対戦中」に使う
+    pub users: HashMap<String, String>,
+    /// 席ごとの、つないでいる WebSocket の数（0 になったら「接続が切れた」と知らせる）
+    pub connections: HashMap<String, u32>,
+    /// 合言葉の部屋で「もう1回」を押した席（人が全員押したら、同じ部屋・同じ席で新しい試合）
+    pub rematch_votes: std::collections::BTreeSet<String>,
+    /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
+    pub last_chat_at: HashMap<String, i64>,
 }
 
 impl Room {
@@ -145,6 +228,10 @@ impl Room {
             ai_rng: Mulberry32::new(777 ^ seq),
             ranked: None,
             last_action_at: 0,
+            users: HashMap::new(),
+            connections: HashMap::new(),
+            rematch_votes: std::collections::BTreeSet::new(),
+            last_chat_at: HashMap::new(),
         }
     }
 
@@ -155,13 +242,76 @@ impl Room {
     /// 盤面が変わったことを、つないでいる全員に知らせる。受け取った接続は、その席向けの state を作って送る
     /// （state は席ごとに手札を隠すので、ここでは作らない）。リングには入れない（つなぎ直しは毎回 state を送る）
     pub fn push_sync(&mut self) {
-        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None });
+        let _ = self.tx.send(SequencedMsg { seq: self.seq, kind: "sync".into(), event: None, state: None, playable: None, upgrades: None });
+    }
+
+    /// CPU の番なら、CPU を動かす（人の番になるか、決着するまで。最大4手番）
+    pub fn run_cpus(&mut self) {
+        for _ in 0..8 {
+            if self.game.phase() == "gameOver" {
+                break;
+            }
+            // 攻撃を受けて防御を選ぶのが CPU なら、その CPU を動かす（CPU は防御しないで受ける）
+            let defender = state_to_value(&self.game.get_state(None))["defense"]["defenderId"].as_str().map(|s| s.to_string());
+            let cur = match defender {
+                Some(d) if self.game.phase() == "defend" => d,
+                _ => self.game.current_player_id().to_string(),
+            };
+            if !self.cpu_seats.contains(&cur) {
+                break;
+            }
+            let mut rng = self.ai_rng.clone();
+            run_cpu_turn(&mut self.game, &cur, CpuStrategy::Smart, &mut rng);
+            self.ai_rng = rng;
+            let evs = self.game.drain_events();
+            self.push_events(evs);
+        }
+    }
+
+    /// その席向けの今の盤面（手札の各カードを今出せるかも添える）
+    pub fn state_msg(&self, seat: &str) -> SequencedMsg {
+        SequencedMsg {
+            seq: self.seq,
+            kind: "state".into(),
+            event: None,
+            state: Some(state_to_value(&self.game.get_state(Some(seat)))),
+            playable: Some(playable_for(&self.game, seat)),
+            upgrades: Some(upgrades_for(&self.game, seat)),
+        }
+    }
+
+    /// 席の WebSocket がつながった。0 → 1 になったら、全員に `seatConnection`（connected: true）を流す
+    pub fn seat_connected(&mut self, seat: &str) {
+        let n = self.connections.entry(seat.to_string()).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            self.push_raw(json!({ "type": "seatConnection", "playerId": seat, "connected": true }));
+        }
+    }
+
+    /// 席の WebSocket が切れた。1 → 0 になったら、全員に `seatConnection`（connected: false）を流す
+    pub fn seat_disconnected(&mut self, seat: &str) {
+        let Some(n) = self.connections.get_mut(seat) else { return };
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            self.push_raw(json!({ "type": "seatConnection", "playerId": seat, "connected": false }));
+        }
+    }
+
+    /// 今つながっている席（CPU はいつもつながっている）
+    pub fn connection_snapshot(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        for seat in self.seats.keys() {
+            let on = self.cpu_seats.contains(seat) || self.connections.get(seat).copied().unwrap_or(0) > 0;
+            m.insert(seat.clone(), json!(on));
+        }
+        Value::Object(m)
     }
 
     /// ゲームのイベントではない知らせ（スタンプ・ランクの結果）を流す
     pub fn push_raw(&mut self, event: Value) {
         self.seq += 1;
-        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None };
+        let msg = SequencedMsg { seq: self.seq, kind: "event".into(), event: Some(event), state: None, playable: None, upgrades: None };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
         }
@@ -176,6 +326,8 @@ impl Room {
             kind: "event".into(),
             event: Some(event_to_value(&event)),
             state: None,
+            playable: None,
+            upgrades: None,
         };
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
@@ -207,6 +359,10 @@ pub struct AppState {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub economy: wallet::EconomyConfig,
     pub default_skins: Vec<String>,
+    /// フレンドの検索・申請の回数制限
+    pub friend_limits: Mutex<friends::RateLimits>,
+    /// フレンドのオンライン状態と招待
+    pub friend_live: Mutex<friends::Live>,
 }
 
 /// 受け取る人（席）に送ってよい形にする。何を隠すかは js/game/visibility.js と同じ。
@@ -214,6 +370,12 @@ pub struct AppState {
 pub fn filter_event_for(ev: &Value, seat: &str) -> Option<Value> {
     let ty = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let pid = ev.get("playerId").and_then(|v| v.as_str()).unwrap_or("");
+    // 忍者（見えない兵士）のイベントは、同じ陣地の人にしか送らない（Rust の試合はチーム戦がないので、陣地＝席）
+    if let Some(side) = ev.get("stealth").and_then(|v| v.as_str()) {
+        if side != seat {
+            return None;
+        }
+    }
     match ty {
         "cardDrawn" => {
             let count = ev.get("cardIds").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
@@ -367,6 +529,8 @@ pub fn create_state_with_clock(
         clock,
         economy,
         default_skins: DEFAULT_SKINS.iter().map(|s| s.to_string()).collect(),
+        friend_limits: Mutex::new(friends::RateLimits::default()),
+        friend_live: Mutex::new(friends::Live::default()),
     }))
 }
 
@@ -399,6 +563,10 @@ pub fn build_router(state: Arc<AppState>, repo_root: Option<PathBuf>) -> Router 
         .route("/api/friends/list", post(friends::api_list))
         .route("/api/friends/block", post(friends::api_block))
         .route("/api/friends/unblock", post(friends::api_unblock))
+        .route("/api/friends/settings", post(friends::api_settings))
+        .route("/api/friends/invite", post(friends::api_invite))
+        .route("/api/friends/invites", post(friends::api_invites))
+        .route("/api/friends/inviteRespond", post(friends::api_invite_respond))
         .route("/api/ranked/queue", post(ranked::api_ranked_queue))
         .route("/api/ranked/status", post(ranked::api_ranked_status))
         .route("/api/ranked/leave", post(ranked::api_ranked_leave))
@@ -460,6 +628,33 @@ struct JoinReq {
     name: Option<String>,
     #[serde(default)]
     cpu: Option<bool>,
+    /// 省略できる。ゲストの本人確認（フレンドに「対戦中」と見せるため）。合わなければ、記録しないだけで入れる
+    #[serde(default)]
+    user_id: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+/// 操作がこれだけないと、対戦中とみなさない（放置された部屋がずっと「対戦中」にならないように）
+pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
+
+/// いま対戦中（始まっていて、終わっていなくて、最近操作がある部屋にいる）の userId
+pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
+    let now = (state.clock)();
+    let rooms: Vec<Arc<Mutex<Room>>> = state.rooms.read().unwrap().values().cloned().collect();
+    let mut out = std::collections::HashSet::new();
+    for r in rooms {
+        let room = r.lock().unwrap();
+        let phase = room.game.phase();
+        if phase == "ready" || phase == "gameOver" || now - room.last_action_at > BUSY_IDLE_MS {
+            continue;
+        }
+        out.extend(room.users.values().cloned());
+        if let Some(m) = &room.ranked {
+            out.extend(m.users.iter().map(|(_, u)| u.clone()));
+        }
+    }
+    out
 }
 
 async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) -> impl IntoResponse {
@@ -468,6 +663,12 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
     if pass.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "reason": "合言葉を入力してください" })));
     }
+
+    // 本人確認（任意）。部屋の鍵を持つ前に済ませる
+    let joined_user = match (req.user_id.as_deref(), req.secret.as_deref()) {
+        (Some(u), Some(sec)) if !u.is_empty() => ranked::authenticate(&state, u, sec).ok().map(|a| a.user_id),
+        _ => None,
+    };
 
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap();
@@ -483,6 +684,10 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             let seq = state.next_token_seq.load(Ordering::Relaxed) as u32;
             cfg.seed = cfg.seed.wrapping_add(seq.wrapping_mul(97));
             cfg.rules.deck_mode = "cost".into();
+            // 先攻はコイントスで決める（CLAUDE.md「コイントス・後攻の補正」：オンラインはサーバーが部屋の乱数で）
+            if let Some(setup) = cfg.setup.as_mut() {
+                setup.first_player = Some(coin_toss_first().into());
+            }
             let game = match Game::new(cfg) {
                 Ok(g) => g,
                 Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "reason": e }))),
@@ -493,7 +698,7 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
         }
     };
 
-    let (seat_id, view_val, started) = {
+    let (seat_id, view_val, started, playable) = {
         let mut room = room_arc.lock().unwrap();
         let seat_id = if !room.seats.contains_key("p1") {
             "p1".to_string()
@@ -510,14 +715,24 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             room.cpu_seats.push("p2".into());
         }
 
+        if let Some(u) = &joined_user {
+            room.users.insert(seat_id.clone(), u.clone());
+        }
+
         let mut started = false;
         if room.seats.len() >= 2 && room.game.phase() == "ready" {
+            room.touch((state.clock)());
             let evs = room.game.start();
             room.push_events(evs);
+            // コイントスで CPU が先攻なら、すぐ動かす（動かさないと、人の番が来ずに止まる）
+            room.run_cpus();
+            // 先に入って待っている人にも、始まったあとの盤面を送る（送らないと「対戦相手を待っています」のまま）
+            room.push_sync();
             started = true;
         }
         let view = state_to_value(&room.game.get_state(Some(&seat_id)));
-        (seat_id, view, started)
+        let playable = json!({ "playable": playable_for(&room.game, &seat_id), "upgrades": upgrades_for(&room.game, &seat_id) });
+        (seat_id, view, started, playable)
     };
 
     state.next_token_seq.fetch_add(1, Ordering::Relaxed);
@@ -533,6 +748,8 @@ async fn api_join(State(state): State<Arc<AppState>>, Json(req): Json<JoinReq>) 
             "playerId": seat_id,
             "started": started,
             "state": view_val,
+            "playable": playable["playable"],
+            "upgrades": playable["upgrades"],
         })),
     )
 }
@@ -652,6 +869,61 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
             room.push_events(evs);
             action_to_value(r)
         }
+        // もう1回：試合が終わったあと、人の席が全員押したら、同じ部屋・同じ席・同じ設定で新しい試合を始める
+        // （CLAUDE.md の STEP 4 の rematch。CPU は押さない。ランクマッチは待合室で次の相手を探す）
+        "rematch" => {
+            if room.ranked.is_some() {
+                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ランクマッチでは使えません" })));
+            }
+            if room.game.phase() != "gameOver" {
+                return (StatusCode::OK, Json(json!({ "ok": false, "reason": "試合が終わってから押してください" })));
+            }
+            room.rematch_votes.insert(seat_id.clone());
+            let humans: Vec<String> = room.seats.keys().filter(|s| !room.cpu_seats.contains(s)).cloned().collect();
+            if humans.iter().all(|h| room.rematch_votes.contains(h)) {
+                let mut cfg = state.base_config.clone();
+                cfg.seed = gacha::random_seed() | 1;
+                cfg.rules.deck_mode = "cost".into();
+                if let Some(setup) = cfg.setup.as_mut() {
+                    setup.first_player = Some(coin_toss_first().into());
+                }
+                match Game::new(cfg) {
+                    Ok(g) => {
+                        room.game = g;
+                        room.rematch_votes.clear();
+                        room.touch((state.clock)());
+                        let evs = room.game.start();
+                        room.push_events(evs);
+                        room.run_cpus();
+                        room.push_sync();
+                        json!({ "ok": true, "started": true })
+                    }
+                    Err(e) => json!({ "ok": false, "reason": e }),
+                }
+            } else {
+                let votes: Vec<String> = room.rematch_votes.iter().cloned().collect();
+                room.push_raw(json!({ "type": "rematchVotes", "votes": votes }));
+                json!({ "ok": true, "started": false })
+            }
+        }
+        // 何も変えずに、今の盤面と seq を返す（つなぎ直すとき、席の鍵がまだ使えるかを確かめる）
+        "getState" => json!({ "ok": true }),
+        // 文字のチャット（CLAUDE.md の「チャットとスタンプ」：制御文字は空白・前後を取って1〜40文字・0.6秒ごと）
+        "chat" => {
+            let raw = req.args.first().map(|v| v.get("text").and_then(|t| t.as_str()).or_else(|| v.as_str()).unwrap_or("")).unwrap_or("");
+            let text: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+            let n = text.chars().count();
+            let now = (state.clock)();
+            if n == 0 || n > 40 {
+                json!({ "ok": false, "reason": "1〜40文字で入れてください" })
+            } else if room.last_chat_at.get(&seat_id).is_some_and(|&t| now - t < 600) {
+                json!({ "ok": false, "reason": "少し待ってから送ってください" })
+            } else {
+                room.last_chat_at.insert(seat_id.clone(), now);
+                room.push_raw(json!({ "type": "chatSent", "playerId": seat_id, "text": text }));
+                json!({ "ok": true })
+            }
+        }
         "stamp" => {
             let sid: String = req.args.first().and_then(|v| v.as_str()).unwrap_or("hello").chars().take(32).collect();
             room.push_raw(json!({ "type": "stampSent", "playerId": seat_id, "stampId": sid }));
@@ -660,18 +932,7 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
         _ => json!({ "ok": false, "reason": "未対応の操作です" }),
     };
 
-    let cpu_list = room.cpu_seats.clone();
-    for _ in 0..4 {
-        let cur = room.game.current_player_id().to_string();
-        if room.game.phase() == "gameOver" || !cpu_list.contains(&cur) {
-            break;
-        }
-        let mut rng = room.ai_rng.clone();
-        run_cpu_turn(&mut room.game, &cur, CpuStrategy::Smart, &mut rng);
-        room.ai_rng = rng;
-        let evs = room.game.drain_events();
-        room.push_events(evs);
-    }
+    room.run_cpus();
 
     if result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         room.touch((state.clock)());
@@ -680,7 +941,9 @@ async fn api_action(State(state): State<Arc<AppState>>, Json(req): Json<ActionRe
     room.push_sync();
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
-    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq })))
+    let playable = playable_for(&room.game, &seat_id);
+    let upgrades = upgrades_for(&room.game, &seat_id);
+    (StatusCode::OK, Json(json!({ "result": result, "state": state_view, "seq": room.seq, "playable": playable, "upgrades": upgrades })))
 }
 
 #[derive(Deserialize)]
@@ -755,11 +1018,19 @@ async fn api_ws(
 /// その席向けの今の盤面
 fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
     let room = room_arc.lock().unwrap();
-    SequencedMsg {
-        seq: room.seq,
-        kind: "state".into(),
-        event: None,
-        state: Some(state_to_value(&room.game.get_state(Some(seat_id)))),
+    room.state_msg(seat_id)
+}
+
+/// WebSocket が終わったら（どの抜け方でも）、席の接続の数を戻す
+struct SeatGuard {
+    room: Arc<Mutex<Room>>,
+    seat: String,
+}
+impl Drop for SeatGuard {
+    fn drop(&mut self) {
+        if let Ok(mut room) = self.room.lock() {
+            room.seat_disconnected(&self.seat);
+        }
     }
 }
 
@@ -772,14 +1043,23 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
         } else {
             Vec::new()
         };
-        let snap = SequencedMsg {
-            seq: room.seq,
-            kind: "state".into(),
-            event: None,
-            state: Some(state_to_value(&room.game.get_state(Some(&seat_id)))),
-        };
+        let snap = room.state_msg(&seat_id);
         (missed, snap, room.tx.subscribe())
     };
+    // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
+    let conn_msg = {
+        let mut room = room_arc.lock().unwrap();
+        room.seat_connected(&seat_id);
+        SequencedMsg {
+            seq: room.seq,
+            kind: "event".into(),
+            event: Some(json!({ "type": "seatConnections", "seats": room.connection_snapshot() })),
+            state: None,
+            playable: None,
+            upgrades: None,
+        }
+    };
+    let _guard = SeatGuard { room: room_arc.clone(), seat: seat_id.clone() };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）
     for m in missed {
@@ -788,8 +1068,8 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
             return;
         }
     }
-    {
-        let txt = serde_json::to_string(&snapshot_msg).unwrap_or_default();
+    for m in [&snapshot_msg, &conn_msg] {
+        let txt = serde_json::to_string(m).unwrap_or_default();
         if socket.send(Message::Text(txt.into())).await.is_err() {
             return;
         }
@@ -822,12 +1102,7 @@ async fn handle_ws(mut socket: WebSocket, room_arc: Arc<Mutex<Room>>, seat_id: S
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let snap = {
                             let room = room_arc.lock().unwrap();
-                            SequencedMsg {
-                                seq: room.seq,
-                                kind: "state".into(),
-                                event: None,
-                                state: Some(state_to_value(&room.game.get_state(Some(&seat_id)))),
-                            }
+                            room.state_msg(&seat_id)
                         };
                         let txt = serde_json::to_string(&snap).unwrap_or_default();
                         if socket.send(Message::Text(txt.into())).await.is_err() {
@@ -970,14 +1245,18 @@ async fn api_economy_buy(State(state): State<Arc<AppState>>, Json(req): Json<Buy
     if prof.owned_skins.contains(&req.item_id) {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "すでに所持しています" })));
     }
-    let Some((_, _, _, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id) else {
+    let Some((_, _, rarity, base_price)) = state.shop_items.iter().find(|x| x.0 == req.item_id) else {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "商品が見つかりません" })));
     };
-    if *base_price < 0 {
+    // コインで買えるのは値段のある品だけ。ポイントの交換は、ガチャの景品（ランク報酬以外の全品）を
+    // gacha.json の exchangeCost（レアリティごと）で（docs/accounts.md の「交換」）
+    if !req.use_points && *base_price < 0 {
         return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品はショップでは買えません" })));
     }
     if req.use_points {
-        let pt_price = (*base_price / 2).max(50);
+        let Some(&pt_price) = state.gacha.exchange_cost.get(rarity.as_str()) else {
+            return (StatusCode::OK, Json(json!({ "ok": false, "reason": "この品は交換できません" })));
+        };
         if prof.points < pt_price {
             return (StatusCode::OK, Json(json!({ "ok": false, "reason": "ポイントが足りません" })));
         }
@@ -1087,4 +1366,73 @@ mod gacha_state_tests {
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_file(db);
     }
+
+    async fn body_json(r: impl IntoResponse) -> Value {
+        use http_body_util::BodyExt;
+        let bytes = r.into_response().into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// ポイントの交換は gacha.json の exchangeCost（レアリティごと）。値段のない品（ガチャ限定）も交換できる。コインでは買えない
+    #[tokio::test]
+    async fn points_exchange_uses_exchange_cost_by_rarity() {
+        let (st, dbp) = state("exchange");
+        let g = body_json(ranked::api_account_guest(State(st.clone()), Json(serde_json::from_value(json!({ "name": "X" })).unwrap())).await).await;
+        let (uid, secret) = (g["userId"].as_str().unwrap().to_string(), g["secret"].as_str().unwrap().to_string());
+        // ガチャ限定（値段なし）のレジェンドと、値段のあるコモン
+        let gacha_only = st.shop_items.iter().find(|i| i.3 < 0 && i.2 == "legendary").cloned().expect("値段のないレジェンド");
+        let priced = st.shop_items.iter().find(|i| i.3 >= 0 && i.2 == "common").cloned().expect("値段のあるコモン");
+        {
+            let db = st.db.lock().unwrap();
+            let mut prof = load_profile(&db, &uid);
+            prof.points = 820;
+            save_profile(&db, &prof).unwrap();
+        }
+        let buy = |item: &str, use_points: bool| {
+            serde_json::from_value::<BuyReq>(json!({ "userId": uid, "secret": secret, "itemId": item, "usePoints": use_points })).unwrap()
+        };
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, false))).await).await;
+        assert_eq!(r["reason"], "この品はショップでは買えません");
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&gacha_only.0, true))).await).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["wallet"]["points"], 820 - st.gacha.exchange_cost["legendary"]);
+        let left = 820 - st.gacha.exchange_cost["legendary"];
+        let r = body_json(api_economy_buy(State(st.clone()), Json(buy(&priced.0, true))).await).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["wallet"]["points"], left - st.gacha.exchange_cost["common"]);
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
+
+    /// 人が CPU の城を魔法で攻めて、CPU が防御を選ぶ番（defend）になっても、run_cpus が CPU を動かして止まらない
+    #[test]
+    fn cpu_defender_does_not_stall_the_room() {
+        use castlefield_core::data::DeckDef;
+        let (st, dbp) = state("cpudef");
+        let mut cfg = st.base_config.clone();
+        let decks = cfg.decks.get_or_insert_with(Default::default);
+        decks.insert("allFire".into(), DeckDef { name: "f".into(), cards: [("fireball".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
+        decks.insert("allReflect".into(), DeckDef { name: "r".into(), cards: [("reflect".to_string(), 20u32)].into_iter().collect(), cost_deck: false });
+        cfg.rules.deck_mode = "own".into();
+        cfg.rules.defense_reaction = true;
+        if let Some(setup) = cfg.setup.as_mut() {
+            setup.first_player = Some("p1".into());
+            setup.decks = Some(vec!["allFire".into(), "allReflect".into()]);
+        }
+        let mut room = Room::new(Game::new(cfg).unwrap(), 1);
+        room.seats.insert("p1".into(), "人".into());
+        room.seats.insert("p2".into(), "CPU".into());
+        room.cpu_seats.push("p2".into());
+        let evs = room.game.start();
+        room.push_events(evs);
+        let hand = state_to_value(&room.game.get_state(Some("p1")))["players"]["p1"]["hand"][0]["cardId"].as_str().unwrap().to_string();
+        let target = PlayTarget { player_id: Some("p2".into()), road_id: None, soldier_id: None, monster_id: None };
+        assert!(room.game.play_card(&hand, Some(&target)).ok);
+        assert_eq!(room.game.phase(), "defend", "p2 も防御を聞かれる");
+        room.run_cpus();
+        assert_ne!(room.game.phase(), "defend", "CPU が防御を選んで、止まらない");
+        drop(st);
+        let _ = fs::remove_file(dbp);
+    }
 }
+

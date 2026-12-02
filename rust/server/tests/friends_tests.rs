@@ -13,6 +13,12 @@ use tower::ServiceExt;
 struct Env {
     app: axum::Router,
     db: PathBuf,
+    clock: Arc<AtomicI64>,
+}
+impl Env {
+    fn advance(&self, ms: i64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
 }
 impl Drop for Env {
     fn drop(&mut self) {
@@ -25,8 +31,9 @@ fn env(name: &str) -> Env {
     let db = std::env::temp_dir().join(format!("cf_friends_{name}_{}.redb", std::process::id()));
     let _ = std::fs::remove_file(&db);
     let clock = Arc::new(AtomicI64::new(1_793_491_200_000));
-    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || clock.load(Ordering::SeqCst))).unwrap();
-    Env { app: build_router(state, None), db }
+    let c = clock.clone();
+    let state = create_state_with_clock(&root.join("data"), &db, Arc::new(move || c.load(Ordering::SeqCst))).unwrap();
+    Env { app: build_router(state, None), db, clock }
 }
 
 async fn post(e: &Env, uri: &str, body: Value) -> Value {
@@ -234,6 +241,9 @@ async fn outgoing_limit_is_twenty() {
     let e = env("outgoing");
     let me = guest(&e, "Me").await;
     for i in 0..21 {
+        if i % 10 == 0 {
+            e.advance(3_600_000); // 1時間に10件の制限にかからないように
+        }
         let o = guest(&e, &format!("O{i}")).await;
         let r = f(&e, &me, "request", json!({ "targetId": o["userId"] })).await;
         assert_eq!(r["ok"], i < 20, "{i}: {r}");
@@ -360,14 +370,14 @@ async fn blocking_the_receiver_clears_my_outgoing_request() {
 }
 
 #[tokio::test]
-async fn search_results_expose_only_id_name_and_state() {
+async fn search_results_expose_only_public_fields() {
     let e = env("keys");
     let a = guest(&e, "Alice").await;
     let b = guest(&e, "Bobby").await;
     let r = f(&e, &a, "search", json!({ "q": "Bobby" })).await;
     let mut keys: Vec<&String> = r["results"][0].as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["isFriend", "name", "request", "userId"]);
+    assert_eq!(keys, ["avatar", "iconFrame", "isFriend", "name", "request", "userId"]);
     let text = r.to_string();
     assert!(!text.contains(b["secret"].as_str().unwrap()) && !text.contains(a["secret"].as_str().unwrap()));
 }
@@ -388,4 +398,217 @@ async fn unknown_target_reason_and_long_inputs_are_refused() {
     // q は先頭64文字で切ってから数える（16文字を超えるので断る）
     let r = f(&e, &a, "search", json!({ "q": "a".repeat(100_000) })).await;
     assert_eq!(r["ok"], false);
+}
+
+#[tokio::test]
+async fn requests_are_limited_to_ten_per_hour() {
+    let e = env("reqrate");
+    let me = guest(&e, "Me").await;
+    let mut others = Vec::new();
+    for i in 0..12 {
+        others.push(guest(&e, &format!("R{i}")).await);
+    }
+    for (i, o) in others.iter().take(10).enumerate() {
+        assert_eq!(f(&e, &me, "request", json!({ "targetId": o["userId"] })).await["ok"], true, "{i}");
+    }
+    let r = f(&e, &me, "request", json!({ "targetId": others[10]["userId"] })).await;
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["reason"], "申請が多すぎます。しばらくしてから送ってください");
+    // 断られた申請は数えない・相手からの申請の即成立は制限にかからない
+    f(&e, &others[11], "request", json!({ "targetId": me["userId"] })).await;
+    assert_eq!(f(&e, &me, "request", json!({ "targetId": others[11]["userId"] })).await["state"], "accepted");
+    // 1時間たてばまた送れる
+    e.advance(3_600_000);
+    assert_eq!(f(&e, &me, "request", json!({ "targetId": others[10]["userId"] })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn search_is_limited_to_twenty_per_minute() {
+    let e = env("searchrate");
+    let me = guest(&e, "Me").await;
+    for i in 0..20 {
+        assert_eq!(f(&e, &me, "search", json!({ "q": "x" })).await["ok"], true, "{i}");
+    }
+    let r = f(&e, &me, "search", json!({ "q": "x" })).await;
+    assert_eq!(r["reason"], "検索が多すぎます。少し待ってください");
+    // 入力の間違いは数えない
+    e.advance(60_000);
+    assert_eq!(f(&e, &me, "search", json!({ "q": "" })).await["ok"], false);
+    assert_eq!(f(&e, &me, "search", json!({ "q": "x" })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn list_shows_avatar_and_frame() {
+    let e = env("avatar");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let p = post(&e, "/api/account/profile", with(&b, json!({ "name": "Bob", "avatar": "knight" }))).await;
+    assert_eq!(p["ok"], true, "{p}");
+    f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    let l = list(&e, &a).await;
+    assert_eq!(l["incoming"][0]["avatar"], "knight");
+    assert!(l["incoming"][0]["iconFrame"].is_null());
+    assert!(l["incoming"][0]["requestedAt"].is_number());
+}
+
+#[tokio::test]
+async fn settings_refuse_requests_and_hide_from_name_search() {
+    let e = env("settings");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bobby").await;
+    let c = guest(&e, "Carol").await;
+    // 初期値はどちらも true。settings を省略すると読むだけ
+    let s = f(&e, &a, "settings", json!({})).await;
+    let all_on = json!({ "acceptRequests": true, "searchable": true, "acceptInvites": true, "showOnline": true });
+    assert_eq!(s["settings"], all_on);
+    assert_eq!(list(&e, &a).await["settings"], all_on);
+    // 知らないキー・真偽値でない値は断る（何も変えない）
+    assert_eq!(f(&e, &a, "settings", json!({ "settings": { "unknown": false } })).await["reason"], "設定が正しくありません");
+    assert_eq!(f(&e, &a, "settings", json!({ "settings": { "searchable": "no" } })).await["ok"], false);
+    assert_eq!(list(&e, &a).await["settings"]["searchable"], true);
+
+    let s = f(&e, &a, "settings", json!({ "settings": { "acceptRequests": false, "searchable": false } })).await;
+    assert_eq!(s["settings"], json!({ "acceptRequests": false, "searchable": false, "acceptInvites": true, "showOnline": true }));
+    // 名前検索には出ない。コードでは見つかる
+    assert_eq!(f(&e, &b, "search", json!({ "q": "Alice" })).await["results"].as_array().unwrap().len(), 0);
+    let code = f(&e, &a, "code", json!({})).await["code"].as_str().unwrap().to_string();
+    assert_eq!(f(&e, &b, "search", json!({ "q": code })).await["results"][0]["userId"], a["userId"]);
+    // 申請はブロックと同じ文で断る
+    let r = f(&e, &b, "request", json!({ "targetId": a["userId"] })).await;
+    assert_eq!(r["reason"], "申請を送れませんでした");
+    assert_eq!(f(&e, &b, "request", json!({ "code": code })).await["reason"], "申請を送れませんでした");
+    // 自分から申請した相手からの申請は、承認と同じなので成立する
+    assert_eq!(f(&e, &a, "request", json!({ "targetId": c["userId"] })).await["state"], "pending");
+    assert_eq!(f(&e, &c, "request", json!({ "targetId": a["userId"] })).await["state"], "accepted");
+    // 戻せばまた受けられる
+    f(&e, &a, "settings", json!({ "settings": { "acceptRequests": true } })).await;
+    assert_eq!(list(&e, &a).await["settings"]["searchable"], false);
+    assert_eq!(f(&e, &b, "request", json!({ "targetId": a["userId"] })).await["state"], "pending");
+}
+
+async fn befriend(e: &Env, a: &Value, b: &Value) {
+    f(e, a, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(f(e, b, "respond", json!({ "targetId": a["userId"], "accept": true })).await["state"], "accepted");
+}
+
+#[tokio::test]
+async fn online_status_follows_list_calls_and_setting() {
+    let e = env("presence");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    befriend(&e, &a, &b).await;
+    // B はまだ一覧を読んでいない
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
+    list(&e, &b).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "online");
+    // 75秒たつとオフライン
+    e.advance(75_001);
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
+    // 招待の確認でもオンラインになる
+    f(&e, &b, "invites", json!({})).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "online");
+    // 見せない設定なら hidden
+    f(&e, &b, "settings", json!({ "settings": { "showOnline": false } })).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "hidden");
+}
+
+#[tokio::test]
+async fn invite_accept_gives_the_same_passphrase() {
+    let e = env("invite");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let c = guest(&e, "Carol").await;
+    // フレンドでない相手は招待できない
+    assert_eq!(f(&e, &a, "invite", json!({ "targetId": c["userId"] })).await["reason"], "このフレンドは招待できません");
+    // 届いている申請の数も返す
+    f(&e, &c, "request", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(f(&e, &b, "invites", json!({})).await["incomingRequests"], 1);
+    f(&e, &b, "respond", json!({ "targetId": c["userId"], "accept": false })).await;
+    befriend(&e, &a, &b).await;
+    let inv = f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(inv["ok"], true, "{inv}");
+    let pass = inv["passphrase"].as_str().unwrap().to_string();
+    assert!(pass.starts_with("f-") && pass.len() == 22);
+    let got = f(&e, &b, "invites", json!({})).await;
+    assert_eq!(got["invites"].as_array().unwrap().len(), 1);
+    assert_eq!(got["incomingRequests"], 0);
+    assert_eq!(got["invites"][0]["name"], "Alice");
+    assert_eq!(got["invites"][0]["inviteId"], inv["inviteId"]);
+    // 合言葉は承認するまで招かれた側に見せない
+    assert!(!got.to_string().contains(&pass));
+    // 他人は返事できない
+    assert_eq!(f(&e, &c, "inviteRespond", json!({ "inviteId": inv["inviteId"], "accept": true })).await["reason"], "その招待はもうありません");
+    let r = f(&e, &b, "inviteRespond", json!({ "inviteId": inv["inviteId"], "accept": true })).await;
+    assert_eq!(r["passphrase"], pass.as_str());
+    // 1回きり
+    assert_eq!(f(&e, &b, "inviteRespond", json!({ "inviteId": inv["inviteId"], "accept": true })).await["ok"], false);
+    assert_eq!(f(&e, &b, "invites", json!({})).await["invites"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn invite_expires_is_replaced_declined_and_respects_settings() {
+    let e = env("invite2");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    befriend(&e, &a, &b).await;
+    // 同じ相手への招待は置きかえ
+    f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
+    let second = f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
+    let got = f(&e, &b, "invites", json!({})).await;
+    assert_eq!(got["invites"].as_array().unwrap().len(), 1);
+    assert_eq!(got["invites"][0]["inviteId"], second["inviteId"]);
+    // 断る
+    assert_eq!(f(&e, &b, "inviteRespond", json!({ "inviteId": second["inviteId"], "accept": false })).await["state"], "declined");
+    // 2分で消える
+    f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
+    e.advance(120_001);
+    assert_eq!(f(&e, &b, "invites", json!({})).await["invites"].as_array().unwrap().len(), 0);
+    // 招待を受けない設定
+    f(&e, &b, "settings", json!({ "settings": { "acceptInvites": false } })).await;
+    assert_eq!(f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await["reason"], "このフレンドは招待できません");
+    f(&e, &b, "settings", json!({ "settings": { "acceptInvites": true } })).await;
+    // 解除したら、届いていた招待は出ない・承認もできない
+    let inv = f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await;
+    f(&e, &a, "remove", json!({ "targetId": b["userId"] })).await;
+    assert_eq!(f(&e, &b, "invites", json!({})).await["invites"].as_array().unwrap().len(), 0);
+    assert_eq!(f(&e, &b, "inviteRespond", json!({ "inviteId": inv["inviteId"], "accept": true })).await["ok"], false);
+}
+
+#[tokio::test]
+async fn invites_are_limited_to_six_per_minute() {
+    let e = env("inviterate");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    befriend(&e, &a, &b).await;
+    for i in 0..6 {
+        assert_eq!(f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await["ok"], true, "{i}");
+    }
+    assert_eq!(f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await["reason"], "招待が多すぎます。少し待ってください");
+    e.advance(60_000);
+    assert_eq!(f(&e, &a, "invite", json!({ "targetId": b["userId"] })).await["ok"], true);
+}
+
+#[tokio::test]
+async fn friend_in_a_started_room_is_in_match() {
+    let e = env("inmatch");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    befriend(&e, &a, &b).await;
+    // B は本人確認つきで入る。まだ相手がいない（始まっていない）うちは対戦中ではない
+    let j = post(&e, "/api/join", with(&b, json!({ "passphrase": "friend-room", "name": "Bob" }))).await;
+    assert_eq!(j["ok"], true, "{j}");
+    list(&e, &b).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "online");
+    // 本人確認のない人・鍵の違う人も入れる（記録しないだけ）
+    let j2 = post(&e, "/api/join", json!({ "passphrase": "friend-room", "name": "X", "userId": a["userId"], "secret": "wrong" })).await;
+    assert_eq!(j2["started"], true, "{j2}");
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "in_match");
+    assert_eq!(list(&e, &b).await["friends"][0]["status"], "online", "鍵の違う A は対戦中にしない");
+    // 見せない設定なら hidden のまま
+    f(&e, &b, "settings", json!({ "settings": { "showOnline": false } })).await;
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "hidden");
+    f(&e, &b, "settings", json!({ "settings": { "showOnline": true } })).await;
+    // 10分操作がなければ、対戦中とみなさない
+    e.advance(10 * 60_000 + 1);
+    assert_eq!(list(&e, &a).await["friends"][0]["status"], "offline");
 }

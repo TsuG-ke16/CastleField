@@ -24,6 +24,8 @@ pub struct GachaConfig {
     pub epic_at: u32,
     pub ten_guarantee: String,
     pub duplicate_points: HashMap<String, i32>,
+    /// ポイントで景品を交換するときの値段（レアリティごと。docs/accounts.md の「交換」）
+    pub exchange_cost: HashMap<String, i32>,
 }
 
 impl Default for GachaConfig {
@@ -31,6 +33,7 @@ impl Default for GachaConfig {
     fn default() -> Self {
         let rates = [("common", 60.0), ("uncommon", 25.0), ("rare", 11.0), ("epic", 3.5), ("legendary", 0.5)];
         let dup = [("common", 3), ("uncommon", 8), ("rare", 20), ("epic", 60), ("legendary", 150)];
+        let exch = [("common", 20), ("uncommon", 50), ("rare", 120), ("epic", 350), ("legendary", 800)];
         GachaConfig {
             cost_single: 100,
             cost_ten: 900,
@@ -38,6 +41,7 @@ impl Default for GachaConfig {
             epic_at: 40,
             ten_guarantee: "rare".into(),
             duplicate_points: dup.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            exchange_cost: exch.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
         }
     }
 }
@@ -79,11 +83,22 @@ pub fn parse_gacha_config(v: &Value) -> Result<GachaConfig, String> {
         let n = x.as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0).ok_or_else(|| format!("gacha.json: duplicatePoints.{k} は0以上の整数（i32の範囲）にしてください"))?;
         duplicate_points.insert(k.clone(), n);
     }
+    let mut exchange_cost = HashMap::new();
+    for (k, x) in v.get("exchangeCost").and_then(|x| x.as_object()).ok_or_else(|| bad("exchangeCost"))? {
+        check_rarity("exchangeCost のキー", k)?;
+        let n = x.as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 1).ok_or_else(|| format!("gacha.json: exchangeCost.{k} は1以上の整数（i32の範囲）にしてください"))?;
+        exchange_cost.insert(k.clone(), n);
+    }
+    for r in RARITY_ORDER {
+        if !exchange_cost.contains_key(r) {
+            return Err(format!("gacha.json: exchangeCost.{r} がありません"));
+        }
+    }
     let pity = b.get("pity").ok_or_else(|| bad("pity"))?;
     let epic_at = pity.get("epicAt").and_then(|x| x.as_u64()).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| "gacha.json: pity.epicAt は0以上の整数（u32の範囲）にしてください".to_string())?;
     let ten_guarantee = pity.get("tenGuaranteeRarity").and_then(|x| x.as_str()).ok_or_else(|| bad("pity.tenGuaranteeRarity"))?.to_string();
     check_rarity("pity.tenGuaranteeRarity", &ten_guarantee)?;
-    Ok(GachaConfig { cost_single: cost("costSingle")?, cost_ten: cost("costTen")?, rates, epic_at, ten_guarantee, duplicate_points })
+    Ok(GachaConfig { cost_single: cost("costSingle")?, cost_ten: cost("costTen")?, rates, epic_at, ten_guarantee, duplicate_points, exchange_cost })
 }
 
 /// 乱数の種。標準ライブラリの RandomState（OS の乱数で初期化される）から取る。依存は増やさない

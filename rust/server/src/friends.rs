@@ -6,6 +6,7 @@
 //!
 //! 自分の userId は本人確認用なので、相手を指すときは `targetId` を使う（旧 Node 版は `userId` だった）
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -30,6 +31,73 @@ pub const MAX_INCOMING: usize = 50;
 pub const MAX_OUTGOING: usize = 20;
 pub const MAX_BLOCKED: usize = 200;
 pub const MAX_SEARCH: usize = 20;
+/// 検索は1分に20回まで（旧 Node 版と同じ）
+pub const SEARCH_PER_MINUTE: usize = 20;
+/// 新しい申請（返事待ちになるもの）は1時間に10件まで（旧 Node 版と同じ。即成立・断られた申請は数えない）
+pub const REQUESTS_PER_HOUR: usize = 10;
+
+/// オンラインとみなす時間（最後に一覧・招待を読んでから。画面は開いている間ときどき読む）
+pub const PRESENCE_MS: i64 = 75_000;
+/// 招待の有効期限
+pub const INVITE_TTL_MS: i64 = 2 * 60_000;
+/// 招待は1分に6回まで（旧 Node 版と同じ）
+pub const INVITES_PER_MINUTE: usize = 6;
+
+#[derive(Clone)]
+struct Invite {
+    id: String,
+    from: String,
+    to: String,
+    passphrase: String,
+    at: i64,
+}
+
+/// オンライン状態と招待（メモリだけ。サーバーを起動し直すと消える）
+#[derive(Default)]
+pub struct Live {
+    seen: HashMap<String, i64>,
+    invites: Vec<Invite>,
+}
+
+impl Live {
+    fn touch(&mut self, user: &str, now: i64) {
+        if self.seen.len() > 10_000 {
+            self.seen.retain(|_, &mut t| now - t <= PRESENCE_MS);
+        }
+        self.seen.insert(user.to_string(), now);
+    }
+    fn online(&self, user: &str, now: i64) -> bool {
+        self.seen.get(user).is_some_and(|&t| now - t <= PRESENCE_MS)
+    }
+    fn sweep(&mut self, now: i64) {
+        self.invites.retain(|i| now - i.at <= INVITE_TTL_MS);
+    }
+}
+
+/// 回数の制限（メモリだけ。サーバーを起動し直すと消える）
+#[derive(Default)]
+pub struct RateLimits {
+    hits: HashMap<(String, &'static str), VecDeque<i64>>,
+}
+
+impl RateLimits {
+    /// 直近 window_ms に max 回より少なければ1回ぶん記録して true。多ければ記録せず false
+    fn hit(&mut self, user: &str, kind: &'static str, max: usize, window_ms: i64, now: i64) -> bool {
+        // 古い記録がたまり続けないよう、ときどき空の記録を消す
+        if self.hits.len() > 10_000 {
+            self.hits.retain(|_, q| q.back().is_some_and(|&t| now - t < 3_600_000));
+        }
+        let q = self.hits.entry((user.to_string(), kind)).or_default();
+        while q.front().is_some_and(|&t| now - t >= window_ms) {
+            q.pop_front();
+        }
+        if q.len() >= max {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+}
 
 /// ブロックされているときも同じ文で断る（ブロックされたと分からないように）
 const NOT_SENT: &str = "申請を送れませんでした";
@@ -41,9 +109,25 @@ struct Entry {
     at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FriendRecord {
+    /// 申請を受けるか（false なら、届く申請を「申請を送れませんでした」で断る）
+    #[serde(default = "yes")]
+    accept_requests: bool,
+    /// 名前検索に出るか（false でもフレンドコードでは見つかる。旧 Node 版と同じ）
+    #[serde(default = "yes")]
+    searchable: bool,
+    /// 対戦の招待を受けるか
+    #[serde(default = "yes")]
+    accept_invites: bool,
+    /// フレンドにオンライン状態を見せるか
+    #[serde(default = "yes")]
+    show_online: bool,
     #[serde(default)]
     friends: Vec<Entry>,
     /// 届いた申請
@@ -54,6 +138,23 @@ struct FriendRecord {
     outgoing: Vec<Entry>,
     #[serde(default)]
     blocked: Vec<Entry>,
+}
+
+impl Default for FriendRecord {
+    fn default() -> Self {
+        FriendRecord { accept_requests: true, searchable: true, accept_invites: true, show_online: true, friends: vec![], incoming: vec![], outgoing: vec![], blocked: vec![] }
+    }
+}
+
+impl FriendRecord {
+    fn settings_json(&self) -> Value {
+        json!({
+            "acceptRequests": self.accept_requests,
+            "searchable": self.searchable,
+            "acceptInvites": self.accept_invites,
+            "showOnline": self.show_online,
+        })
+    }
 }
 
 fn has(list: &[Entry], id: &str) -> bool {
@@ -101,8 +202,12 @@ trait Store {
     fn account(&self, id: &str) -> Result<Option<Account>, Fail> {
         Ok(self.account_raw(id)?.and_then(|s| serde_json::from_str(&s).ok()))
     }
-    fn name_of(&self, id: &str) -> Result<String, Fail> {
-        Ok(self.account(id)?.map(|a| a.name).unwrap_or_else(|| "（不明）".into()))
+    /// 一覧・検索に出す相手の見た目 { userId, name, avatar, iconFrame }
+    fn person(&self, id: &str) -> Result<Value, Fail> {
+        Ok(match self.account(id)? {
+            Some(a) => json!({ "userId": id, "name": a.name, "avatar": a.avatar, "iconFrame": a.icon_frame }),
+            None => json!({ "userId": id, "name": "（不明）", "avatar": null, "iconFrame": null }),
+        })
     }
     fn user_of_code(&self, code: &str) -> Result<Option<String>, Fail> {
         self.code_user_raw(code)
@@ -272,11 +377,16 @@ pub struct Req {
     q: Option<String>,
     #[serde(default)]
     accept: Option<bool>,
+    #[serde(default)]
+    settings: Option<Value>,
+    #[serde(default)]
+    invite_id: Option<String>,
 }
 
 impl Req {
     fn check(&self) -> Result<(), Fail> {
-        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
+        if self.target_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN)
+            || self.invite_id.as_deref().is_some_and(|t| t.chars().count() > MAX_ID_LEN) || self.code.as_deref().is_some_and(|c| c.chars().count() > MAX_CODE_LEN) {
             return no("入力が長すぎます");
         }
         Ok(())
@@ -302,6 +412,9 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
         if n == 0 || n > 16 {
             return no("1〜16文字で入れてください");
         }
+        if !state.friend_limits.lock().unwrap().hit(me, "search", SEARCH_PER_MINUTE, 60_000, (state.clock)()) {
+            return no("検索が多すぎます。少し待ってください");
+        }
         let mine = c.load(me)?;
         let mut results: Vec<Value> = Vec::new();
         let push = |c: &Reader, id: &str, results: &mut Vec<Value>| -> Result<(), Fail> {
@@ -316,7 +429,10 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
             } else {
                 "none"
             };
-            results.push(json!({ "userId": id, "name": c.name_of(id)?, "isFriend": has(&mine.friends, id), "request": request }));
+            let mut v = c.person(id)?;
+            v["isFriend"] = json!(has(&mine.friends, id));
+            v["request"] = json!(request);
+            results.push(v);
             Ok(())
         };
         // フレンドコードの完全一致を先に
@@ -331,7 +447,7 @@ pub async fn api_search(State(state): State<Arc<AppState>>, Json(req): Json<Req>
             }
             let (k, v) = r.map_err(se)?;
             if let Ok(a) = serde_json::from_str::<Account>(v.value()) {
-                if a.name.to_lowercase().contains(&needle) {
+                if a.name.to_lowercase().contains(&needle) && c.load(k.value())?.searchable {
                     push(c, k.value(), &mut results)?;
                 }
             }
@@ -367,6 +483,10 @@ pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req
         if has(&mine.outgoing, &other) {
             return no("すでに申請中です");
         }
+        // 申請を受けない相手には、ブロックと同じ文で断る。ただし相手から申請が来ているなら、承認と同じなので通す
+        if !theirs.accept_requests && !has(&mine.incoming, &other) {
+            return no(NOT_SENT);
+        }
         if mine.friends.len() >= MAX_FRIENDS {
             return no("フレンドは50人までです");
         }
@@ -383,6 +503,9 @@ pub async fn api_request(State(state): State<Arc<AppState>>, Json(req): Json<Req
         }
         if theirs.friends.len() >= MAX_FRIENDS || theirs.incoming.len() >= MAX_INCOMING {
             return no(NOT_SENT);
+        }
+        if !state.friend_limits.lock().unwrap().hit(me, "request", REQUESTS_PER_HOUR, 3_600_000, c.now) {
+            return no("申請が多すぎます。しばらくしてから送ってください");
         }
         let (mut mine, mut theirs) = (mine, theirs);
         mine.outgoing.push(Entry { user_id: other.clone(), at: c.now });
@@ -452,17 +575,50 @@ pub async fn api_remove(State(state): State<Arc<AppState>>, Json(req): Json<Req>
 }
 
 fn describe(c: &impl Store, list: &[Entry], at_key: &str) -> Result<Vec<Value>, Fail> {
-    list.iter().map(|e| Ok(json!({ "userId": e.user_id, "name": c.name_of(&e.user_id)?, at_key: e.at }))).collect()
+    list.iter()
+        .map(|e| {
+            let mut v = c.person(&e.user_id)?;
+            v[at_key] = json!(e.at);
+            Ok(v)
+        })
+        .collect()
+}
+
+/// フレンドのオンライン状態：in_match（対戦中）/ online / offline / hidden（相手が見せない設定）
+fn with_status(c: &impl Store, live: &Live, busy: &std::collections::HashSet<String>, mut list: Vec<Value>, now: i64) -> Result<Vec<Value>, Fail> {
+    for v in list.iter_mut() {
+        let id = v["userId"].as_str().unwrap_or("").to_string();
+        let status = if !c.load(&id)?.show_online {
+            "hidden"
+        } else if busy.contains(&id) {
+            "in_match"
+        } else if live.online(&id, now) {
+            "online"
+        } else {
+            "offline"
+        };
+        v["status"] = json!(status);
+    }
+    Ok(list)
 }
 
 pub async fn api_list(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    // 部屋の鍵は db の鍵より先に、別に取る（鍵の順番をそろえて、止まらないように）
+    let busy = crate::busy_users(&state);
     run_read(&state, &req, |c, me| {
         let r = c.load(me)?;
+        let now = (state.clock)();
+        let friends = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.touch(me, now);
+            with_status(c, &live, &busy, describe(c, &r.friends, "addedAt")?, now)?
+        };
         Ok(json!({
-            "friends": describe(c, &r.friends, "addedAt")?,
+            "friends": friends,
             "incoming": describe(c, &r.incoming, "requestedAt")?,
             "outgoing": describe(c, &r.outgoing, "requestedAt")?,
             "blocked": describe(c, &r.blocked, "blockedAt")?,
+            "settings": r.settings_json(),
         }))
     })
 }
@@ -506,5 +662,108 @@ pub async fn api_unblock(State(state): State<Arc<AppState>>, Json(req): Json<Req
         }
         c.save(me, &mine)?;
         Ok(json!({}))
+    })
+}
+
+/// 申請を受けるか・名前検索に出るかの設定。`settings` を省略すると今の設定を返すだけ
+pub async fn api_settings(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run(&state, &req, |c, me| {
+        let mut r = c.load(me)?;
+        if let Some(v) = &req.settings {
+            let Some(obj) = v.as_object() else { return no("設定が正しくありません") };
+            for (k, x) in obj {
+                let Some(b) = x.as_bool() else { return no("設定が正しくありません") };
+                match k.as_str() {
+                    "acceptRequests" => r.accept_requests = b,
+                    "searchable" => r.searchable = b,
+                    "acceptInvites" => r.accept_invites = b,
+                    "showOnline" => r.show_online = b,
+                    _ => return no("設定が正しくありません"),
+                }
+            }
+            c.save(me, &r)?;
+        }
+        Ok(json!({ "settings": r.settings_json() }))
+    })
+}
+
+/// フレンドを対戦に招く。サーバーが合言葉を決めて返す（招いた人と、承認した人にだけ渡す）。
+/// 招いた人は、その合言葉でふつうの部屋（/api/join）に入って待つ
+pub async fn api_invite(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let to = target(&req)?.to_string();
+        let mine = c.load(me)?;
+        // フレンドでない・招待を受けない相手は同じ文で断る（設定を明かさない）
+        if to == me || !has(&mine.friends, &to) || !c.load(&to)?.accept_invites {
+            return no("このフレンドは招待できません");
+        }
+        let now = (state.clock)();
+        if !state.friend_limits.lock().unwrap().hit(me, "invite", INVITES_PER_MINUTE, 60_000, now) {
+            return no("招待が多すぎます。少し待ってください");
+        }
+        let mut live = state.friend_live.lock().unwrap();
+        live.sweep(now);
+        live.touch(me, now);
+        // 同じ相手への古い招待は置きかえる
+        live.invites.retain(|i| !(i.from == me && i.to == to));
+        let inv = Invite {
+            id: crate::util::random_hex(9),
+            from: me.to_string(),
+            to,
+            passphrase: format!("f-{}{}", ranked::new_code(), ranked::new_code()).to_lowercase(),
+            at: now,
+        };
+        let out = json!({ "inviteId": inv.id, "passphrase": inv.passphrase, "expiresAt": now + INVITE_TTL_MS });
+        live.invites.push(inv);
+        Ok(out)
+    })
+}
+
+/// 自分に届いている招待（新しい順）。呼ぶとオンラインになる（画面はときどき読む）
+pub async fn api_invites(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let now = (state.clock)();
+        let mine = c.load(me)?;
+        let pending: Vec<Invite> = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.sweep(now);
+            live.touch(me, now);
+            live.invites.iter().filter(|i| i.to == me).cloned().collect()
+        };
+        let mut out = Vec::new();
+        // フレンドでなくなった（解除・ブロック）相手からの招待は出さない
+        for i in pending.iter().rev().filter(|i| has(&mine.friends, &i.from)) {
+            let mut v = c.person(&i.from)?;
+            v["inviteId"] = json!(i.id);
+            v["at"] = json!(i.at);
+            v["expiresAt"] = json!(i.at + INVITE_TTL_MS);
+            out.push(v);
+        }
+        // 届いているフレンド申請の数（メニューのバッジ用。招待と一緒にときどき読む）
+        Ok(json!({ "invites": out, "incomingRequests": mine.incoming.len() }))
+    })
+}
+
+/// 招待に返事する。承認すると合言葉を返す（その合言葉で /api/join に入る）
+pub async fn api_invite_respond(State(state): State<Arc<AppState>>, Json(req): Json<Req>) -> impl IntoResponse {
+    run_read(&state, &req, |c, me| {
+        let Some(id) = req.invite_id.as_deref().filter(|s| !s.is_empty()) else { return no("招待を指定してください") };
+        let Some(accept) = req.accept else { return no("参加するか断るかを指定してください") };
+        let now = (state.clock)();
+        let inv = {
+            let mut live = state.friend_live.lock().unwrap();
+            live.sweep(now);
+            let Some(pos) = live.invites.iter().position(|i| i.id == id && i.to == me) else {
+                return no("その招待はもうありません");
+            };
+            live.invites.remove(pos)
+        };
+        if !accept {
+            return Ok(json!({ "state": "declined" }));
+        }
+        if !has(&c.load(me)?.friends, &inv.from) {
+            return no("その招待はもうありません");
+        }
+        Ok(json!({ "state": "accepted", "passphrase": inv.passphrase }))
     })
 }

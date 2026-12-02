@@ -452,7 +452,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                     {playMode === 'cpu' && (
                       <>
                         <div className={styles.chipLabel}>CPUの強さ</div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
                           {(['easy', 'normal', 'hard'] as CpuLevel[]).map((lv) => (
                             <GameButton
                               key={lv}
@@ -533,7 +533,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                     {data?.stages && (
                       <>
                         <div className={styles.chipLabel}>戦場ステージ</div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
                           <GameButton
                             size="sm"
                             variant={selectedStageId === 'random' ? 'selected-royal' : 'normal-stone'}

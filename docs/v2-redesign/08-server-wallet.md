@@ -56,5 +56,11 @@
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）
 - ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。**`includePriced`・`world` はまだ見ない（今の shop.json では結果は同じ）**。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
-- **端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版**（サーバーに保存していないときのもの。`gacha.json` に合わせていない）
-- ショップの値段を画面と完全に同じにすること
+- ~~端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版~~ → 直した：`web/src/engine/gachaRules.ts` が `data/gacha.json` を読み、サーバーの `gacha.rs`（`roll_many` / `pick_item`）と同じ手順で引く（値段・レアリティの重み・天井・10連の保証・重複のポイントはレアリティごと）。前は、レアリティを見ずに景品から等確率で選び、重複は一律25ポイントだった。`gacha.json` の項目がおかしいときは、その項目だけサーバーと同じ既定値。景品が空なら引かない（コインも減らさない）。テスト：`web/tests/gacha_rules.test.mjs`（CI の web.yml にも足した）
+- ~~ガチャ画面の提供割合が `gacha.json` と違っていた~~（「レジェンド3%・エピック12%・レア35%・コモン50%」と出ていたが、実際の設定は 0.5・3.5・11・25・60） → `gacha.json` から出すようにした。値段・天井の回数・10連の保証の札も `gacha.json` から
+- ~~ショップの値段を画面と完全に同じにすること~~ → 直した：画面とサーバーが同じ決まりで値段を決める（`web/src/engine/gachaRules.ts` の `shopPrice` と `rust/server/src/lib.rs` の `api_economy_buy`）
+  - コイン：`shop.json` の `price`（`null` は売り物でない。書いていなければ300）
+  - **ポイント：`gacha.json` の `exchangeCost`（レアリティごと。コモン20〜レジェンド800）で、ガチャの景品（ランク報酬以外の全品）を交換**。`docs/accounts.md` の「交換」と、旧 Node 版（`server/accounts/economy.js` の `exchange`）と同じ。前は、画面が一律150pt、サーバーが「値段の半分（最低50）」で食い違っていて、値段のない品（ガチャ限定）はポイントでも交換できなかった
+  - 端末のお財布でも、画面から渡された値段を使わず、同じ決まりで決め直す
+  - `gacha.json` の `exchangeCost` が欠けている・1未満のときは、サーバーは起動を止める（ほかの項目と同じ）
+  - テスト：`web/tests/gacha_rules.test.mjs`、`rust/server/src/lib.rs` の `points_exchange_uses_exchange_cost_by_rarity`

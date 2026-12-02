@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { getSkinPreviewImage } from '../engine/skinUtils';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
+import { parseGachaRules, shopPrice } from '../engine/gachaRules';
 import styles from './ShopScreen.module.css';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 
@@ -46,6 +47,7 @@ export function ShopScreen() {
   const [affordableOnly, setAffordableOnly] = useState(false);
   const [sortBy, setSortBy] = useState<ShopSortMode>('default');
 
+  const rules = useMemo(() => parseGachaRules(data?.gacha), [data]);
   const items = useMemo(() => {
     const raw = data?.shop;
     const list = Array.isArray(raw)
@@ -61,14 +63,13 @@ export function ShopScreen() {
       if (query.trim() && !String(it.name || '').toLowerCase().includes(query.trim().toLowerCase())) {
         return false;
       }
-      const price = usePoints ? (it.pointCost ?? 150) : (it.price ?? 300);
-      if (affordableOnly && (it.price === null || (usePoints ? points < price : coins < price))) return false;
+      const price = shopPrice(it, rules, usePoints);
+      if (affordableOnly && (price === null || (usePoints ? points < price : coins < price))) return false;
       return true;
     });
     if (sortBy === 'default') return filtered;
     const itemPrice = (it: (typeof list)[number], fallback: number): number => {
-      if (it.price === null) return fallback;
-      return usePoints ? (it.pointCost ?? 150) : (it.price ?? 300);
+      return shopPrice(it, rules, usePoints) ?? fallback;
     };
     return [...filtered].sort((a, b) => {
       if (sortBy === 'priceAsc') return itemPrice(a, Number.MAX_SAFE_INTEGER) - itemPrice(b, Number.MAX_SAFE_INTEGER);
@@ -77,7 +78,7 @@ export function ShopScreen() {
       const rb = RARITY_META[String(b.rarity || 'common').toLowerCase()]?.rank ?? 0;
       return rb - ra;
     });
-  }, [data, category, query, affordableOnly, usePoints, coins, points, sortBy]);
+  }, [data, rules, category, query, affordableOnly, usePoints, coins, points, sortBy]);
 
   return (
     <section className={styles.page} aria-label="王国ショップ">
@@ -185,10 +186,10 @@ export function ShopScreen() {
         ) : (
           items.map((item) => {
             const owned = ownedSkins.includes(item.id);
-            const price = usePoints ? (item.pointCost ?? 150) : (item.price ?? 300);
-            // price が null の品は売り物でない（以前は 300 で買えてしまった）
-            const notForSale = item.price === null;
-            const canBuy = !owned && !notForSale && (usePoints ? points >= price : coins >= price);
+            // 値段はサーバーと同じ決まり（gachaRules.ts の shopPrice）。null は買えない
+            const price = shopPrice(item, rules, usePoints);
+            const notForSale = price === null;
+            const canBuy = !owned && price !== null && (usePoints ? points >= price : coins >= price);
             const slot = String(item.slot || item.category || item.id);
             const previewImg = iconFrameImage(item.id) ?? getSkinPreviewImage(slot);
             const filterCss = item.filters?.blue;
@@ -257,14 +258,14 @@ export function ShopScreen() {
                   fullWidth
                   variant={owned ? 'normal-stone' : canBuy ? 'primary-gold' : 'normal-stone'}
                   disabled={!canBuy}
-                  onClick={() => buyShopItem(item.id, price, usePoints)}
+                  onClick={() => price !== null && buyShopItem(item.id, price, usePoints)}
                 >
                   {owned
                     ? '所持済み'
                     : notForSale
                       ? item.rankReward
                         ? 'ランク報酬'
-                        : 'ガチャで入手'
+                        : 'ガチャ・交換で入手'
                       : usePoints
                         ? `交換 ${price}pt`
                         : `買う ${price}`}

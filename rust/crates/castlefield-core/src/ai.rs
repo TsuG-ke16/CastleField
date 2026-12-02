@@ -21,7 +21,12 @@ impl CpuStrategy {
 
 pub fn run_cpu_turn(game: &mut Game, pid: &str, strategy: CpuStrategy, rng: &mut Mulberry32) {
     if game.phase() == "defend" {
-        let _ = game.pass_defense();
+        // 防御を選ぶのが自分（この CPU）のときだけ受ける。相手（人）が防御を選んでいるときは待つ
+        // （前は人の防御まで CPU が代わりに「防御しない」にしていた）
+        let defender = game.get_state(None).defense.map(|d| d.defender_id);
+        if defender.as_deref() == Some(pid) {
+            let _ = game.pass_defense();
+        }
         return;
     }
     if game.phase() != "main" || game.current_player_id() != pid {
@@ -58,8 +63,16 @@ pub fn run_cpu_turn(game: &mut Game, pid: &str, strategy: CpuStrategy, rng: &mut
             let target = pick_best_target(&state, pid, def.kind.as_str(), &targets, rng);
             let mut score = match (strategy, def.kind.as_str()) {
                 (CpuStrategy::Defensive, "defense") => 90,
-                (CpuStrategy::Defensive, "spell") if def.effect.as_deref() == Some("healOwnCastle") => 85,
-                (CpuStrategy::Rush, "spell") if def.effect.as_deref() == Some("damageEnemyCastle") => 95,
+                (CpuStrategy::Defensive, "spell")
+                    if def.effect.as_deref() == Some("healOwnCastle") =>
+                {
+                    85
+                }
+                (CpuStrategy::Rush, "spell")
+                    if def.effect.as_deref() == Some("damageEnemyCastle") =>
+                {
+                    95
+                }
                 (CpuStrategy::Rush, "soldier") => 80,
                 (CpuStrategy::Smart, "weapon") => 95,
                 (CpuStrategy::Smart, "spell") => 88,
@@ -98,7 +111,8 @@ pub fn run_cpu_turn(game: &mut Game, pid: &str, strategy: CpuStrategy, rng: &mut
             if let Some(me) = st.players.get(pid) {
                 if let Some(hand) = &me.hand {
                     let need = hand.len().saturating_sub(me.max_hand);
-                    let disc: Vec<String> = hand.iter().take(need).map(|c| c.card_id.clone()).collect();
+                    let disc: Vec<String> =
+                        hand.iter().take(need).map(|c| c.card_id.clone()).collect();
                     let _ = game.discard(&disc);
                 }
             }
