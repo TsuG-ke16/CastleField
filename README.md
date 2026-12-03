@@ -20,13 +20,13 @@ GitHub から ZIP を落として上書きする代わりに、**ダブルクリ
 
 | ファイル（ダブルクリック） | 何をするか |
 |---|---|
-| `setup.bat` | 初回だけ。WSL に必要なツール（git・Rust・WASM ターゲット・Node 22）を入れ、設定ファイルを作り、初回ビルドまで行う |
-| `update.bat` | 最新版を取得して、**変わった分だけ**再ビルドする。サーバーは止めも起動もしない |
-| `start.bat` | サーバーを起動（ポート 8787）し、`/healthz` で正常起動を確認する。ログを表示したまま開いておく |
-| `stop.bat` | サーバーを止める |
-| `update-and-start.bat` | 更新 → **成功したときだけ**サーバーを入れ替えて起動。ビルドが失敗したら、動いているサーバーには触らない。ビルドは成功したのに新しい版が起動しなかったときは、**更新前のサーバーと画面に自動で戻して**起動し直す（終了コードは失敗のまま） |
-| `status.bat` | いまの状態を一覧する（起動中か・`/healthz`・ブランチとコミット・上流との差・未コミット・DB の大きさ・バックアップ・Cloudflare の確認）。読むだけで何も変更しない |
-| `restore.bat` | 自動バックアップからデータベースを戻す。バックアップを番号で選ぶ。サーバーが止まっているときだけ使え、**戻す前にいまのデータを `pre-restore-*.redb` として必ず控える**（自動では消えない） |
+| `start.bat` | **普段使う**：サーバーを起動（ポート 8787）し、`/healthz` で正常起動を確認する。ログを表示したまま開いておく |
+| `stop.bat` | **普段使う**：サーバーを止める |
+| `scripts/windows/setup.bat` | 初回だけ。WSL に必要なツール（git・Rust・WASM ターゲット・Node 22）を入れ、設定ファイルを作り、初回ビルドまで行う |
+| `scripts/windows/update.bat` | 最新版を取得して、**変わった分だけ**再ビルドする。サーバーは止めも起動もしない |
+| `scripts/windows/update-and-start.bat` | 更新 → **成功したときだけ**サーバーを入れ替えて起動。ビルドが失敗したら、動いているサーバーには触らない。ビルドは成功したのに新しい版が起動しなかったときは、**更新前のサーバーと画面に自動で戻して**起動し直す（終了コードは失敗のまま） |
+| `scripts/windows/status.bat` | いまの状態を一覧する（起動中か・`/healthz`・ブランチとコミット・上流との差・未コミット・DB の大きさ・バックアップ・Cloudflare の確認）。読むだけで何も変更しない |
+| `scripts/windows/restore.bat` | 自動バックアップからデータベースを戻す。バックアップを番号で選ぶ。サーバーが止まっているときだけ使え、**戻す前にいまのデータを `pre-restore-*.redb` として必ず控える**（自動では消えない） |
 
 ### はじめて使う（ZIP から移行する）
 
@@ -35,8 +35,8 @@ GitHub から ZIP を落として上書きする代わりに、**ダブルクリ
    ```sh
    cd ~ && git clone https://github.com/TsuG-ke16/CastleField.git
    ```
-   Windows のエクスプローラーでは `\\wsl.localhost\Ubuntu\home\<ユーザー名>\CastleField` で開けます。この中の `setup.bat` をダブルクリックします。
-3. （ZIP 版のデータを引き継ぐ場合）旧フォルダの `data-store/castlefield.redb` が clone 先の `data-store/` にあれば、`setup.bat` が WSL 側へ**コピー**します（元は消しません）。
+   Windows のエクスプローラーでは `\\wsl.localhost\Ubuntu\home\<ユーザー名>\CastleField` で開けます。この中の `scripts\windows\setup.bat` をダブルクリックします。
+3. （ZIP 版のデータを引き継ぐ場合）旧フォルダの `data-store/castlefield.redb` が clone 先の `data-store/` にあれば、`scripts\windows\setup.bat` が WSL 側へ**コピー**します（元は消しません）。
 
 ### 更新するブランチを指定する
 
