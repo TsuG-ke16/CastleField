@@ -1,0 +1,171 @@
+name: Build & Publish Latest Release
+
+# main へのマージ時（または手動実行時）に、手元ビルド不要でそのまま起動できる
+# Linux (WSL2) / Windows 用の実行ファイル＋ビルド済み画面を GitHub Releases (latest) へ自動公開する。
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-web-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build castlefield-wasm (release)
+        run: |
+          cargo build --manifest-path rust/Cargo.toml -p castlefield-wasm --target wasm32-unknown-unknown --release
+          mkdir -p web/public/wasm
+          cp rust/target/wasm32-unknown-unknown/release/castlefield_wasm.wasm web/public/wasm/castlefield_wasm.wasm
+
+      - name: Build web frontend (Vite PWA)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload built web/dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  build-server:
+    needs: build-web-and-wasm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            bin_name: castlefield-server
+          - os: windows-latest
+            target_name: windows-x86_64
+            bin_name: castlefield-server.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+
+      - name: Build castlefield-server (release)
+        run: cargo build --manifest-path rust/server/Cargo.toml --release --locked
+
+      - name: Download built web/dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Package Linux/WSL release archive
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="release-stage/castlefield"
+          mkdir -p "$STAGE/web"
+          cp rust/server/target/release/castlefield-server "$STAGE/"
+          chmod +x "$STAGE/castlefield-server"
+          cp -a web/dist "$STAGE/web/dist"
+          cp -a data "$STAGE/data"
+          mkdir -p "$STAGE/assets"
+          rsync -a --exclude='review/' --exclude='raw/' --exclude='blender/' --exclude='models/diorama/' assets/ "$STAGE/assets/"
+          cat > "$STAGE/run-castlefield.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          export CF_ROOT="$DIR"
+          export CF_DATA_DIR="$DIR/data"
+          export CF_REDB_PATH="${CF_REDB_PATH:-$HOME/castlefield-data/castlefield.redb}"
+          mkdir -p "$(dirname "$CF_REDB_PATH")"
+          exec "$DIR/castlefield-server"
+          EOF
+          chmod +x "$STAGE/run-castlefield.sh"
+          tar -C release-stage -czf "castlefield-${{ matrix.target_name }}.tar.gz" castlefield
+
+      - name: Package Windows release archive
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $stage = "release-stage\castlefield"
+          New-Item -ItemType Directory -Force -Path "$stage\web" | Out-Null
+          Copy-Item "rust\server\target\release\castlefield-server.exe" "$stage\"
+          Copy-Item -Recurse "web\dist" "$stage\web\dist"
+          Copy-Item -Recurse "data" "$stage\data"
+          Copy-Item -Recurse "assets" "$stage\assets"
+          foreach ($drop in @("review", "raw", "blender", "models\diorama")) {
+            $p = Join-Path "$stage\assets" $drop
+            if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+          }
+          @'
+          @echo off
+          setlocal
+          set "DIR=%~dp0"
+          set "CF_ROOT=%DIR%"
+          set "CF_DATA_DIR=%DIR%data"
+          if "%CF_REDB_PATH%"=="" set "CF_REDB_PATH=%USERPROFILE%\castlefield-data\castlefield.redb"
+          if not exist "%USERPROFILE%\castlefield-data" mkdir "%USERPROFILE%\castlefield-data"
+          "%DIR%castlefield-server.exe"
+          pause
+          '@ | Set-Content -Path "$stage\run-castlefield.bat" -Encoding ASCII
+          Compress-Archive -Path "$stage" -DestinationPath "castlefield-${{ matrix.target_name }}.zip" -Force
+
+      - name: Upload packaged release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target_name }}
+          path: castlefield-${{ matrix.target_name }}.*
+          retention-days: 1
+
+  publish-release:
+    needs: build-server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+          path: dist-release
+
+      - name: Generate checksums and publish rolling 'latest' release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist-release
+          sha256sum castlefield-* > SHA256SUMS.txt
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          NOTES="自動ビルド最新版（\`${SHORT_SHA}\`: ${COMMIT_MSG}）
+
+          ### 使い方（手元ビルド不要）
+          - **Windows**: \`castlefield-windows-x86_64.zip\` を展開して \`run-castlefield.bat\` をダブルクリック（DB は \`%USERPROFILE%\\castlefield-data\\castlefield.redb\` に自動保存されるため、上書き更新してもデータは消えません）
+          - **Linux / WSL2**: \`tar -xzf castlefield-linux-x86_64.tar.gz\` して \`./castlefield/run-castlefield.sh\` を実行（DB は \`~/castlefield-data/castlefield.redb\` に保存）"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest castlefield-* SHA256SUMS.txt --clobber
+            gh release edit latest --target main --title "CastleField Latest (${SHORT_SHA})" --notes "$NOTES"
+          else
+            gh release create latest castlefield-* SHA256SUMS.txt --target main --title "CastleField Latest (${SHORT_SHA})" --notes "$NOTES"
+          fi
