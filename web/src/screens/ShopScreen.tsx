@@ -6,6 +6,7 @@ import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { parseGachaRules, shopPrice } from '../engine/gachaRules';
 import styles from './ShopScreen.module.css';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
+import { Card3DModal } from '../scene3d/Card3DModal';
 
 const CATEGORIES = [
   { id: 'all', label: 'すべて' },
@@ -46,6 +47,15 @@ export function ShopScreen() {
   const [query, setQuery] = useState('');
   const [affordableOnly, setAffordableOnly] = useState(false);
   const [sortBy, setSortBy] = useState<ShopSortMode>('default');
+  const [previewBackSkin, setPreviewBackSkin] = useState<{ id: string; name: string } | null>(null);
+
+  const sampleCardEntry = useMemo(() => {
+    const cards = data?.cards || {};
+    if (cards.knight) return { key: 'knight', card: cards.knight };
+    if (cards.infantry) return { key: 'infantry', card: cards.infantry };
+    const first = Object.entries(cards)[0];
+    return first ? { key: first[0], card: first[1] } : null;
+  }, [data]);
 
   const rules = useMemo(() => parseGachaRules(data?.gacha), [data]);
   const items = useMemo(() => {
@@ -241,6 +251,16 @@ export function ShopScreen() {
                   {item.desc || item.description}
                 </div>
               )}
+              {equipKind === 'back' && sampleCardEntry && (
+                <GameButton
+                  size="sm"
+                  fullWidth
+                  variant="normal-stone"
+                  onClick={() => setPreviewBackSkin({ id: item.id, name: item.name })}
+                >
+                  3D試着
+                </GameButton>
+              )}
               {owned && equipKind ? (
                 <GameButton
                   size="sm"
@@ -275,6 +295,16 @@ export function ShopScreen() {
           );
         }))}
       </div>
+      {previewBackSkin && sampleCardEntry && (
+        <Card3DModal
+          typeKey={sampleCardEntry.key}
+          card={sampleCardEntry.card}
+          initialFlipped
+          backSkinIdOverride={previewBackSkin.id}
+          titleOverride={`${previewBackSkin.name}（3D試着）`}
+          onClose={() => setPreviewBackSkin(null)}
+        />
+      )}
     </section>
   );
 }
