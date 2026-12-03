@@ -121,6 +121,17 @@
   animation: cfDefendPulse 0.95s ease-in-out infinite;
 }
 
+@keyframes cfDiceBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 .diceBanner {
   position: absolute;
   top: 50px;
@@ -129,20 +140,24 @@
   z-index: 36;
   padding: 5px 14px;
   border-radius: 999px;
-  background: rgba(34, 49, 98, 0.94);
+  background: linear-gradient(180deg, rgba(46, 68, 134, 0.96) 0%, rgba(24, 36, 76, 0.96) 100%);
   color: #ffe37a;
   border: 2.5px solid #ffe37a;
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 224, 0.35), 0 5px 16px rgba(0, 0, 0, 0.38);
   font-size: 13px;
   font-weight: 900;
   white-space: nowrap;
   pointer-events: none;
+  animation: cfDiceBannerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .defendAlert {
     animation: none;
     box-shadow: inset 0 0 0 4px #de4f46;
+  }
+  .diceBanner {
+    animation: none;
   }
 }
 
@@ -199,7 +214,7 @@
   height: 100%;
   background: linear-gradient(180deg, #7be687 0%, #4da3e8 100%);
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55);
-  transition: width 240ms ease;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes cfLowHpPulse {
@@ -215,7 +230,7 @@
   height: 100%;
   background: linear-gradient(180deg, #ffab5e 0%, #de4f46 100%);
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
-  transition: width 240ms ease;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .hpBarLow {
@@ -224,6 +239,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hpBarFillMe,
+  .hpBarFillOpp {
+    transition: none;
+  }
   .hpBarLow,
   .turnMe,
   .damagePop {
@@ -247,13 +266,14 @@
 }
 
 .toastBanner {
-  background: rgba(74, 46, 26, 0.92);
-  color: #ffe37a;
+  background: linear-gradient(180deg, rgba(96, 60, 32, 0.95) 0%, rgba(62, 38, 20, 0.96) 100%);
+  color: #ffe89a;
   font-size: 11px;
   font-weight: 900;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  border: 1.5px solid #c9955a;
+  border: 1.5px solid #d9a864;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.25), 0 2px 6px rgba(24, 14, 6, 0.3);
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
