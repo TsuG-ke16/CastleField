@@ -145,51 +145,45 @@ jobs:
           echo " DB  : $CF_REDB_PATH"
           echo " LOG : $LOG_FILE"
           echo "================================================"
-          if command -v curl >/dev/null 2>&1; then
+          if [ "${CF_NO_AUTO_UPDATE:-0}" != "1" ] && [ "${CF_UPDATED:-0}" != "1" ] && command -v curl >/dev/null 2>&1; then
             LATEST_TITLE="$(curl -fsSL --max-time 4 https://api.github.com/repos/TsuG-ke16/CastleField/releases/tags/latest 2>/dev/null | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
             if [ -n "$LATEST_TITLE" ]; then
               if printf '%s' "$LATEST_TITLE" | grep -q "$CUR_VER"; then
                 echo "[UPDATE] 最新版です ($LATEST_TITLE)"
               else
-                echo "[UPDATE] 新しいバージョンがあります: $LATEST_TITLE (現在: $CUR_VER)"
-                echo "[UPDATE] https://github.com/TsuG-ke16/CastleField/releases/tag/latest"
-                if [ -t 0 ]; then
-                  read -r -p "[UPDATE] 今すぐ自動更新しますか？ [y/N]: " ANS || ANS=""
-                  if [ "$ANS" = "y" ] || [ "$ANS" = "Y" ]; then
-                    TMP_UPD="$(mktemp -d)"
-                    trap 'rm -rf "$TMP_UPD"' EXIT
-                    echo "[UPDATE] 最新版をダウンロード中..."
-                    if curl -fL --retry 2 -o "$TMP_UPD/castlefield-linux-x86_64.tar.gz" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/castlefield-linux-x86_64.tar.gz" \
-                      && curl -fsSL -o "$TMP_UPD/SHA256SUMS.txt" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/SHA256SUMS.txt"; then
-                      if command -v sha256sum >/dev/null 2>&1; then
-                        (cd "$TMP_UPD" && grep 'castlefield-linux-x86_64.tar.gz' SHA256SUMS.txt | sha256sum -c -)
-                      fi
-                      tar -xzf "$TMP_UPD/castlefield-linux-x86_64.tar.gz" -C "$TMP_UPD"
-                      if [ -d "$TMP_UPD/castlefield" ]; then
-                        rm -rf "$DIR/web/dist"
-                        mkdir -p "$DIR/web"
-                        cp -a "$TMP_UPD/castlefield/castlefield-server" "$DIR/"
-                        chmod +x "$DIR/castlefield-server"
-                        cp -a "$TMP_UPD/castlefield/web/dist" "$DIR/web/dist"
-                        cp -a "$TMP_UPD/castlefield/data" "$DIR/"
-                        cp -a "$TMP_UPD/castlefield/assets" "$DIR/"
-                        cp -a "$TMP_UPD/castlefield/version.txt" "$DIR/"
-                        cp -a "$TMP_UPD/castlefield/run-castlefield.sh" "$DIR/"
-                        chmod +x "$DIR/run-castlefield.sh"
-                        NEW_VER="$(cat "$DIR/version.txt" 2>/dev/null || echo unknown)"
-                        echo "--- $(date '+%Y-%m-%d %H:%M:%S') auto-update ($CUR_VER -> $NEW_VER) ---" >> "$LOG_FILE"
-                        echo "[UPDATE] 更新完了 ($CUR_VER -> $NEW_VER)。最新版で起動します..."
-                        rm -rf "$TMP_UPD"
-                        trap - EXIT
-                        exec "$DIR/run-castlefield.sh"
-                      fi
-                    else
-                      echo "[UPDATE] ダウンロードに失敗したため、現在のバージョンで起動します。"
-                    fi
+                echo "[UPDATE] 新しいバージョンを検出: $LATEST_TITLE (現在: $CUR_VER) → 自動更新を開始します..."
+                TMP_UPD="$(mktemp -d)"
+                trap 'rm -rf "$TMP_UPD"' EXIT
+                if curl -fL --retry 2 -o "$TMP_UPD/castlefield-linux-x86_64.tar.gz" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/castlefield-linux-x86_64.tar.gz" \
+                  && curl -fsSL -o "$TMP_UPD/SHA256SUMS.txt" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/SHA256SUMS.txt"; then
+                  if command -v sha256sum >/dev/null 2>&1; then
+                    (cd "$TMP_UPD" && grep 'castlefield-linux-x86_64.tar.gz' SHA256SUMS.txt | sha256sum -c -)
+                  fi
+                  tar -xzf "$TMP_UPD/castlefield-linux-x86_64.tar.gz" -C "$TMP_UPD"
+                  if [ -d "$TMP_UPD/castlefield" ]; then
+                    rm -rf "$DIR/web/dist"
+                    mkdir -p "$DIR/web"
+                    cp -a "$TMP_UPD/castlefield/castlefield-server" "$DIR/"
+                    chmod +x "$DIR/castlefield-server"
+                    cp -a "$TMP_UPD/castlefield/web/dist" "$DIR/web/dist"
+                    cp -a "$TMP_UPD/castlefield/data" "$DIR/"
+                    cp -a "$TMP_UPD/castlefield/assets" "$DIR/"
+                    cp -a "$TMP_UPD/castlefield/version.txt" "$DIR/"
+                    cp -a "$TMP_UPD/castlefield/run-castlefield.sh" "$DIR/"
+                    chmod +x "$DIR/run-castlefield.sh"
+                    NEW_VER="$(cat "$DIR/version.txt" 2>/dev/null || echo unknown)"
+                    echo "--- $(date '+%Y-%m-%d %H:%M:%S') auto-update ($CUR_VER -> $NEW_VER) ---" >> "$LOG_FILE"
+                    echo "[UPDATE] 更新完了 ($CUR_VER -> $NEW_VER)。最新版で起動します..."
                     rm -rf "$TMP_UPD"
                     trap - EXIT
+                    export CF_UPDATED=1
+                    exec "$DIR/run-castlefield.sh"
                   fi
+                else
+                  echo "[UPDATE] ダウンロードに失敗したため、現在のバージョンで起動します。"
                 fi
+                rm -rf "$TMP_UPD"
+                trap - EXIT
               fi
             else
               echo "[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）"
@@ -230,6 +224,8 @@ jobs:
             [string]$LogFile = ""
           )
           $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $AppDir = $AppDir.TrimEnd('\', '/')
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           $repo = "TsuG-ke16/CastleField"
           $apiUrl = "https://api.github.com/repos/$repo/releases/tags/latest"
@@ -468,8 +464,13 @@ jobs:
               Write-Host ("[UPDATE] 更新完了! (" + $CurrentVersion + " -> " + $newVer + " / ダウンロード合計: " + $dlMb + " MB / " + $detail + ")")
               exit 0
             } catch {
-              Write-Host ("[UPDATE] 自動更新に失敗しました: " + $_.Exception.Message)
+              $msg = $_.Exception.Message
+              Write-Host ("[UPDATE] 自動更新に失敗しました: " + $msg)
               Write-Host "[UPDATE] 現在のバージョンのまま起動を続けます。"
+              if ($LogFile) {
+                $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+                Add-Content -Path $LogFile -Value ("--- $stamp auto-update FAILED ($CurrentVersion): $msg ---") -Encoding UTF8 -ErrorAction SilentlyContinue
+              }
               exit 1
             } finally {
               if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
@@ -497,16 +498,17 @@ jobs:
           echo  LOG : %CF_LOG%
           echo ================================================
 
+          if "%CF_NO_AUTO_UPDATE%"=="1" goto start_server
+          if "%CF_UPDATED%"=="1" goto start_server
           if not exist "%DIR%update-castlefield.ps1" goto start_server
           powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%update-castlefield.ps1" -CheckOnly -CurrentVersion "%CUR_VER%"
           if not errorlevel 10 goto start_server
-          set "ANS="
-          set /p "ANS=[UPDATE] 今すぐ自動更新しますか？ (y=更新 / Enter=そのまま起動): "
-          if /i not "%ANS%"=="y" goto start_server
-          powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%update-castlefield.ps1" -Apply -AppDir "%DIR%" -CurrentVersion "%CUR_VER%" -LogFile "%CF_LOG%"
+          echo [UPDATE] 新しいバージョンへ自動更新します...
+          powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%update-castlefield.ps1" -Apply -CurrentVersion "%CUR_VER%" -LogFile "%CF_LOG%"
           if errorlevel 1 goto start_server
           echo [UPDATE] 最新版で再起動します...
           endlocal
+          set "CF_UPDATED=1"
           cmd /c "%~dp0run-castlefield.bat"
           exit /b %ERRORLEVEL%
 
