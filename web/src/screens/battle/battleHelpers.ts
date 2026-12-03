@@ -26,21 +26,24 @@ export function describeUpgrade(u: { description?: string; effect?: string; amou
 }
 
 export function summarizeEvent(ev: GameEvent): string | null {
+  const actor = ev.playerId === 'p1' ? 'P1' : 'P2';
   switch (ev.type) {
     case 'turnStarted':
-      return `ターン${ev.turn}: ${ev.playerId === 'p1' ? 'P1' : 'P2'} の行動開始`;
+      return `ターン${ev.turn}: ${actor} の行動開始`;
     case 'soldierDeployed':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が兵士を配置 (⚔${ev.attack} ❤${ev.hp})`;
+      return `${actor} が兵士を配置 (⚔${ev.attack} ❤${ev.hp})`;
+    case 'soldiersClashed':
+      return '⚔ 兵士同士が激突！';
     case 'spellCast':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が魔法発動`;
+      return `${actor} が魔法を発動`;
     case 'castleDamaged':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} の城に ${ev.amount} ダメージ`;
+      return `${actor} の城に ${ev.amount} ダメージ`;
     case 'castleHealed':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} の城が ${ev.amount} 回復`;
+      return `${actor} の城が ${ev.amount} 回復`;
     case 'monsterAppeared':
       return `野生の魔物が出現！(❤${ev.hp})`;
     case 'monsterDefeated':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が魔物を撃破 (+報酬)`;
+      return `${actor} が魔物を撃破 (${ev.reward ? `+${ev.reward}コイン` : '+報酬'})`;
     case 'cardsFused':
       return `カード合成成功！上位カードへ進化`;
     case 'spellReflected':
