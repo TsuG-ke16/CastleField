@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { computePlayerProgression, countClaimableMissions, useAppStore } from '../../stores/useAppStore';
 import { FramedAvatar } from '../ui/FramedAvatar';
 import type { AppTab } from '../../engine/types';
@@ -22,6 +24,23 @@ export function TopBar({
 }) {
   const { coins, setTab, playerName, avatarCardType, stats, selectedIconFrame } = useAppStore();
   const prog = computePlayerProgression(stats);
+  const xpPct = Math.min(100, Math.round((prog.currentLevelXp / Math.max(1, prog.nextLevelXp)) * 100));
+
+  const prevCoinsRef = useRef(coins);
+  const [coinDelta, setCoinDelta] = useState<{ id: number; diff: number } | null>(null);
+  const deltaSeqRef = useRef(0);
+
+  useEffect(() => {
+    const diff = coins - prevCoinsRef.current;
+    prevCoinsRef.current = coins;
+    if (diff === 0) return;
+    const id = ++deltaSeqRef.current;
+    setCoinDelta({ id, diff });
+    const timer = window.setTimeout(() => {
+      setCoinDelta((cur) => (cur?.id === id ? null : cur));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [coins]);
 
   return (
     <header className={styles.topBar}>
@@ -38,19 +57,43 @@ export function TopBar({
         <div className={styles.playerMeta}>
           <span className={styles.playerName}>{playerName}</span>
           <span className={styles.playerRank}>Lv.{prog.level} {prog.title}</span>
+          <span className={styles.xpMiniTrack} aria-hidden="true">
+            <span className={styles.xpMiniFill} style={{ width: `${xpPct}%` }} />
+          </span>
         </div>
       </button>
 
       <div className={styles.rightGroup}>
-        <button
-          type="button"
-          className={`${styles.coinChip} tabular`}
-          onClick={() => setTab('shop')}
-          aria-label="所持コイン・ショップへ"
-        >
-          <PaintedIcon name="coin" size={18} />
-          <span>{coins.toLocaleString()}</span>
-        </button>
+        <div className={styles.coinWrap}>
+          <motion.button
+            key={coinDelta?.id ?? 0}
+            type="button"
+            className={`${styles.coinChip} tabular`}
+            initial={coinDelta ? { scale: 1.12 } : false}
+            animate={{ scale: 1 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+            onClick={() => setTab('shop')}
+            aria-label="所持コイン・ショップへ"
+          >
+            <PaintedIcon name="coin" size={18} />
+            <span>{coins.toLocaleString()}</span>
+          </motion.button>
+          <AnimatePresence>
+            {coinDelta && (
+              <motion.span
+                key={coinDelta.id}
+                aria-hidden="true"
+                className={`${styles.coinDelta} ${coinDelta.diff > 0 ? styles.coinDeltaPos : styles.coinDeltaNeg} tabular`}
+                initial={{ opacity: 0, y: -4, scale: 0.85 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                transition={{ duration: 0.22, ease: 'easeOut' }}
+              >
+                {coinDelta.diff > 0 ? `+${coinDelta.diff.toLocaleString()}` : coinDelta.diff.toLocaleString()}
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </div>
         <RoundButton tone="stone" onClick={onOpenNotice} aria-label="お知らせ">
           <PaintedIcon name="bell" size={22} />
         </RoundButton>
