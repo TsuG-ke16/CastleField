@@ -2,7 +2,7 @@ name: Rust Core, WASM & Server CI
 
 on:
   push:
-    branches: [ main, "feature/**" ]
+    branches: [ main, "feature/**", "fix/**" ]
   pull_request:
 
 jobs:
@@ -21,10 +21,12 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Check formatting and lints
+      - name: Check formatting and lints (workspace + server)
         run: |
           cargo fmt --manifest-path rust/Cargo.toml --all -- --check
           cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo fmt --manifest-path rust/server/Cargo.toml --all -- --check
+          cargo clippy --manifest-path rust/server/Cargo.toml --all-targets -- -D warnings
 
       - name: Run castlefield-core native tests
         run: cargo test --manifest-path rust/Cargo.toml --workspace
@@ -49,3 +51,6 @@ jobs:
 
       - name: Run castlefield-server tests
         run: cargo test --manifest-path rust/server/Cargo.toml
+
+      - name: Run WSL ops scripts selftest (73 checks)
+        run: bash scripts/wsl/selftest.sh
