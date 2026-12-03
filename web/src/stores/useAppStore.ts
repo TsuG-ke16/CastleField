@@ -361,7 +361,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     selectedSoldierSkin: initial.selectedSoldierSkin ?? 'infantry-blue',
     selectedBackSkin: initial.selectedBackSkin ?? 'card-back',
     selectedIconFrame: initial.selectedIconFrame ?? null,
-    quality: initial.quality ?? '3d',
+    quality: initial.quality ?? '2d',
     muted: initial.muted ?? false,
     bgmMuted: initial.bgmMuted ?? false,
     volume: typeof initial.volume === 'number' ? initial.volume : 0.75,

@@ -28,8 +28,6 @@ const SKIN_SLOT_LABEL: Record<'castle' | 'soldier' | 'back' | 'frame', string> =
 
 export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void }) {
   const {
-    quality,
-    setQuality,
     muted,
     toggleMute,
     bgmMuted,
@@ -819,31 +817,6 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
         <div className={styles.sectionPill}>環境・外遊び設定</div>
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className={styles.settingRow}>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 900 }}>描画品質（外遊び省電力）</div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-                電池・通信量を抑えたいときは「省電力2D」へ
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <GameButton
-                size="sm"
-                variant={quality === '3d' ? 'selected-royal' : 'normal-stone'}
-                onClick={() => setQuality('3d')}
-              >
-                標準3D
-              </GameButton>
-              <GameButton
-                size="sm"
-                variant={quality === '2d' ? 'selected-royal' : 'normal-stone'}
-                onClick={() => setQuality('2d')}
-              >
-                省電力2D
-              </GameButton>
-            </div>
-          </div>
-
           <div className={styles.settingRow}>
             <div style={{ fontSize: 14, fontWeight: 900 }}>サウンド効果音</div>
             <GameButton

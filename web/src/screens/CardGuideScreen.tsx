@@ -19,6 +19,7 @@ import { dropRates, rewardOdds } from '@game/Setup.js';
 import { GameCard } from '../components/ui/GameCard';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
+import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './CardGuideScreen.module.css';
 
 type GuideCardDef = CardDef & { monster?: string; faction?: string };
@@ -106,11 +107,14 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     };
   }, [mode, data]);
 
+  const [view3D, setView3D] = useState(false);
+
   // 詳細を開く・閉じるときに、一覧のスクロール位置を覚えて戻す
   useLayoutEffect(() => {
     const el = pageRef.current;
     if (!el) return;
     el.scrollTop = detail ? 0 : savedScroll.current;
+    if (!detail) setView3D(false);
   }, [detail]);
 
   const rarities = (data?.rarities ?? {}) as Record<string, RarityDef>;
@@ -306,7 +310,13 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
               )}
             </>
           )}
+          <div style={{ marginTop: 12 }}>
+            <GameButton size="sm" variant="selected-royal" fullWidth onClick={() => setView3D(true)}>
+              3Dで眺める（表面・裏面スキン）
+            </GameButton>
+          </div>
         </ParchmentSheet>
+        {view3D && <Card3DModal typeKey={type} card={def} onClose={() => setView3D(false)} />}
       </div>
     );
   }

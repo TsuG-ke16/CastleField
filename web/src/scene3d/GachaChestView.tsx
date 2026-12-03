@@ -1,9 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
-import { SceneErrorBoundary } from '../components/ui/ErrorBoundary';
-
-const LazyGachaChest = lazy(() =>
-  import('./GachaChestScene').then((m) => ({ default: m.GachaChestScene }))
-);
+import { useEffect, useState } from 'react';
 
 const CHEST_FRAMES = Array.from(
   { length: 12 },
@@ -55,15 +50,6 @@ function GachaChestLite({ opening }: { opening: boolean }) {
   );
 }
 
-export function GachaChestView({ opening, quality }: { opening: boolean; quality: '3d' | '2d' }) {
-  if (quality === '2d') {
-    return <GachaChestLite opening={opening} />;
-  }
-  return (
-    <SceneErrorBoundary fallback={<GachaChestLite opening={opening} />}>
-      <Suspense fallback={<GachaChestLite opening={opening} />}>
-        <LazyGachaChest opening={opening} quality={quality} />
-      </Suspense>
-    </SceneErrorBoundary>
-  );
+export function GachaChestView({ opening }: { opening: boolean; quality?: '3d' | '2d' }) {
+  return <GachaChestLite opening={opening} />;
 }
