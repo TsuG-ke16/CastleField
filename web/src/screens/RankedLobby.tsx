@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { rankedApi, type LeaderboardEntry, type RankedStatus, type SeasonReward } from '../engine/rankedClient';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
@@ -131,6 +131,15 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // マッチング待機中は1秒ごとに経過秒数を進めて体感レスポンスを滑らかにする
+  useEffect(() => {
+    if (status !== 'queued') return;
+    const t = window.setInterval(() => {
+      setWaitedSec((sec) => sec + 1);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [status]);
+
   const handleFind = async () => {
     setMessage(null);
     setStatus('loading');
@@ -239,22 +248,38 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
               {rank ? (
                 <>
                   <div className={styles.bar} aria-label="次の段までの進み具合">
-                    <div className={styles.barFill} style={{ width: `${Math.round(progress * 100)}%`, background: rank.color }} />
+                    <motion.div
+                      className={styles.barFill}
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.round(progress * 100)}%` }}
+                      transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                      style={{ background: rank.color }}
+                    />
                   </div>
-                  <span className={styles.small}>
+                  <span className={`${styles.small} tabular`}>
                     {rank.rp}RP
                     {rank.rpForNext ? `（次の段まで あと${rank.rpForNext - (rank.rpIntoDivision ?? 0)}）` : ''}
                     {s?.position ? `・${s.position}位` : ''}
                   </span>
                 </>
               ) : (
-                <span className={styles.small}>
-                  認定戦 {placementDone}/{s?.placementTotal ?? 5}（終わるとランクが決まります）
-                </span>
+                <>
+                  <div className={styles.placementPips} aria-hidden="true">
+                    {Array.from({ length: s?.placementTotal ?? 5 }, (_, idx) => (
+                      <span
+                        key={idx}
+                        className={`${styles.placementPip} ${idx < placementDone ? styles.placementPipDone : ''}`}
+                      />
+                    ))}
+                  </div>
+                  <span className={`${styles.small} tabular`}>
+                    認定戦 {placementDone}/{s?.placementTotal ?? 5}（終わるとランクが決まります）
+                  </span>
+                </>
               )}
               {s && s.matches > 0 && (
-                <span className={styles.small}>
-                  {s.matches}戦{s.wins}勝
+                <span className={`${styles.small} tabular`}>
+                  {s.matches}戦{s.wins}勝（勝率 {Math.round((s.wins / s.matches) * 100)}%）
                 </span>
               )}
             </div>
@@ -331,29 +356,54 @@ export function RankedLobby({ onClose }: { onClose: () => void }) {
             <PaintedIcon name="ranking" size={18} />
             {showBoard ? 'ランキングを閉じる' : 'ランキングを見る'}
           </GameButton>
-          {showBoard && (
-            <ol className={styles.board}>
-              {board === null ? (
-                <li className={styles.small}>読み込み中…</li>
-              ) : board.length === 0 ? (
-                <li className={styles.small}>まだランクの決まった人がいません</li>
-              ) : (
-                board.map((e) => (
-                  <li key={e.position} className={styles.boardRow}>
-                    <span className={styles.pos}>{e.position}</span>
-                    <span className={styles.boardName}>
-                      <FramedAvatar cardType={e.avatar || 'infantry'} frameId={e.iconFrame} size={22} />
-                      <span className={styles.boardNameText}>{e.name}</span>
-                    </span>
-                    <span className={styles.boardRank} style={{ color: e.rank.color }}>
-                      {e.rank.divisionLabel}
-                    </span>
-                    <span className="tabular">{e.rp}RP</span>
-                  </li>
-                ))
-              )}
-            </ol>
-          )}
+          <AnimatePresence initial={false}>
+            {showBoard && (
+              <motion.div
+                key="ranked-leaderboard-drawer"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                style={{ overflow: 'hidden' }}
+              >
+                <ol className={styles.board}>
+                  {board === null ? (
+                    <li className={styles.small}>読み込み中…</li>
+                  ) : board.length === 0 ? (
+                    <li className={styles.small}>まだランクの決まった人がいません</li>
+                  ) : (
+                    board.map((e) => {
+                      const posMedal =
+                        e.position === 1
+                          ? styles.posGold
+                          : e.position === 2
+                            ? styles.posSilver
+                            : e.position === 3
+                              ? styles.posBronze
+                              : '';
+                      const isSelf = e.name === playerName;
+                      return (
+                        <li
+                          key={e.position}
+                          className={`${styles.boardRow} ${isSelf ? styles.boardRowSelf : ''}`}
+                        >
+                          <span className={`${styles.pos} ${posMedal} tabular`}>{e.position}</span>
+                          <span className={styles.boardName}>
+                            <FramedAvatar cardType={e.avatar || 'infantry'} frameId={e.iconFrame} size={22} />
+                            <span className={styles.boardNameText}>{e.name}</span>
+                          </span>
+                          <span className={styles.boardRank} style={{ color: e.rank.color }}>
+                            {e.rank.divisionLabel}
+                          </span>
+                          <span className="tabular">{e.rp}RP</span>
+                        </li>
+                      );
+                    })
+                  )}
+                </ol>
+              </motion.div>
+            )}
+          </AnimatePresence>
           <p className={styles.footnote}>
             成績はこの端末のゲスト登録にひもづきます。点数はサーバーが試合の結果から決めます。
           </p>
