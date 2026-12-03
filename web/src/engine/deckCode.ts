@@ -35,7 +35,7 @@ export function decodeDeckCode(
   raw: string,
   validCardKeys: Set<string> | Record<string, unknown>
 ): { ok: true; cards: Record<string, number>; skipped: number } | { ok: false; reason: string } {
-  const trimmed = raw.trim();
+  const trimmed = raw.normalize('NFKC').replace(/\s+/g, '');
   if (!trimmed.startsWith(PREFIX) || trimmed.length <= PREFIX.length) {
     return { ok: false, reason: '有効なカードが見つかりませんでした' };
   }
