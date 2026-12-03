@@ -69,7 +69,14 @@
   font-weight: 900;
   color: var(--cf-ink);
   cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: transform 120ms ease, filter 120ms ease;
+}
+
+.tab:focus-visible {
+  outline: 3px solid #ffe37a;
+  outline-offset: 2px;
 }
 
 .tab:active {
@@ -152,11 +159,33 @@
   font-weight: 900;
   color: var(--cf-ink);
   cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: transform 120ms ease, filter 120ms ease;
+}
+
+.chip:focus-visible {
+  outline: 3px solid #ffe37a;
+  outline-offset: 2px;
 }
 
 .chip:active {
   transform: translateY(1px);
+}
+
+@media (hover: hover) {
+  .tab:hover,
+  .chip:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.03);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab,
+  .chip {
+    transition: none;
+  }
 }
 
 @media (hover: hover) {
