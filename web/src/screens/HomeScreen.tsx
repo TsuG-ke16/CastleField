@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useAppStore, type FactionId } from '../stores/useAppStore';
+import { countClaimableMissions, useAppStore, type FactionId } from '../stores/useAppStore';
 import type { CpuLevel, ModeId, PlayMode } from '../engine/types';
 import { cardTypeToImagePath } from '../engine/dataLoader';
 import { checkServerHealth } from '../engine/onlineClient';
@@ -60,6 +60,9 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     onlineServerUrl,
     setOnlineServerUrl,
     unlockedSkills,
+    stats,
+    ownedSkins,
+    claimedMissions,
     data,
     startBattle,
     setTab,
@@ -155,6 +158,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   };
 
   const activeMode = MODES.find((m) => m.id === mode) || MODES[0];
+  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
   const deckEntry = selectedDeckId === 'custom' ? null : data?.decks?.[selectedDeckId];
   const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
   const deckName = selectedDeckId === 'custom' ? `★ ${activeCustomName}` : (deckEntry?.name || 'バランス（コスト制）');
@@ -203,15 +207,29 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
         </div>
 
-        <button
-          type="button"
-          className={styles.seasonChip}
-          onClick={() => setLobbyOpen(true)}
-        >
-          <PaintedIcon name={rankedSummary?.placed ? 'rank' : 'rank-unranked'} size={20} />
-          <span>シーズン{rankedSummary?.season ?? 1} ・ {rankLabel(rankedSummary)}</span>
-          <PaintedIcon name="arrow" size={14} />
-        </button>
+        <div className={styles.statusChipRow}>
+          <button
+            type="button"
+            className={styles.seasonChip}
+            onClick={() => setLobbyOpen(true)}
+          >
+            <PaintedIcon name={rankedSummary?.placed ? 'rank' : 'rank-unranked'} size={20} />
+            <span>シーズン{rankedSummary?.season ?? 1} ・ {rankLabel(rankedSummary)}</span>
+            <PaintedIcon name="arrow" size={14} />
+          </button>
+
+          {claimableMissions > 0 && (
+            <button
+              type="button"
+              className={styles.missionChip}
+              onClick={() => setTab('menu')}
+            >
+              <PaintedIcon name="mission" size={18} />
+              <span>ミッション報酬 {claimableMissions}件！</span>
+              <PaintedIcon name="arrow" size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className={styles.thumbConsole}>
