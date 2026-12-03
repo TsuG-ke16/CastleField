@@ -43,6 +43,17 @@
   filter: saturate(0.95) brightness(0.9) hue-rotate(-14deg);
 }
 
+@keyframes cfSunbeamBreath {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06) translate3d(-8px, 6px, 0);
+  }
+}
+
 .sunbeam {
   position: absolute;
   top: -18%;
@@ -56,6 +67,7 @@
     rgba(255, 224, 130, 0) 70%
   );
   mix-blend-mode: screen;
+  animation: cfSunbeamBreath 11s ease-in-out infinite;
   transition: opacity 400ms ease;
 }
 
@@ -124,10 +136,22 @@
   background: radial-gradient(circle, #fffef2 0%, #ffe07a 55%, rgba(255, 214, 102, 0) 100%);
   box-shadow: 0 0 8px rgba(255, 224, 122, 0.7);
   animation: cfMoteFloat var(--mote-dur, 7s) ease-in-out var(--mote-delay, 0s) infinite;
+  transition: background 420ms ease, box-shadow 420ms ease;
+}
+
+.modeFactions .mote {
+  background: radial-gradient(circle, #fff6e0 0%, #ff9d47 56%, rgba(255, 132, 48, 0) 100%);
+  box-shadow: 0 0 9px rgba(255, 146, 56, 0.78);
+}
+
+.modeClassic .mote {
+  background: radial-gradient(circle, #f5f2ff 0%, #9db8ff 56%, rgba(132, 162, 255, 0) 100%);
+  box-shadow: 0 0 9px rgba(146, 174, 255, 0.78);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .artLayer,
+  .sunbeam,
   .mote {
     animation: none;
   }
