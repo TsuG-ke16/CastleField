@@ -90,6 +90,7 @@ jobs:
           cp -a data "$STAGE/data"
           mkdir -p "$STAGE/assets"
           rsync -a --exclude='review/' --exclude='raw/' --exclude='blender/' --exclude='models/diorama/' assets/ "$STAGE/assets/"
+          git rev-parse --short HEAD > "$STAGE/version.txt"
           cat > "$STAGE/run-castlefield.sh" <<'EOF'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -97,8 +98,33 @@ jobs:
           export CF_ROOT="$DIR"
           export CF_DATA_DIR="$DIR/data"
           export CF_REDB_PATH="${CF_REDB_PATH:-$HOME/castlefield-data/castlefield.redb}"
-          mkdir -p "$(dirname "$CF_REDB_PATH")"
-          exec "$DIR/castlefield-server"
+          LOG_DIR="$(dirname "$CF_REDB_PATH")"
+          LOG_FILE="$LOG_DIR/server.log"
+          mkdir -p "$LOG_DIR"
+          CUR_VER="$(cat "$DIR/version.txt" 2>/dev/null || echo unknown)"
+          echo "================================================"
+          echo " CastleField Server  (version: $CUR_VER)"
+          echo " URL : http://localhost:${PORT:-8787}"
+          echo " DB  : $CF_REDB_PATH"
+          echo " LOG : $LOG_FILE"
+          echo "================================================"
+          if command -v curl >/dev/null 2>&1; then
+            LATEST_TITLE="$(curl -fsSL --max-time 4 https://api.github.com/repos/TsuG-ke16/CastleField/releases/tags/latest 2>/dev/null | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+            if [ -n "$LATEST_TITLE" ]; then
+              if printf '%s' "$LATEST_TITLE" | grep -q "$CUR_VER"; then
+                echo "[UPDATE] 最新版です ($LATEST_TITLE)"
+              else
+                echo "[UPDATE] 新しいバージョンがあります: $LATEST_TITLE (現在: $CUR_VER)"
+                echo "[UPDATE] https://github.com/TsuG-ke16/CastleField/releases/tag/latest"
+              fi
+            else
+              echo "[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）"
+            fi
+          fi
+          {
+            echo "--- $(date '+%Y-%m-%d %H:%M:%S') start (version: $CUR_VER) ---"
+            "$DIR/castlefield-server" 2>&1
+          } | tee -a "$LOG_FILE"
           EOF
           chmod +x "$STAGE/run-castlefield.sh"
           tar -C release-stage -czf "castlefield-${{ matrix.target_name }}.tar.gz" castlefield
@@ -117,17 +143,34 @@ jobs:
             $p = Join-Path "$stage\assets" $drop
             if (Test-Path $p) { Remove-Item -Recurse -Force $p }
           }
+          (git rev-parse --short HEAD).Trim() | Set-Content -Path "$stage\version.txt" -Encoding ASCII
           @'
           @echo off
+          chcp 65001 >nul
           setlocal
           set "DIR=%~dp0"
           set "CF_ROOT=%DIR%"
           set "CF_DATA_DIR=%DIR%data"
+          if "%PORT%"=="" set "PORT=8787"
           if "%CF_REDB_PATH%"=="" set "CF_REDB_PATH=%USERPROFILE%\castlefield-data\castlefield.redb"
           if not exist "%USERPROFILE%\castlefield-data" mkdir "%USERPROFILE%\castlefield-data"
-          "%DIR%castlefield-server.exe"
+          set "CF_LOG=%USERPROFILE%\castlefield-data\server.log"
+          set "CUR_VER=unknown"
+          if exist "%DIR%version.txt" set /p CUR_VER=<"%DIR%version.txt"
+
+          echo ================================================
+          echo  CastleField Server  (version: %CUR_VER%)
+          echo  URL : http://localhost:%PORT%
+          echo  DB  : %CF_REDB_PATH%
+          echo  LOG : %CF_LOG%
+          echo ================================================
+
+          powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; $r = Invoke-RestMethod -Uri 'https://api.github.com/repos/TsuG-ke16/CastleField/releases/tags/latest' -TimeoutSec 4; if (-not $r.name) { Write-Host '[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）' } elseif ($r.name -like '*%CUR_VER%*') { Write-Host ('[UPDATE] 最新版です (' + $r.name + ')') } else { Write-Host ('[UPDATE] 新しいバージョンがあります! ' + $r.name + ' (現在: %CUR_VER%)'); Write-Host '[UPDATE] https://github.com/TsuG-ke16/CastleField/releases/tag/latest' }"
+
+          echo --- %DATE% %TIME% start (version: %CUR_VER%) --->>"%CF_LOG%"
+          powershell -NoProfile -Command "& '%DIR%castlefield-server.exe' 2>&1 | Tee-Object -FilePath '%CF_LOG%' -Append"
           pause
-          '@ | Set-Content -Path "$stage\run-castlefield.bat" -Encoding ASCII
+          '@ | Set-Content -Path "$stage\run-castlefield.bat" -Encoding UTF8
           Compress-Archive -Path "$stage" -DestinationPath "castlefield-${{ matrix.target_name }}.zip" -Force
 
       - name: Upload packaged release bundle
