@@ -9,15 +9,55 @@ export interface Card3DSceneProps {
   backSkinFilter?: string;
   flipped: boolean;
   autoRotate: boolean;
+  resetSignal?: number;
 }
 
-const RARITY_PALETTE: Record<string, { border: string; edge: number; metalness: number; roughness: number; label: string }> = {
-  common: { border: '#bfa06a', edge: 0xb89c6a, metalness: 0.35, roughness: 0.48, label: 'コモン' },
-  rare: { border: '#4e8cf5', edge: 0x5c9bff, metalness: 0.55, roughness: 0.36, label: 'レア' },
-  epic: { border: '#a855f7', edge: 0xb77cff, metalness: 0.68, roughness: 0.28, label: 'エピック' },
-  legend: { border: '#f5b82e', edge: 0xffd059, metalness: 0.82, roughness: 0.22, label: 'レジェンド' },
-  mythic: { border: '#f43f8e', edge: 0xff6eb4, metalness: 0.88, roughness: 0.18, label: 'ミシック' },
+const RARITY_PALETTE: Record<
+  string,
+  { border: string; edge: number; metalness: number; roughness: number; label: string; foil: number; sheenHex: number }
+> = {
+  common: { border: '#bfa06a', edge: 0xb89c6a, metalness: 0.35, roughness: 0.46, label: 'コモン', foil: 0, sheenHex: 0xffe8b5 },
+  uncommon: { border: '#48b068', edge: 0x58c47a, metalness: 0.48, roughness: 0.38, label: 'アンコモン', foil: 0.2, sheenHex: 0xb8ffd0 },
+  rare: { border: '#4e8cf5', edge: 0x5c9bff, metalness: 0.62, roughness: 0.32, label: 'レア', foil: 0.45, sheenHex: 0xaad4ff },
+  epic: { border: '#a855f7', edge: 0xc084fc, metalness: 0.78, roughness: 0.24, label: 'エピック', foil: 0.75, sheenHex: 0xe2b8ff },
+  legend: { border: '#f5b82e', edge: 0xffd564, metalness: 0.88, roughness: 0.18, label: 'レジェンド', foil: 1.0, sheenHex: 0xffe680 },
+  legendary: { border: '#f5b82e', edge: 0xffd564, metalness: 0.88, roughness: 0.18, label: 'レジェンド', foil: 1.0, sheenHex: 0xffe680 },
+  mythic: { border: '#f43f8e', edge: 0xff6eb4, metalness: 0.92, roughness: 0.16, label: 'ミシック', foil: 1.0, sheenHex: 0xffa6d8 },
 };
+
+function buildStudioEnvTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
+  // 軽量なスタジオ環境マップを生成し、金属エッジやホログラム光沢に自然な反射を与える
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, '#fff7e6');
+    grad.addColorStop(0.32, '#8fa8d8');
+    grad.addColorStop(0.6, '#2a3352');
+    grad.addColorStop(1, '#1a1410');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // スタジオソフトボックスのハイライト帯
+    ctx.fillStyle = 'rgba(255, 248, 224, 0.92)';
+    ctx.fillRect(26, 14, 58, 26);
+    ctx.fillStyle = 'rgba(180, 218, 255, 0.82)';
+    ctx.fillRect(154, 22, 66, 22);
+    ctx.fillStyle = 'rgba(255, 216, 130, 0.7)';
+    ctx.fillRect(90, 74, 72, 16);
+  }
+  const srcTex = new THREE.CanvasTexture(c);
+  srcTex.mapping = THREE.EquirectangularReflectionMapping;
+  srcTex.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envRT = pmrem.fromEquirectangular(srcTex);
+  srcTex.dispose();
+  pmrem.dispose();
+  return envRT.texture;
+}
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -210,7 +250,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate }: Card3DSceneProps) {
+export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate, resetSignal = 0 }: Card3DSceneProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef({
     targetY: flipped ? Math.PI : 0,
@@ -221,6 +261,7 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     lastX: 0,
     lastY: 0,
     autoRotate,
+    flipped,
   });
 
   useEffect(() => {
@@ -229,9 +270,17 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
 
   useEffect(() => {
     const s = stateRef.current;
+    s.flipped = flipped;
     const baseTurns = Math.round(s.targetY / (Math.PI * 2)) * Math.PI * 2;
     s.targetY = flipped ? baseTurns + Math.PI : baseTurns;
   }, [flipped]);
+
+  useEffect(() => {
+    if (resetSignal <= 0) return;
+    const s = stateRef.current;
+    s.targetX = 0.08;
+    s.targetY = s.flipped ? Math.PI : 0;
+  }, [resetSignal]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -251,25 +300,29 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.12;
     host.innerHTML = '';
     host.appendChild(renderer.domElement);
 
-    // ライティング（レア度の金属光沢を引き出す3点照明）
-    scene.add(new THREE.AmbientLight(0xfff5e4, 1.35));
-    const keyLight = new THREE.DirectionalLight(0xfff1d0, 1.45);
+    const envMap = buildStudioEnvTexture(renderer);
+    scene.environment = envMap;
+
+    const palette = RARITY_PALETTE[String(card.rarity || 'common').toLowerCase()] || RARITY_PALETTE.common;
+
+    // ライティング（レア度の金属光沢を引き出す3点照明＋ホログラム反射光）
+    scene.add(new THREE.AmbientLight(0xfff5e4, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xfff1d0, 1.55);
     keyLight.position.set(3.2, 4.2, 5.0);
     scene.add(keyLight);
 
-    const rimLight = new THREE.PointLight(0x88c0ff, 1.6, 16);
+    const rimLight = new THREE.PointLight(0x88c0ff, 1.7, 16);
     rimLight.position.set(-3.5, -2.0, 3.2);
     scene.add(rimLight);
 
-    const sheenLight = new THREE.PointLight(0xffe199, 1.3, 14);
+    const sheenLight = new THREE.PointLight(palette.sheenHex, 1.45 + palette.foil * 0.9, 15);
     sheenLight.position.set(1.5, 1.2, 4.0);
     scene.add(sheenLight);
 
-    const palette = RARITY_PALETTE[card.rarity || 'common'] || RARITY_PALETTE.common;
     const frontTex = new THREE.CanvasTexture(buildFrontCanvas(card, null, palette));
     frontTex.colorSpace = THREE.SRGBColorSpace;
     frontTex.anisotropy = 4;
@@ -282,22 +335,53 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       color: palette.edge,
       metalness: palette.metalness,
       roughness: palette.roughness,
+      envMapIntensity: 1.45,
     });
     const frontMat = new THREE.MeshStandardMaterial({
       map: frontTex,
-      metalness: palette.metalness * 0.42,
-      roughness: palette.roughness + 0.12,
+      metalness: palette.metalness * 0.38,
+      roughness: Math.max(0.18, palette.roughness + 0.08),
+      envMapIntensity: 0.75 + palette.foil * 0.55,
     });
     const backMat = new THREE.MeshStandardMaterial({
       map: backTex,
-      metalness: 0.35,
-      roughness: 0.42,
+      metalness: 0.42,
+      roughness: 0.34,
+      envMapIntensity: 1.1,
     });
 
     const geo = new THREE.BoxGeometry(2.1, 3.0, 0.085);
     // BoxGeometry material order: +x, -x, +y, -y, +z (front), -z (back)
     const mesh = new THREE.Mesh(geo, [edgeMat, edgeMat, edgeMat, edgeMat, frontMat, backMat]);
     scene.add(mesh);
+
+    // 高レア度カードの背後に漂う控えめな光の粒子
+    let sparkleGeo: THREE.BufferGeometry | null = null;
+    let sparkleMat: THREE.PointsMaterial | null = null;
+    let sparkles: THREE.Points | null = null;
+    if (palette.foil >= 0.45) {
+      const count = 26;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const radius = 1.45 + (i % 5) * 0.24;
+        positions[i * 3] = Math.cos(angle) * radius;
+        positions[i * 3 + 1] = ((i * 7) % 11 - 5) * 0.34;
+        positions[i * 3 + 2] = -0.65 + Math.sin(angle * 2) * 0.45;
+      }
+      sparkleGeo = new THREE.BufferGeometry();
+      sparkleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      sparkleMat = new THREE.PointsMaterial({
+        color: palette.sheenHex,
+        size: 0.09,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      sparkles = new THREE.Points(sparkleGeo, sparkleMat);
+      scene.add(sparkles);
+    }
 
     // 非同期で実アート＆裏面スキン画像を読み込んでテクスチャ更新
     void Promise.all([
@@ -345,11 +429,17 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
         // ignore
       }
     };
+    const onDblClick = () => {
+      const s = stateRef.current;
+      s.targetX = 0.08;
+      s.targetY = s.flipped ? Math.PI : 0;
+    };
 
     dom.addEventListener('pointerdown', onDown);
     dom.addEventListener('pointermove', onMove);
     dom.addEventListener('pointerup', onUp);
     dom.addEventListener('pointercancel', onUp);
+    dom.addEventListener('dblclick', onDblClick);
 
     const onResize = () => {
       const nw = Math.max(240, host.clientWidth || 320);
@@ -378,9 +468,18 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       mesh.rotation.x = s.currentX;
       mesh.position.y = Math.sin(now * 0.0022) * 0.06;
 
-      // 傾きに合わせてハイライト光源を揺らす
-      sheenLight.position.x = Math.sin(s.currentY) * 2.6 + 1.1;
-      sheenLight.position.y = -s.currentX * 2.2 + 1.0;
+      // 傾きに合わせてハイライト光源を揺らし、高レアではホログラム調の虹色シフトを加える
+      sheenLight.position.x = Math.sin(s.currentY) * 2.8 + 1.0;
+      sheenLight.position.y = -s.currentX * 2.4 + 1.0;
+      if (palette.foil >= 0.75) {
+        const hue = ((s.currentY * 0.22 + now * 0.00018) % 1 + 1) % 1;
+        sheenLight.color.setHSL(hue, 0.58, 0.76);
+      }
+
+      if (sparkles) {
+        sparkles.rotation.y = now * 0.00025;
+        sparkles.position.y = Math.sin(now * 0.0014) * 0.08;
+      }
 
       renderer.render(scene, camera);
       rafId = window.requestAnimationFrame(tick);
@@ -395,12 +494,16 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointercancel', onUp);
+      dom.removeEventListener('dblclick', onDblClick);
       geo.dispose();
       edgeMat.dispose();
       frontMat.dispose();
       backMat.dispose();
       frontTex.dispose();
       backTex.dispose();
+      sparkleGeo?.dispose();
+      sparkleMat?.dispose();
+      envMap.dispose();
       renderer.dispose();
       host.innerHTML = '';
     };

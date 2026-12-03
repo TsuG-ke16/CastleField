@@ -9,6 +9,7 @@ import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
 import { FriendsPanel } from './FriendsPanel';
 import { CardGuideScreen } from './CardGuideScreen';
+import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './MenuScreen.module.css';
 
 const SKIN_FILTER_TABS: Array<{ id: 'all' | 'castle' | 'soldier' | 'back' | 'frame'; label: string }> = [
@@ -63,6 +64,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   } = useAppStore();
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState<string | null>(null);
+  const [previewBackSkin, setPreviewBackSkin] = useState<{ id: string; name: string } | null>(null);
   const [transferCode, setTransferCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [transferNote, setTransferNote] = useState<string | null>(null);
@@ -235,15 +237,24 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                 />
               </div>
               <span>{skinDisplayName(selectedBackSkin)}</span>
-              {selectedBackSkin !== 'card-back' && selectedBackSkin !== 'back_default' && (
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button
                   type="button"
-                  onClick={() => equipSkin('back', 'card-back')}
-                  style={{ fontSize: 10, fontWeight: 800, padding: '2px 8px', borderRadius: 999, border: '1.5px solid #8a562d', background: '#fffaf0', cursor: 'pointer' }}
+                  onClick={() => setPreviewBackSkin({ id: selectedBackSkin, name: skinDisplayName(selectedBackSkin) })}
+                  style={{ fontSize: 10, fontWeight: 900, padding: '2px 8px', borderRadius: 999, border: '1.5px solid #2f65d8', background: '#eef5ff', color: '#1d4088', cursor: 'pointer' }}
                 >
-                  標準に戻す
+                  3Dで見る
                 </button>
-              )}
+                {selectedBackSkin !== 'card-back' && selectedBackSkin !== 'back_default' && (
+                  <button
+                    type="button"
+                    onClick={() => equipSkin('back', 'card-back')}
+                    style={{ fontSize: 10, fontWeight: 800, padding: '2px 8px', borderRadius: 999, border: '1.5px solid #8a562d', background: '#fffaf0', cursor: 'pointer' }}
+                  >
+                    標準に戻す
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           {selectedIconFrame && (
@@ -321,6 +332,16 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                     />
                   </div>
                   <strong style={{ fontSize: 12, textAlign: 'center' }}>{skinDisplayName(sid)}</strong>
+                  {equipKind === 'back' && (
+                    <GameButton
+                      size="sm"
+                      fullWidth
+                      variant="normal-stone"
+                      onClick={() => setPreviewBackSkin({ id: sid, name: skinDisplayName(sid) })}
+                    >
+                      3Dで見る
+                    </GameButton>
+                  )}
                   <GameButton
                     size="sm"
                     fullWidth
@@ -336,6 +357,27 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             })}
           </div>
         )}
+        {previewBackSkin && (() => {
+          const cards = data?.cards || {};
+          const entry = cards.knight
+            ? { key: 'knight', card: cards.knight }
+            : cards.infantry
+              ? { key: 'infantry', card: cards.infantry }
+              : Object.entries(cards)[0]
+                ? { key: Object.entries(cards)[0][0], card: Object.entries(cards)[0][1] }
+                : null;
+          if (!entry) return null;
+          return (
+            <Card3DModal
+              typeKey={entry.key}
+              card={entry.card}
+              initialFlipped
+              backSkinIdOverride={previewBackSkin.id}
+              titleOverride={`${previewBackSkin.name}（3Dプレビュー）`}
+              onClose={() => setPreviewBackSkin(null)}
+            />
+          );
+        })()}
       </section>
     );
   }

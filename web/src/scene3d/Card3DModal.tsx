@@ -16,16 +16,27 @@ export interface Card3DModalProps {
   typeKey: string;
   card: CardDef;
   initialFlipped?: boolean;
+  backSkinIdOverride?: string;
+  titleOverride?: string;
   onClose: () => void;
 }
 
-export function Card3DModal({ typeKey, card, initialFlipped = false, onClose }: Card3DModalProps) {
+export function Card3DModal({
+  typeKey,
+  card,
+  initialFlipped = false,
+  backSkinIdOverride,
+  titleOverride,
+  onClose,
+}: Card3DModalProps) {
   const { data, selectedBackSkin } = useAppStore();
   const [flipped, setFlipped] = useState(initialFlipped);
-  const [autoRotate, setAutoRotate] = useState(false);
+  const [autoRotate, setAutoRotate] = useState(initialFlipped);
+  const [resetSignal, setResetSignal] = useState(0);
 
-  const backSkinFilter = getSkinFilter(data, selectedBackSkin, 'blue');
-  const backSkinName = getShopItemMap(data)[selectedBackSkin]?.name || '王国スタンダード';
+  const effectiveBackSkinId = backSkinIdOverride ?? selectedBackSkin;
+  const backSkinFilter = getSkinFilter(data, effectiveBackSkinId, 'blue');
+  const backSkinName = getShopItemMap(data)[effectiveBackSkinId]?.name || '王国スタンダード';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -71,9 +82,9 @@ export function Card3DModal({ typeKey, card, initialFlipped = false, onClose }: 
             }}
           >
             <div>
-              <strong style={{ fontSize: 16 }}>{card.name}（3D鑑賞）</strong>
+              <strong style={{ fontSize: 16 }}>{titleOverride || `${card.name}（3D鑑賞）`}</strong>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-                ドラッグで 360° 回転・裏面スキン：{backSkinName}
+                ドラッグで 360° 回転・ダブルクリックで正面・裏面：{backSkinName}
               </div>
             </div>
             <RoundButton onClick={onClose} aria-label="閉じる">
@@ -100,12 +111,13 @@ export function Card3DModal({ typeKey, card, initialFlipped = false, onClose }: 
                   backSkinFilter={backSkinFilter}
                   flipped={flipped}
                   autoRotate={autoRotate}
+                  resetSignal={resetSignal}
                 />
               </Suspense>
             </SceneErrorBoundary>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8 }}>
             <GameButton size="sm" variant="selected-royal" onClick={() => setFlipped((v) => !v)}>
               {flipped ? '表面を見る' : '裏面スキンを見る'}
             </GameButton>
@@ -115,6 +127,16 @@ export function Card3DModal({ typeKey, card, initialFlipped = false, onClose }: 
               onClick={() => setAutoRotate((v) => !v)}
             >
               自動回転 {autoRotate ? 'ON' : 'OFF'}
+            </GameButton>
+            <GameButton
+              size="sm"
+              variant="normal-stone"
+              onClick={() => {
+                setAutoRotate(false);
+                setResetSignal((n) => n + 1);
+              }}
+            >
+              正面
             </GameButton>
           </div>
         </ParchmentSheet>
