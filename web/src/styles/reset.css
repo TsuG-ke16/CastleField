@@ -22,9 +22,20 @@ body,
 
 button,
 input,
-select {
+select,
+textarea {
   font-family: inherit;
   color: inherit;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+::selection {
+  background: rgba(255, 214, 92, 0.58);
+  color: var(--cf-ink);
 }
 
 img {
@@ -35,7 +46,8 @@ img {
 
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid #ffe37a;
   outline-offset: 2px;
 }
@@ -43,6 +55,26 @@ select:focus-visible {
 * {
   scrollbar-color: #c9a25e rgba(255, 246, 224, 0.35);
   scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(255, 246, 224, 0.35);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #d8b26a 0%, #b5893e 100%);
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 246, 224, 0.72);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #e2be78 0%, #c29244 100%);
 }
 
 .tabular {
