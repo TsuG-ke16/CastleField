@@ -71,16 +71,30 @@ pub fn class_of(path: &str) -> Option<(&'static str, u32)> {
     }
 }
 
-/// 相手の IP。`trust_proxy` なら X-Forwarded-For の先頭（なければつないできたアドレス）
+/// 相手の IP。`trust_proxy` のときは信頼できるプロキシが付与するヘッダを優先して使う：
+/// 1. `CF-Connecting-IP`（Cloudflare Tunnel / Proxy が上書き付与）
+/// 2. `Fly-Client-IP`（Fly.io エッジが付与）
+/// 3. `X-Forwarded-For` の**右端**（直前プロキシが追記した実アドレス。左端はクライアントが偽装可能）
+///
+/// それ以外は直接接続の `ConnectInfo`。
 pub fn client_ip(req: &Request, trust_proxy: bool) -> Option<String> {
     if trust_proxy {
+        for header in ["cf-connecting-ip", "fly-client-ip"] {
+            if let Some(v) = req
+                .headers()
+                .get(header)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                return Some(v.to_string());
+            }
+        }
         if let Some(v) = req
             .headers()
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+            .and_then(|v| v.rsplit(',').map(str::trim).find(|s| !s.is_empty()))
         {
             return Some(v.to_string());
         }
@@ -97,12 +111,11 @@ pub async fn rate_limit(State(state): State<Arc<AppState>>, req: Request, next: 
     let Some(ip) = client_ip(&req, state.trust_proxy) else {
         return next.run(req).await;
     };
-    let (ok, retry) = state.ip_limits.lock().unwrap().check(
-        &format!("{ip}:{class}"),
-        limit,
-        WINDOW_MS,
-        (state.clock)(),
-    );
+    let (ok, retry) = state
+        .ip_limits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .check(&format!("{ip}:{class}"), limit, WINDOW_MS, (state.clock)());
     if ok {
         return next.run(req).await;
     }
@@ -153,12 +166,38 @@ mod tests {
     fn forwarded_for_is_used_only_behind_a_trusted_proxy() {
         let mut req = Request::builder()
             .uri("/api/home")
-            .header("x-forwarded-for", "203.0.113.7, 10.0.0.1")
+            .header("x-forwarded-for", "198.51.100.99, 203.0.113.7")
             .body(axum::body::Body::empty())
             .unwrap();
         req.extensions_mut()
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+        // 左端（クライアント偽装値）ではなく右端（直前プロキシが追記した値）を採用
         assert_eq!(client_ip(&req, true).as_deref(), Some("203.0.113.7"));
         assert_eq!(client_ip(&req, false).as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn cf_connecting_ip_and_fly_client_ip_take_precedence() {
+        let mut req = Request::builder()
+            .uri("/api/home")
+            .header("x-forwarded-for", "198.51.100.1, 10.0.0.1")
+            .header("cf-connecting-ip", "203.0.113.42")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+        assert_eq!(client_ip(&req, true).as_deref(), Some("203.0.113.42"));
+        assert_eq!(client_ip(&req, false).as_deref(), Some("127.0.0.1"));
+
+        let mut fly_req = Request::builder()
+            .uri("/api/home")
+            .header("x-forwarded-for", "198.51.100.1, 10.0.0.1")
+            .header("fly-client-ip", "203.0.113.88")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        fly_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+        assert_eq!(client_ip(&fly_req, true).as_deref(), Some("203.0.113.88"));
     }
 }

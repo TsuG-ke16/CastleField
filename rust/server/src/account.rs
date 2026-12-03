@@ -45,20 +45,25 @@ pub async fn api_account_export(
         Ok(a) => a,
         Err(e) => return e,
     };
-    if !state.friend_limits.lock().unwrap().hit(
-        &acc.user_id,
-        "export",
-        EXPORTS_PER_HOUR,
-        3_600_000,
-        (state.clock)(),
-    ) {
+    if !state
+        .friend_limits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hit(
+            &acc.user_id,
+            "export",
+            EXPORTS_PER_HOUR,
+            3_600_000,
+            (state.clock)(),
+        )
+    {
         return reply(
             StatusCode::OK,
             json!({ "ok": false, "reason": "書き出しは1時間に3回までです。少し待ってください" }),
         );
     }
     let (wallet, rank) = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let p = crate::load_profile(&db, &acc.user_id);
         let r: Option<RankRecord> = ranked::read_json(&db, RANKED_TABLE, &acc.user_id);
         (p, r)
@@ -131,7 +136,7 @@ pub async fn api_account_delete(
     }
     let uid = acc.user_id.clone();
     let result = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         (|| -> Result<(), String> {
             let txn = db.begin_write().map_err(|e| e.to_string())?;
             {
@@ -171,10 +176,18 @@ pub async fn api_account_delete(
         );
     }
     // メモリにあるもの：名前検索の索引・オンライン状態と招待・ランクの待ち行列
-    state.name_index.lock().unwrap().remove(&uid);
-    state.friend_live.lock().unwrap().forget(&uid);
+    state
+        .name_index
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&uid);
+    state
+        .friend_live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .forget(&uid);
     {
-        let mut mm = state.matchmaker.lock().unwrap();
+        let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
         mm.queue.retain(|q| q.user_id != uid);
         mm.results.remove(&uid);
     }

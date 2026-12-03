@@ -245,7 +245,7 @@ pub fn record_match(state: &AppState, room: &mut Room) {
             stats: room.match_stats.get(seat).copied().unwrap_or_default(),
         };
         let (before, after, completed) = {
-            let db = state.db.lock().unwrap();
+            let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
             let mut p = crate::load_profile(&db, uid);
             let before = cfg.level_info(p.xp).level;
             p.xp += xp;
@@ -301,7 +301,7 @@ pub async fn api_progress(
         Err(e) => return e,
     };
     let p = {
-        let db = state.db.lock().unwrap();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         crate::load_profile(&db, &acc.user_id)
     };
     let mut v = summary(&state, &p);
@@ -320,7 +320,7 @@ pub async fn api_progress_claim(
         Err(e) => return e,
     };
     let cfg = &state.progress_cfg;
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = crate::load_profile(&db, &acc.user_id);
     let level = cfg.level_info(p.xp).level;
     let want: Vec<u32> = match req.level {

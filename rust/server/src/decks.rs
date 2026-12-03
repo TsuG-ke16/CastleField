@@ -97,7 +97,7 @@ pub(crate) fn delete_user(txn: &redb::WriteTransaction, uid: &str) -> Result<(),
 
 /// データの書き出し用：使えるモードごとのデッキ
 pub(crate) fn export_for(state: &AppState, uid: &str) -> Result<Value, String> {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = serde_json::Map::new();
     for m in available_modes(state) {
         out.insert(m.clone(), json!(load(&db, uid, &m)?));
@@ -244,7 +244,7 @@ pub async fn api_decks_get(
         Ok(x) => x,
         Err(e) => return e,
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     match load(&db, &uid, &mode) {
         Ok(d) => ok_set(&d, json!({})),
         Err(e) => (
@@ -268,7 +268,7 @@ pub async fn api_decks_put(
         Ok(x) => x,
         Err(r) => return no(r),
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let cur = match load(&db, &uid, &mode) {
         Ok(d) => d,
         Err(e) => {
@@ -314,7 +314,7 @@ pub async fn api_decks_import(
         Ok(x) => x,
         Err(r) => return no(r),
     };
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let cur = match load(&db, &uid, &mode) {
         Ok(d) => d,
         Err(e) => {
@@ -475,7 +475,7 @@ pub fn check_cost_deck(d: &CostDeckData, list: &BTreeMap<String, u32>) -> Result
 
 /// ホーム用：使用中のデッキ（王国）の枠と名前。なければ null
 pub(crate) fn active_deck_name(state: &AppState, uid: &str) -> Value {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     match load(&db, uid, "kingdom") {
         Ok(set) => match set.slots.get(set.active).and_then(|d| d.as_ref()) {
             Some(d) => json!({ "slot": set.active, "name": d.name }),
@@ -487,7 +487,7 @@ pub(crate) fn active_deck_name(state: &AppState, uid: &str) -> Value {
 
 /// ランクマッチで使うデッキ：その人のクラウドの使用中のデッキ（王国）が、コスト制の決まりに合えばそれ。合わなければ None（見本のデッキ）
 pub(crate) fn ranked_deck(state: &AppState, uid: &str) -> Option<Deck> {
-    let db = state.db.lock().unwrap();
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let set = load(&db, uid, "kingdom").ok()?;
     let deck = set.slots.get(set.active)?.clone()?;
     check_cost_deck(&state.cost_deck_data, &deck.list).ok()?;

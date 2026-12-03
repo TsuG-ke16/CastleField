@@ -101,6 +101,7 @@ dependencies = [
  "axum",
  "castlefield-core",
  "futures-util",
+ "getrandom",
  "http-body-util",
  "redb",
  "serde",
