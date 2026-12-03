@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { computePlayerProgression, useAppStore } from './stores/useAppStore';
 import { cardTypeToImagePath } from './engine/dataLoader';
 import { soundManager } from './audio/soundManager';
@@ -228,6 +228,18 @@ export function App() {
     if (profileOpen) setNameDraft(playerName);
   }, [profileOpen, playerName]);
 
+  useEffect(() => {
+    if (!profileOpen && !noticeOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (noticeOpen) setNoticeOpen(false);
+        else if (profileOpen) setProfileOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [profileOpen, noticeOpen]);
+
   if (loading) {
     return (
       <div
@@ -387,203 +399,255 @@ export function App() {
         </Suspense>
       )}
 
-      {walletMessage && (
-        <div
-          role="status"
-          style={{
-            position: 'fixed',
-            left: '50%',
-            bottom: 'calc(92px + var(--cf-safe-bottom, 0px))',
-            transform: 'translateX(-50%)',
-            zIndex: 80,
-            maxWidth: 'calc(100% - 32px)',
-            padding: '8px 14px',
-            borderRadius: 12,
-            border: '2px solid #4a2e1a',
-            background: 'linear-gradient(180deg, #fffdf5 0%, #f6e4ba 100%)',
-            fontSize: 13,
-            fontWeight: 900,
-            boxShadow: 'inset 0 1.5px 0 #ffffff, var(--cf-shadow-float)',
-          }}
-        >
-          {walletMessage}
-        </div>
-      )}
+      <AnimatePresence>
+        {walletMessage && (
+          <motion.div
+            key={walletMessage}
+            role="status"
+            initial={{ opacity: 0, y: 12, x: '-50%' }}
+            animate={{ opacity: 1, y: 0, x: '-50%' }}
+            exit={{ opacity: 0, y: 8, x: '-50%' }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            style={{
+              position: 'fixed',
+              left: '50%',
+              bottom: 'calc(92px + var(--cf-safe-bottom, 0px))',
+              zIndex: 80,
+              maxWidth: 'calc(100% - 32px)',
+              padding: '8px 14px',
+              borderRadius: 12,
+              border: '2px solid #4a2e1a',
+              background: 'linear-gradient(180deg, #fffdf5 0%, #f6e4ba 100%)',
+              fontSize: 13,
+              fontWeight: 900,
+              boxShadow: 'inset 0 1.5px 0 #ffffff, var(--cf-shadow-float)',
+            }}
+          >
+            {walletMessage}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {profileOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 60,
-            background: 'rgba(28,17,8,0.58)',
-            backdropFilter: 'blur(4px)',
-            WebkitBackdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-          onClick={() => setProfileOpen(false)}
-        >
-          <div style={{ width: '100%', maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 17 }}>領主プロフィール</strong>
-                <RoundButton onClick={() => setProfileOpen(false)} aria-label="閉じる">
-                  <PaintedIcon name="close" size={16} />
-                </RoundButton>
-              </div>
+      <AnimatePresence>
+        {profileOpen && (
+          <motion.div
+            key="profile-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="領主プロフィール"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 60,
+              background: 'rgba(28,17,8,0.58)',
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+            onClick={() => setProfileOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.94, y: 12, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{ width: '100%', maxWidth: 420 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 17 }}>領主プロフィール</strong>
+                  <RoundButton onClick={() => setProfileOpen(false)} aria-label="閉じる">
+                    <PaintedIcon name="close" size={16} />
+                  </RoundButton>
+                </div>
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  background: 'linear-gradient(180deg, #fffdf6 0%, #f7e9c8 100%)',
-                  padding: 10,
-                  borderRadius: 12,
-                  border: '1.5px solid #c9a25e',
-                  boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
-                }}
-              >
-                <span style={{ padding: selectedIconFrame ? 12 : 0 }}>
-                  <FramedAvatar
-                    cardType={avatarCardType}
-                    frameId={selectedIconFrame}
-                    size={56}
-                    style={{ borderRadius: 12, border: '2px solid #4a2e1a', background: '#fffaf0' }}
-                  />
-                </span>
-                <div style={{ flex: 1, fontSize: 12, fontWeight: 900 }}>
-                  <div style={{ fontSize: 15 }}>Lv.{prog.level} {prog.title}</div>
-                  <div>総XP: {prog.xp} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
-                  <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
-                    <div style={{ width: `${prog.currentLevelXp}%`, height: '100%', background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.55)' }} />
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    background: 'linear-gradient(180deg, #fffdf6 0%, #f7e9c8 100%)',
+                    padding: 10,
+                    borderRadius: 12,
+                    border: '1.5px solid #c9a25e',
+                    boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
+                  }}
+                >
+                  <span style={{ padding: selectedIconFrame ? 12 : 0 }}>
+                    <FramedAvatar
+                      cardType={avatarCardType}
+                      frameId={selectedIconFrame}
+                      size={56}
+                      style={{ borderRadius: 12, border: '2px solid #4a2e1a', background: '#fffaf0' }}
+                    />
+                  </span>
+                  <div style={{ flex: 1, fontSize: 12, fontWeight: 900 }}>
+                    <div style={{ fontSize: 15 }}>Lv.{prog.level} {prog.title}</div>
+                    <div className="tabular">総XP: {prog.xp} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
+                    <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{
+                          width: `${Math.min(100, Math.round((prog.currentLevelXp / Math.max(1, prog.nextLevelXp)) * 100))}%`,
+                        }}
+                        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                        style={{ height: '100%', background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.55)' }}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 900 }}>
-                表示名
-                <input
-                  type="text"
-                  maxLength={18}
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  style={{ padding: '8px 10px', borderRadius: 10, border: '2px solid #4a2e1a', background: '#fffdf7', fontSize: 14, fontWeight: 800 }}
-                />
-              </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 900 }}>
+                  表示名
+                  <input
+                    type="text"
+                    maxLength={18}
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    style={{ padding: '8px 10px', borderRadius: 10, border: '2px solid #4a2e1a', background: '#fffdf7', fontSize: 14, fontWeight: 800 }}
+                  />
+                </label>
 
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アイコンフレーム</div>
-                {ownedFrames.length === 0 ? (
-                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-                    ランクマッチのシーズン報酬でもらえます（最高到達ランクのフレーム）
-                  </div>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}>
-                    {[null, ...ownedFrames].map((fid) => (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アイコンフレーム</div>
+                  {ownedFrames.length === 0 ? (
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
+                      ランクマッチのシーズン報酬でもらえます（最高到達ランクのフレーム）
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}>
+                      {[null, ...ownedFrames].map((fid) => (
+                        <button
+                          key={fid ?? 'none'}
+                          type="button"
+                          onClick={() => equipSkin('frame', fid)}
+                          aria-label={fid ? shopName(fid) : 'フレームなし'}
+                          aria-pressed={selectedIconFrame === fid}
+                          style={{
+                            padding: 4,
+                            borderRadius: 10,
+                            border: selectedIconFrame === fid ? '2.5px solid #3465cc' : '2px solid #c9b075',
+                            background: selectedIconFrame === fid ? '#ebf2ff' : '#fffdf6',
+                            cursor: 'pointer',
+                            fontSize: 10,
+                            fontWeight: 900,
+                            minHeight: 48,
+                          }}
+                        >
+                          {fid ? (
+                            <img src={iconFrameImage(fid) ?? ''} alt="" style={{ width: '100%', height: 40, objectFit: 'contain' }} />
+                          ) : (
+                            'なし'
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アバターを選択</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+                    {AVATAR_CHOICES.map((cid) => (
                       <button
-                        key={fid ?? 'none'}
+                        key={cid}
                         type="button"
-                        onClick={() => equipSkin('frame', fid)}
-                        aria-label={fid ? shopName(fid) : 'フレームなし'}
-                        aria-pressed={selectedIconFrame === fid}
+                        onClick={() => setAvatarCardType(cid)}
+                        aria-label={cid}
                         style={{
                           padding: 4,
                           borderRadius: 10,
-                          border: selectedIconFrame === fid ? '2.5px solid #3465cc' : '2px solid #c9b075',
-                          background: selectedIconFrame === fid ? '#ebf2ff' : '#fffdf6',
+                          border: avatarCardType === cid ? '2.5px solid #3465cc' : '2px solid #c9b075',
+                          background: avatarCardType === cid ? '#ebf2ff' : '#fffdf6',
                           cursor: 'pointer',
-                          fontSize: 10,
-                          fontWeight: 900,
-                          minHeight: 48,
                         }}
                       >
-                        {fid ? (
-                          <img src={iconFrameImage(fid) ?? ''} alt="" style={{ width: '100%', height: 40, objectFit: 'contain' }} />
-                        ) : (
-                          'なし'
-                        )}
+                        <img src={cardTypeToImagePath(cid)} alt={cid} style={{ width: '100%', height: 42, objectFit: 'contain' }} />
                       </button>
                     ))}
                   </div>
-                )}
-              </div>
-
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 6 }}>アバターを選択</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
-                  {AVATAR_CHOICES.map((cid) => (
-                    <button
-                      key={cid}
-                      type="button"
-                      onClick={() => setAvatarCardType(cid)}
-                      aria-label={cid}
-                      style={{
-                        padding: 4,
-                        borderRadius: 10,
-                        border: avatarCardType === cid ? '2.5px solid #3465cc' : '2px solid #c9b075',
-                        background: avatarCardType === cid ? '#ebf2ff' : '#fffdf6',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <img src={cardTypeToImagePath(cid)} alt={cid} style={{ width: '100%', height: 42, objectFit: 'contain' }} />
-                    </button>
-                  ))}
                 </div>
-              </div>
 
-              <GameButton
-                variant="primary-gold"
-                fullWidth
-                onClick={() => {
-                  setPlayerName(nameDraft);
-                  setProfileOpen(false);
-                }}
-              >
-                保存して閉じる
-              </GameButton>
-            </ParchmentSheet>
-          </div>
-        </div>
-      )}
+                <GameButton
+                  variant="primary-gold"
+                  fullWidth
+                  onClick={() => {
+                    setPlayerName(nameDraft);
+                    setProfileOpen(false);
+                  }}
+                >
+                  保存して閉じる
+                </GameButton>
+              </ParchmentSheet>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {noticeOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 60,
-            background: 'rgba(28,17,8,0.55)',
-            backdropFilter: 'blur(4px)',
-            WebkitBackdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-          onClick={() => setNoticeOpen(false)}
-        >
-          <div style={{ width: '100%', maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '80dvh', overflowY: 'auto' }}>
-              <strong style={{ fontSize: 17 }}>王国のお知らせ（v2 更新情報）</strong>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, fontWeight: 700, lineHeight: 1.65, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <li>手描きの専用背景イラスト・王宮紋章エンブレム・SR/URカード光沢＆属性バトル演出を追加！</li>
-                <li>ホーム・戦場・ガチャは軽量な 2D 描画に統一され、カード鑑賞は 3D ビューアで 360° 眺められます。</li>
-                <li>マイデッキ4枠（コピー・名前変更・採用中絞り込み・レアリティ分布グラフ）に対応。</li>
-                <li>バトル終了後に自動記録される対戦履歴（直近12戦・ログ展開）＆リザルト XP/ログ確認。</li>
-                <li>ショップ並び替え・レア度色分け＆ガチャ獲得時の1タップ装備を追加。</li>
-                <li>PC操作：<code>1</code>〜<code>9</code> 手札選択 / <code>Space</code>・<code>Enter</code> ターン終了 / <code>Esc</code> メニュー。</li>
-              </ul>
-              <GameButton variant="primary-gold" fullWidth onClick={() => setNoticeOpen(false)}>
-                わかった
-              </GameButton>
-            </ParchmentSheet>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {noticeOpen && (
+          <motion.div
+            key="notice-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="王国のお知らせ"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 60,
+              background: 'rgba(28,17,8,0.55)',
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+            onClick={() => setNoticeOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.94, y: 12, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{ width: '100%', maxWidth: 400 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '80dvh', overflowY: 'auto' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 17 }}>王国のお知らせ（v2 更新情報）</strong>
+                  <RoundButton onClick={() => setNoticeOpen(false)} aria-label="閉じる">
+                    <PaintedIcon name="close" size={16} />
+                  </RoundButton>
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, fontWeight: 700, lineHeight: 1.65, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <li>手描きの専用背景イラスト・王宮紋章エンブレム・SR/URカード光沢＆属性バトル演出を追加！</li>
+                  <li>ホーム・戦場・ガチャは軽量な 2D 描画に統一され、カード鑑賞は 3D ビューアで 360° 眺められます。</li>
+                  <li>マイデッキ4枠（コピー・名前変更・採用中絞り込み・レアリティ分布グラフ）に対応。</li>
+                  <li>バトル終了後に自動記録される対戦履歴（直近12戦・ログ展開）＆リザルト XP/ログ確認。</li>
+                  <li>ショップ並び替え・レア度色分け＆ガチャ獲得時の1タップ装備を追加。</li>
+                  <li>PC操作：<code>1</code>〜<code>9</code> 手札選択 / <code>Space</code>・<code>Enter</code> ターン終了 / <code>Esc</code> メニュー。</li>
+                </ul>
+                <GameButton variant="primary-gold" fullWidth onClick={() => setNoticeOpen(false)}>
+                  わかった
+                </GameButton>
+              </ParchmentSheet>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
