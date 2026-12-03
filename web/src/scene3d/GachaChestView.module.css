@@ -111,6 +111,12 @@
   user-select: none;
 }
 
+.rarity-uncommon {
+  --cf-chest-glow: rgba(82, 208, 126, 0.88);
+  --cf-chest-ring: #7ee6a3;
+  --cf-chest-spark: #ccfae0;
+}
+
 .rarity-rare {
   --cf-chest-glow: rgba(96, 178, 255, 0.9);
   --cf-chest-ring: #88ccff;
@@ -180,6 +186,15 @@
   animation: cfChestFlash 540ms ease-out forwards;
 }
 
+@keyframes cfChestRaysSpin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
 .burstRing {
   position: absolute;
   z-index: 3;
@@ -190,6 +205,31 @@
   box-shadow: 0 0 18px var(--cf-chest-glow);
   pointer-events: none;
   animation: cfChestRing 560ms ease-out forwards;
+}
+
+.burstRing::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--cf-chest-spark);
+  opacity: 0;
+  animation: cfChestRing 620ms ease-out 110ms forwards;
+}
+
+.rarity-epic .burstFlash::after,
+.rarity-legendary .burstFlash::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, var(--cf-chest-glow) 0deg 12deg, transparent 12deg 28deg);
+  opacity: 0.45;
+  animation: cfChestRaysSpin 9s linear infinite;
+  pointer-events: none;
 }
 
 .spark {
@@ -223,7 +263,9 @@
   .chestCharge,
   .chestReveal,
   .burstFlash,
+  .burstFlash::after,
   .burstRing,
+  .burstRing::after,
   .spark,
   .idleSpark {
     animation: none;
