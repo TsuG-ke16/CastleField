@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { DebugControls } from '../engine/adapter';
 import { parseCardList } from '../engine/debugMode';
 import { GameButton } from '../components/ui/GameButton';
+import { PaintedIcon } from '../components/ui/PaintedIcon';
 import type { GameState } from '../engine/types';
 
 const inputStyle = {
@@ -53,31 +54,49 @@ export function BattleDebugPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px dashed #c9a25e', paddingTop: 8 }}>
-      <strong style={{ fontSize: 14 }}>🛠 デバッグ（?debug=1）</strong>
+      <strong style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <PaintedIcon name="settings" size={16} />
+        デバッグ（?debug=1）
+      </strong>
       <div style={{ fontSize: 11, fontWeight: 700 }}>
         乱数の種：{seed ?? '毎回変わる'}（URL に ?seed=数 で固定）・JS のエンジンで動いています
       </div>
-      {players.map((pid) => (
-        <div key={pid} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, fontWeight: 900, width: 64 }}>{pid === me ? 'あなた' : pid}の城</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            aria-label={`${pid} の城HP`}
-            placeholder={`${state.players[pid]?.castleHp ?? ''}`}
-            value={hp[pid] ?? ''}
-            onChange={(e) => setHp({ ...hp, [pid]: e.target.value })}
-            style={inputStyle}
-          />
-          <GameButton
-            size="sm"
-            onClick={() => report(debug.setCastleHp(pid, Math.trunc(Number(hp[pid]))), `${pid} の城HPを変えました`)}
-            disabled={!hp[pid]}
-          >
-            城HP
-          </GameButton>
-        </div>
-      ))}
+      {players.map((pid) => {
+        const label = pid === me ? 'あなた' : pid;
+        const maxHp = state.players[pid]?.castleMaxHp ?? 20;
+        const lowHp = Math.max(1, Math.floor(maxHp * 0.3));
+        const applyHp = (val: number) => {
+          setHp((prev) => ({ ...prev, [pid]: String(val) }));
+          report(debug.setCastleHp(pid, val), `${label}の城HPを ${val} にしました`);
+        };
+        return (
+          <div key={pid} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12, fontWeight: 900, width: 64 }}>{label}の城</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              aria-label={`${pid} の城HP`}
+              placeholder={`${state.players[pid]?.castleHp ?? ''}`}
+              value={hp[pid] ?? ''}
+              onChange={(e) => setHp({ ...hp, [pid]: e.target.value })}
+              style={inputStyle}
+            />
+            <GameButton
+              size="sm"
+              onClick={() => report(debug.setCastleHp(pid, Math.trunc(Number(hp[pid]))), `${label}の城HPを変えました`)}
+              disabled={!hp[pid]}
+            >
+              城HP
+            </GameButton>
+            <GameButton size="sm" variant="normal-stone" onClick={() => applyHp(lowHp)}>
+              30%
+            </GameButton>
+            <GameButton size="sm" variant="danger-ruby" onClick={() => applyHp(1)}>
+              HP1
+            </GameButton>
+          </div>
+        );
+      })}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         <input
           type="text"
@@ -119,7 +138,18 @@ export function BattleDebugPanel({
         </GameButton>
       </div>
       {note && (
-        <div role="status" style={{ fontSize: 12, fontWeight: 800 }}>
+        <div
+          role="status"
+          style={{
+            fontSize: 12,
+            fontWeight: 800,
+            padding: '6px 10px',
+            borderRadius: 8,
+            background: '#f7ead0',
+            border: '1.5px solid #c9a25e',
+            color: '#4a2e1a',
+          }}
+        >
           {note}
         </div>
       )}
