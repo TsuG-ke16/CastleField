@@ -63,11 +63,14 @@ export function GameCard({
   return (
     <motion.div
       role="button"
-      tabIndex={0}
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled || undefined}
       whileTap={disabled ? undefined : { scale: 0.95 }}
-      onClick={onClick}
+      onClick={() => {
+        if (!disabled) onClick?.();
+      }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (!disabled && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           onClick?.();
         }
