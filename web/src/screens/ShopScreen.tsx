@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { getSkinPreviewImage } from '../engine/skinUtils';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
@@ -48,6 +49,24 @@ export function ShopScreen() {
   const [affordableOnly, setAffordableOnly] = useState(false);
   const [sortBy, setSortBy] = useState<ShopSortMode>('default');
   const [previewBackSkin, setPreviewBackSkin] = useState<{ id: string; name: string } | null>(null);
+  const [armedBuyId, setArmedBuyId] = useState<string | null>(null);
+  const [purchaseToast, setPurchaseToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setArmedBuyId(null);
+  }, [usePoints, category]);
+
+  useEffect(() => {
+    if (!armedBuyId) return;
+    const timer = window.setTimeout(() => setArmedBuyId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [armedBuyId]);
+
+  useEffect(() => {
+    if (!purchaseToast) return;
+    const timer = window.setTimeout(() => setPurchaseToast(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [purchaseToast]);
 
   const sampleCardEntry = useMemo(() => {
     const cards = data?.cards || {};
@@ -94,8 +113,16 @@ export function ShopScreen() {
     <section className={styles.page} aria-label="王国ショップ">
       <div className={styles.headerRow}>
         <h1 className={styles.title}>王国ショップ</h1>
-        <span className={`${styles.headerPill} tabular`}>
-          交換pt {points.toLocaleString()} ・ 所持 {ownedSkins.length}種
+        <span className={`${styles.headerPill} tabular`} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          {!usePoints ? (
+            <>
+              <PaintedIcon name="coin" size={14} />
+              <span>{coins.toLocaleString()}</span>
+            </>
+          ) : (
+            <span>交換pt {points.toLocaleString()}</span>
+          )}
+          <span>・所持 {ownedSkins.length}種</span>
         </span>
       </div>
 
@@ -126,39 +153,76 @@ export function ShopScreen() {
         </RoundButton>
       </div>
 
-      {showFilter && (
-        <div className={styles.filterDrawer}>
-          <input
-            type="search"
-            className={styles.searchInput}
-            placeholder="名前で探す…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select
-            aria-label="並び替え"
-            className={styles.sortSelect}
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as ShopSortMode)}
+      <AnimatePresence initial={false}>
+        {purchaseToast && (
+          <motion.div
+            key={purchaseToast}
+            role="status"
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 12,
+              background: 'linear-gradient(180deg, #fffef5 0%, #fae5a8 100%)',
+              border: '1.5px solid #c99a3e',
+              boxShadow: 'inset 0 1px 0 #ffffff, 0 2px 6px rgba(74, 46, 26, 0.16)',
+              fontSize: 12,
+              fontWeight: 900,
+              color: '#4a2e1a',
+              textAlign: 'center',
+            }}
           >
-            <option value="default">おすすめ順</option>
-            <option value="priceAsc">価格が安い順</option>
-            <option value="priceDesc">価格が高い順</option>
-            <option value="rarityDesc">レア度が高い順</option>
-          </select>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800 }}>
-            <input
-              type="checkbox"
-              checked={affordableOnly}
-              onChange={(e) => setAffordableOnly(e.target.checked)}
-            />
-            いま買えるものだけ
-          </label>
-          <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 900, alignSelf: 'center', color: 'var(--cf-ink-muted)' }} className="tabular">
-            表示 {items.length}件 ・ 所持 {ownedSkins.length}件
-          </span>
-        </div>
-      )}
+            {purchaseToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence initial={false}>
+        {showFilter && (
+          <motion.div
+            key="shop-filter-drawer"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className={styles.filterDrawer}>
+              <input
+                type="search"
+                className={styles.searchInput}
+                placeholder="名前で探す…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <select
+                aria-label="並び替え"
+                className={styles.sortSelect}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as ShopSortMode)}
+              >
+                <option value="default">おすすめ順</option>
+                <option value="priceAsc">価格が安い順</option>
+                <option value="priceDesc">価格が高い順</option>
+                <option value="rarityDesc">レア度が高い順</option>
+              </select>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800 }}>
+                <input
+                  type="checkbox"
+                  checked={affordableOnly}
+                  onChange={(e) => setAffordableOnly(e.target.checked)}
+                />
+                いま買えるものだけ
+              </label>
+              <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 900, alignSelf: 'center', color: 'var(--cf-ink-muted)' }} className="tabular">
+                表示 {items.length}件 ・ 所持 {ownedSkins.length}件
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className={styles.catStrip} role="tablist" aria-label="ショップカテゴリ">
         {CATEGORIES.map((c) => (
@@ -276,9 +340,26 @@ export function ShopScreen() {
                 <GameButton
                   size="sm"
                   fullWidth
-                  variant={owned ? 'normal-stone' : canBuy ? 'primary-gold' : 'normal-stone'}
+                  variant={
+                    owned
+                      ? 'normal-stone'
+                      : armedBuyId === item.id
+                        ? 'selected-royal'
+                        : canBuy
+                          ? 'primary-gold'
+                          : 'normal-stone'
+                  }
                   disabled={!canBuy}
-                  onClick={() => price !== null && buyShopItem(item.id, price, usePoints)}
+                  onClick={() => {
+                    if (price === null || !canBuy) return;
+                    if (armedBuyId !== item.id) {
+                      setArmedBuyId(item.id);
+                      return;
+                    }
+                    setArmedBuyId(null);
+                    buyShopItem(item.id, price, usePoints);
+                    setPurchaseToast(`「${item.name}」を${usePoints ? '交換' : '購入'}しました！`);
+                  }}
                 >
                   {owned
                     ? '所持済み'
@@ -286,9 +367,13 @@ export function ShopScreen() {
                       ? item.rankReward
                         ? 'ランク報酬'
                         : 'ガチャ・交換で入手'
-                      : usePoints
-                        ? `交換 ${price}pt`
-                        : `買う ${price}`}
+                      : armedBuyId === item.id
+                        ? usePoints
+                          ? 'もう一度押して交換'
+                          : 'もう一度押して購入'
+                        : usePoints
+                          ? `交換 ${price}pt`
+                          : `買う ${price}`}
                 </GameButton>
               )}
             </div>
