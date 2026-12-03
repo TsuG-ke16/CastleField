@@ -149,6 +149,13 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             activeGroup: grp,
           } = propsRef.current;
           const unlockedSet = new Set(unl);
+          const unlockableSet = new Set<string>();
+          for (const [aId, bId] of es) {
+            const aReady = aId === 'START' || unlockedSet.has(aId);
+            const bReady = bId === 'START' || unlockedSet.has(bId);
+            if (aReady && !bReady) unlockableSet.add(bId);
+            if (bReady && !aReady) unlockableSet.add(aId);
+          }
           const byId = new Map(ns.map((n) => [n.id, n]));
 
           edgeLayer.clear();
@@ -186,6 +193,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             const isStart = n.id === 'START';
             const isUltimate = n.kind === 'ultimate' || n.kind === '奥義';
             const isUnlocked = isStart || unlockedSet.has(n.id);
+            const isUnlockable = !isUnlocked && unlockableSet.has(n.id);
             const isSelected = n.id === sel;
             const isDimmed = Boolean(grp && !isStart && n.group !== grp);
             const r = isStart ? 26 : isUltimate ? 20 : 13;
@@ -195,15 +203,26 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             if (isStart || isUltimate || isSelected) {
               g.circle(0, 0, r + 6);
               g.fill({ color: isSelected ? 0x3465cc : 0xffe37a, alpha: isDimmed ? 0.12 : 0.36 });
+            } else if (isUnlockable) {
+              g.circle(0, 0, r + 5);
+              g.fill({ color: 0x58c47a, alpha: isDimmed ? 0.1 : 0.28 });
             }
             g.circle(0, 0, r);
             g.fill({
-              color: isStart ? 0x3465cc : isUnlocked ? 0x5b8df0 : isUltimate ? 0xffc64d : 0xfff8e6,
+              color: isStart
+                ? 0x3465cc
+                : isUnlocked
+                  ? 0x5b8df0
+                  : isUltimate
+                    ? 0xffc64d
+                    : isUnlockable
+                      ? 0xfff3c4
+                      : 0xfff8e6,
               alpha: isDimmed ? 0.28 : 1,
             });
             g.stroke({
-              width: isSelected ? 4 : 2.5,
-              color: isSelected ? 0xffb833 : 0x4a2e1a,
+              width: isSelected ? 4 : isUnlockable ? 3 : 2.5,
+              color: isSelected ? 0xffb833 : isUnlockable ? 0x3b8c52 : 0x4a2e1a,
               alpha: isDimmed ? 0.3 : 1,
             });
             if (isStart || isUltimate || isUnlocked) {
@@ -239,6 +258,11 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
           }
         };
 
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
         let pulsePhase = 0;
         app.ticker.add((ticker) => {
           if (destroyed) return;
@@ -249,7 +273,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
           const node = propsRef.current.nodes.find((n) => n.id === sel);
           if (!node) return;
           const baseR = node.id === 'START' ? 26 : node.kind === 'ultimate' || node.kind === '奥義' ? 20 : 13;
-          const wave = (Math.sin(pulsePhase) + 1) * 0.5;
+          const wave = reducedMotion ? 0.35 : (Math.sin(pulsePhase) + 1) * 0.5;
           pulseLayer
             .circle(node.x, node.y, baseR + 6 + wave * 8)
             .stroke({ width: 3, color: 0xffe37a, alpha: 0.72 - wave * 0.42 });
@@ -268,6 +292,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
 
         const onDown = (e: PointerEvent) => {
           pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          el.style.cursor = 'grabbing';
           if (pointers.size === 1) {
             prevX = e.clientX;
             prevY = e.clientY;
@@ -309,6 +334,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
 
         const onUp = (e: PointerEvent) => {
           pointers.delete(e.pointerId);
+          if (pointers.size === 0) el.style.cursor = 'grab';
           if (pointers.size === 1) {
             const remaining = Array.from(pointers.values())[0];
             prevX = remaining.x;
@@ -358,6 +384,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
     return (
       <div
         ref={hostRef}
+        aria-label="スキルツリーマップ"
         style={{
           width: '100%',
           height: '100%',
