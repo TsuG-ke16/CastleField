@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { SkillTreeCanvas, type SkillTreeCanvasHandle } from '../pixi/SkillTreeCanvas';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
@@ -12,6 +12,17 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [resetArmed, setResetArmed] = useState(false);
+
+  useEffect(() => {
+    if (!resetArmed) return;
+    if (unlockedSkills.length === 0) {
+      setResetArmed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setResetArmed(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [resetArmed, unlockedSkills.length]);
 
   const nodes = useMemo(() => {
     const raw = data?.skillTree;
@@ -98,6 +109,19 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
     [nodes, selectedId]
   );
 
+  const unlockedByGroup = useMemo(() => {
+    const unlockedSet = new Set(unlockedSkills);
+    const counts = new Map<string, number>();
+    for (const n of nodes) {
+      if (n.group && n.group !== 'START' && unlockedSet.has(n.id)) {
+        counts.set(n.group, (counts.get(n.group) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [nodes, unlockedSkills]);
+
+  const isMaxed = unlockedSkills.length >= 12;
+
   const isUnlocked = selectedNode ? unlockedSkills.includes(selectedNode.id) : false;
 
   return (
@@ -147,10 +171,14 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             fontSize: 12,
             padding: '3px 10px',
             borderRadius: 999,
-            background: 'linear-gradient(180deg, #27489e 0%, #152b69 100%)',
-            border: '1.5px solid #ffd98a',
-            color: '#ffe37a',
-            boxShadow: 'inset 0 1px 0 rgba(255, 245, 210, 0.35), 0 2px 0 rgba(20, 38, 88, 0.45)',
+            background: isMaxed
+              ? 'linear-gradient(180deg, #ffe785 0%, #f5b726 100%)'
+              : 'linear-gradient(180deg, #27489e 0%, #152b69 100%)',
+            border: isMaxed ? '1.5px solid #4a2e1a' : '1.5px solid #ffd98a',
+            color: isMaxed ? '#4a2e1a' : '#ffe37a',
+            boxShadow: isMaxed
+              ? 'inset 0 1px 0 #fff9d6, 0 2px 6px rgba(245, 183, 38, 0.45)'
+              : 'inset 0 1px 0 rgba(255, 245, 210, 0.35), 0 2px 0 rgba(20, 38, 88, 0.45)',
           }}
         >
           {unlockedSkills.length}/12pt
@@ -203,8 +231,21 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             ヒット {matchedCount}件
           </span>
         )}
-        <GameButton size="sm" variant="danger-ruby" onClick={resetSkills} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
-          全リセット
+        <GameButton
+          size="sm"
+          variant={resetArmed ? 'danger-ruby' : 'normal-stone'}
+          disabled={unlockedSkills.length === 0}
+          onClick={() => {
+            if (!resetArmed) {
+              setResetArmed(true);
+              return;
+            }
+            setResetArmed(false);
+            resetSkills();
+          }}
+          style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+        >
+          {resetArmed ? 'もう一度押す' : '全リセット'}
         </GameButton>
       </div>
 
@@ -248,35 +289,62 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
           >
             すべて
           </button>
-          {groups.map((g) => (
-            <button
-              key={g}
-              type="button"
-              onClick={() => setActiveGroup(activeGroup === g ? null : g)}
-              style={{
-                flexShrink: 0,
-                minHeight: 44,
-                minWidth: 44,
-                padding: '4px 10px',
-                borderRadius: 999,
-                border: '2px solid #4a2e1a',
-                background:
-                  activeGroup === g
+          {groups.map((g) => {
+            const count = unlockedByGroup.get(g) || 0;
+            const active = activeGroup === g;
+            return (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setActiveGroup(active ? null : g)}
+                style={{
+                  flexShrink: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  minHeight: 44,
+                  minWidth: 44,
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  border: '2px solid #4a2e1a',
+                  background: active
                     ? 'linear-gradient(180deg, #5b8ef2 0%, #3465cc 60%, #22479b 100%)'
                     : 'linear-gradient(180deg, #fffef8 0%, #f4e3bd 100%)',
-                boxShadow:
-                  activeGroup === g
+                  boxShadow: active
                     ? 'inset 0 1.5px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 1.5px #ffd98a, 0 2px 0 rgba(26, 48, 104, 0.45)'
                     : 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.22)',
-                color: activeGroup === g ? '#fffaf0' : '#4a2e1a',
-                fontSize: 11,
-                fontWeight: 900,
-                cursor: 'pointer',
-              }}
-            >
-              {g}系
-            </button>
-          ))}
+                  color: active ? '#fffaf0' : '#4a2e1a',
+                  fontSize: 11,
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                }}
+              >
+                <span>{g}系</span>
+                {count > 0 && (
+                  <span
+                    className="tabular"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      minWidth: 18,
+                      height: 18,
+                      padding: '0 5px',
+                      borderRadius: 999,
+                      background: 'linear-gradient(180deg, #ffe785 0%, #f5b726 100%)',
+                      border: '1px solid #4a2e1a',
+                      color: '#4a2e1a',
+                      fontSize: 10,
+                      fontWeight: 900,
+                      lineHeight: 1,
+                    }}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -300,6 +368,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
+            transition: 'bottom 180ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
           aria-label="ズーム操作"
         >
@@ -314,80 +383,83 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
           </RoundButton>
         </div>
 
-        {selectedNode && (
-          <motion.div
-            key={selectedNode.id}
-            initial={{ y: 18, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.16 }}
-            style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 10, maxWidth: 460, margin: '0 auto' }}
-          >
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  paddingBottom: 6,
-                  borderBottom: '1.5px dashed #c9a25e',
-                }}
-              >
-                <strong style={{ fontSize: 16 }}>
-                  {selectedNode.name} <small style={{ color: 'var(--cf-ink-muted)' }}>{selectedNode.id}</small>
-                </strong>
-                <RoundButton onClick={() => setSelectedId(null)} aria-label="閉じる">
-                  <PaintedIcon name="close" size={16} />
-                </RoundButton>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <span
+        <AnimatePresence>
+          {selectedNode && (
+            <motion.div
+              key={selectedNode.id}
+              initial={{ y: 24, opacity: 0, scale: 0.98 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 20, opacity: 0, scale: 0.98 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 10, maxWidth: 460, margin: '0 auto' }}
+            >
+              <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
                   style={{
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    border: '1.5px solid #4a2e1a',
-                    background: isUnlocked
-                      ? 'linear-gradient(180deg, #43b06f 0%, #287a4a 100%)'
-                      : 'linear-gradient(180deg, #fffef8 0%, #ead6a4 100%)',
-                    color: isUnlocked ? '#fffaf0' : '#4a2e1a',
-                    fontSize: 10,
-                    fontWeight: 900,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    paddingBottom: 6,
+                    borderBottom: '1.5px dashed #c9a25e',
                   }}
                 >
-                  {isUnlocked ? '取得済み' : '未取得'}
-                </span>
-                <span
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    border: '1.5px solid #4a2e1a',
-                    background:
-                      selectedNode.kind === 'ultimate'
-                        ? 'linear-gradient(180deg, #ffe37a 0%, #f5b726 100%)'
-                        : 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)',
-                    color: selectedNode.kind === 'ultimate' ? '#4a2e1a' : '#fffaf0',
-                    fontSize: 10,
-                    fontWeight: 900,
-                  }}
-                >
-                  {selectedNode.kind === 'ultimate' ? '奥義' : `${selectedNode.group}系`}
-                </span>
-              </div>
-              <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-                {selectedNode.desc || `系統: ${selectedNode.group}`}
-              </p>
-              {selectedNode.id !== 'START' && (
-                <GameButton
-                  size="sm"
-                  fullWidth
-                  variant={isUnlocked ? 'danger-ruby' : 'primary-gold'}
-                  onClick={() => toggleSkillNode(selectedNode.id)}
-                >
-                  {isUnlocked ? '解除する' : 'このスキルを取得'}
-                </GameButton>
-              )}
-            </ParchmentSheet>
-          </motion.div>
-        )}
+                  <strong style={{ fontSize: 16 }}>
+                    {selectedNode.name} <small style={{ color: 'var(--cf-ink-muted)' }}>{selectedNode.id}</small>
+                  </strong>
+                  <RoundButton onClick={() => setSelectedId(null)} aria-label="閉じる">
+                    <PaintedIcon name="close" size={16} />
+                  </RoundButton>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      border: '1.5px solid #4a2e1a',
+                      background: isUnlocked
+                        ? 'linear-gradient(180deg, #43b06f 0%, #287a4a 100%)'
+                        : 'linear-gradient(180deg, #fffef8 0%, #ead6a4 100%)',
+                      color: isUnlocked ? '#fffaf0' : '#4a2e1a',
+                      fontSize: 10,
+                      fontWeight: 900,
+                    }}
+                  >
+                    {isUnlocked ? '取得済み' : '未取得'}
+                  </span>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      border: '1.5px solid #4a2e1a',
+                      background:
+                        selectedNode.kind === 'ultimate'
+                          ? 'linear-gradient(180deg, #ffe37a 0%, #f5b726 100%)'
+                          : 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)',
+                      color: selectedNode.kind === 'ultimate' ? '#4a2e1a' : '#fffaf0',
+                      fontSize: 10,
+                      fontWeight: 900,
+                    }}
+                  >
+                    {selectedNode.kind === 'ultimate' ? '奥義' : `${selectedNode.group}系`}
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
+                  {selectedNode.desc || `系統: ${selectedNode.group}`}
+                </p>
+                {selectedNode.id !== 'START' && (
+                  <GameButton
+                    size="sm"
+                    fullWidth
+                    variant={isUnlocked ? 'danger-ruby' : 'primary-gold'}
+                    onClick={() => toggleSkillNode(selectedNode.id)}
+                  >
+                    {isUnlocked ? '解除する' : 'このスキルを取得'}
+                  </GameButton>
+                )}
+              </ParchmentSheet>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </section>
   );
