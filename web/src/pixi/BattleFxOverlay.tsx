@@ -513,10 +513,21 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
         }
       };
 
+      const onVisibilityChange = () => {
+        if (destroyed || !app.ticker) return;
+        if (document.hidden) {
+          app.ticker.stop();
+        } else {
+          app.ticker.start();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
       void startPixi();
 
       return () => {
         destroyed = true;
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         spriteLayerRef.current = null;
         fxPlayerRef.current?.dispose();
         fxPlayerRef.current = null;
