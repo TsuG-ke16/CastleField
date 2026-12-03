@@ -36,7 +36,10 @@ interface Particle {
   maxLife: number;
   size: number;
   color: number;
-  kind: 'circle' | 'streak' | 'confetti';
+  kind: 'circle' | 'streak' | 'confetti' | 'star';
+  drag?: number;
+  gravity?: number;
+  outlined?: boolean;
 }
 
 interface Ring {
@@ -47,6 +50,7 @@ interface Ring {
   life: number;
   maxLife: number;
   color: number;
+  flash?: boolean;
 }
 
 const CONFETTI_COLORS = [0xffd24c, 0x4da3e8, 0xf25b4b, 0x63d471, 0xc77dff];
@@ -79,195 +83,219 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
           }) ?? true;
         if (!keepParticles) return;
 
-        const baseCount = propsRef.current.quality === '2d' ? 14 : 30;
-        const count = propsRef.current.reducedMotion ? Math.max(4, Math.floor(baseCount * 0.4)) : baseCount;
+        const baseCount = propsRef.current.quality === '2d' ? 24 : 30;
+        const count = propsRef.current.reducedMotion ? Math.max(6, Math.floor(baseCount * 0.4)) : baseCount;
         const list = particlesRef.current;
 
         if (kind === 'fire') {
-          ringsRef.current.push({ x: cx, y: h * 0.25, r: 8, maxR: 78, life: 0.44, maxLife: 0.44, color: 0xff7b29 });
-          ringsRef.current.push({ x: cx, y: h * 0.25, r: 4, maxR: 48, life: 0.34, maxLife: 0.34, color: 0xffe066 });
+          ringsRef.current.push({ x: cx, y: h * 0.25, r: 8, maxR: 88, life: 0.46, maxLife: 0.46, color: 0xff7b29, flash: true });
+          ringsRef.current.push({ x: cx, y: h * 0.25, r: 4, maxR: 54, life: 0.34, maxLife: 0.34, color: 0xffe066 });
           for (let i = 0; i < count; i++) {
             const ang = (Math.PI * 2 * i) / count + Math.random() * 0.3;
-            const spd = 70 + Math.random() * 140;
+            const spd = 85 + Math.random() * 155;
             list.push({
               x: cx,
               y: h * 0.25,
               vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd - 30,
-              life: 0.55 + Math.random() * 0.25,
-              maxLife: 0.8,
-              size: 4 + Math.random() * 5,
+              vy: Math.sin(ang) * spd - 35,
+              life: 0.55 + Math.random() * 0.28,
+              maxLife: 0.83,
+              size: 4.5 + Math.random() * 5,
               color: i % 3 === 0 ? 0xffe066 : i % 2 === 0 ? 0xff7b29 : 0xde3b32,
-              kind: 'circle',
+              kind: i % 4 === 0 ? 'star' : 'circle',
+              drag: 0.93,
+              gravity: -40,
+              outlined: true,
             });
           }
         } else if (kind === 'thunder') {
-          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 92, life: 0.36, maxLife: 0.36, color: 0x70e4ff });
-          ringsRef.current.push({ x: cx, y: cy, r: 6, maxR: 54, life: 0.26, maxLife: 0.26, color: 0xfff07a });
+          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 102, life: 0.38, maxLife: 0.38, color: 0x70e4ff, flash: true });
+          ringsRef.current.push({ x: cx, y: cy, r: 6, maxR: 58, life: 0.26, maxLife: 0.26, color: 0xfff07a });
           for (let i = 0; i < count; i++) {
             const ang = Math.random() * Math.PI * 2;
-            const spd = 120 + Math.random() * 190;
+            const spd = 135 + Math.random() * 210;
             list.push({
               x: cx + (Math.random() - 0.5) * 80,
               y: cy + (Math.random() - 0.5) * 40,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd,
-              life: 0.32 + Math.random() * 0.18,
-              maxLife: 0.5,
-              size: 2.5 + Math.random() * 3,
+              life: 0.34 + Math.random() * 0.2,
+              maxLife: 0.54,
+              size: 3 + Math.random() * 3,
               color: i % 2 === 0 ? 0x8ef3ff : 0xfff07a,
-              kind: 'streak',
+              kind: i % 3 === 0 ? 'star' : 'streak',
+              drag: 0.91,
+              outlined: i % 3 === 0,
             });
           }
         } else if (kind === 'water') {
-          ringsRef.current.push({ x: cx, y: cy, r: 8, maxR: 78, life: 0.46, maxLife: 0.46, color: 0x44d1ff });
-          ringsRef.current.push({ x: cx, y: cy, r: 4, maxR: 46, life: 0.32, maxLife: 0.32, color: 0xffffff });
+          ringsRef.current.push({ x: cx, y: cy, r: 8, maxR: 84, life: 0.48, maxLife: 0.48, color: 0x44d1ff, flash: true });
+          ringsRef.current.push({ x: cx, y: cy, r: 4, maxR: 50, life: 0.34, maxLife: 0.34, color: 0xffffff });
           for (let i = 0; i < count; i++) {
             const ang = (Math.PI * 2 * i) / count + Math.random() * 0.25;
-            const spd = 65 + Math.random() * 115;
+            const spd = 75 + Math.random() * 125;
             list.push({
               x: cx,
               y: cy,
               vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd - 20,
-              life: 0.5 + Math.random() * 0.25,
-              maxLife: 0.75,
-              size: 3.5 + Math.random() * 4,
+              vy: Math.sin(ang) * spd - 35,
+              life: 0.52 + Math.random() * 0.26,
+              maxLife: 0.78,
+              size: 4 + Math.random() * 4.5,
               color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0x7ee8ff : 0x3ba8f5,
-              kind: 'circle',
+              kind: i % 4 === 0 ? 'star' : 'circle',
+              drag: 0.94,
+              gravity: 110,
+              outlined: true,
             });
           }
         } else if (kind === 'wind') {
-          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 84, life: 0.4, maxLife: 0.4, color: 0x6ce8a0 });
+          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 92, life: 0.42, maxLife: 0.42, color: 0x6ce8a0 });
           for (let i = 0; i < count; i++) {
             const ang = -Math.PI * 0.35 + (Math.random() - 0.5) * 0.9;
-            const spd = 135 + Math.random() * 145;
+            const spd = 145 + Math.random() * 155;
             list.push({
               x: cx + (Math.random() - 0.5) * 100,
               y: cy + (Math.random() - 0.5) * 60,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd,
-              life: 0.36 + Math.random() * 0.2,
-              maxLife: 0.56,
-              size: 2.5 + Math.random() * 2.5,
+              life: 0.38 + Math.random() * 0.22,
+              maxLife: 0.6,
+              size: 3 + Math.random() * 2.5,
               color: i % 2 === 0 ? 0x9ff5c4 : 0xe3fff0,
-              kind: 'streak',
+              kind: i % 4 === 0 ? 'star' : 'streak',
+              drag: 0.94,
             });
           }
         } else if (kind === 'earth') {
-          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 74, life: 0.42, maxLife: 0.42, color: 0xd48b3b });
+          ringsRef.current.push({ x: cx, y: cy, r: 10, maxR: 82, life: 0.44, maxLife: 0.44, color: 0xd48b3b, flash: true });
           for (let i = 0; i < count; i++) {
             const ang = Math.random() * Math.PI * 2;
-            const spd = 55 + Math.random() * 105;
+            const spd = 65 + Math.random() * 115;
             list.push({
               x: cx + (Math.random() - 0.5) * 50,
               y: cy + (Math.random() - 0.5) * 30,
               vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd - 15,
-              life: 0.48 + Math.random() * 0.22,
-              maxLife: 0.7,
-              size: 4 + Math.random() * 4.5,
+              vy: Math.sin(ang) * spd - 40,
+              life: 0.5 + Math.random() * 0.24,
+              maxLife: 0.74,
+              size: 4.5 + Math.random() * 4.5,
               color: i % 3 === 0 ? 0xf2c56b : i % 2 === 0 ? 0xc97a2e : 0x8c5628,
               kind: 'confetti',
+              drag: 0.94,
+              gravity: 160,
+              outlined: true,
             });
           }
         } else if (kind === 'shield') {
-          ringsRef.current.push({ x: cx, y: h * 0.68, r: 12, maxR: 76, life: 0.44, maxLife: 0.44, color: 0x5da4ff });
-          ringsRef.current.push({ x: cx, y: h * 0.68, r: 8, maxR: 54, life: 0.36, maxLife: 0.36, color: 0xffe37a });
+          ringsRef.current.push({ x: cx, y: h * 0.68, r: 12, maxR: 84, life: 0.46, maxLife: 0.46, color: 0x5da4ff, flash: true });
+          ringsRef.current.push({ x: cx, y: h * 0.68, r: 8, maxR: 58, life: 0.36, maxLife: 0.36, color: 0xffe37a });
           for (let i = 0; i < count; i++) {
             const ang = (Math.PI * 2 * i) / count;
-            const spd = 75 + Math.random() * 90;
+            const spd = 85 + Math.random() * 95;
             list.push({
               x: cx,
               y: h * 0.68,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd,
-              life: 0.38 + Math.random() * 0.18,
-              maxLife: 0.56,
-              size: 2.5 + Math.random() * 2.5,
+              life: 0.4 + Math.random() * 0.2,
+              maxLife: 0.6,
+              size: 3 + Math.random() * 3,
               color: i % 2 === 0 ? 0xffe885 : 0x8ac4ff,
-              kind: 'streak',
+              kind: i % 3 === 0 ? 'star' : 'streak',
+              drag: 0.92,
+              outlined: i % 3 === 0,
             });
           }
         } else if (kind === 'fuse') {
-          ringsRef.current.push({ x: cx, y: h * 0.62, r: 8, maxR: 82, life: 0.52, maxLife: 0.52, color: 0xc77dff });
-          ringsRef.current.push({ x: cx, y: h * 0.62, r: 6, maxR: 52, life: 0.42, maxLife: 0.42, color: 0xffd24c });
+          ringsRef.current.push({ x: cx, y: h * 0.62, r: 8, maxR: 90, life: 0.54, maxLife: 0.54, color: 0xc77dff, flash: true });
+          ringsRef.current.push({ x: cx, y: h * 0.62, r: 6, maxR: 56, life: 0.42, maxLife: 0.42, color: 0xffd24c });
           for (let i = 0; i < count; i++) {
             const ang = (Math.PI * 2 * i) / count + Math.random() * 0.2;
-            const spd = 60 + Math.random() * 110;
+            const spd = 70 + Math.random() * 120;
             list.push({
               x: cx,
               y: h * 0.62,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd - 24,
-              life: 0.54 + Math.random() * 0.24,
-              maxLife: 0.78,
-              size: 3.5 + Math.random() * 4,
+              life: 0.56 + Math.random() * 0.26,
+              maxLife: 0.82,
+              size: 4 + Math.random() * 4.5,
               color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0xffe37a : 0xd69eff,
-              kind: 'circle',
+              kind: 'star',
+              drag: 0.93,
+              outlined: true,
             });
           }
         } else if (kind === 'heal') {
-          ringsRef.current.push({ x: cx, y: h * 0.72, r: 10, maxR: 64, life: 0.5, maxLife: 0.5, color: 0x6ce88a });
+          ringsRef.current.push({ x: cx, y: h * 0.72, r: 10, maxR: 72, life: 0.52, maxLife: 0.52, color: 0x6ce88a });
           for (let i = 0; i < count; i++) {
             list.push({
               x: cx + (Math.random() - 0.5) * 120,
               y: h * 0.75 + (Math.random() - 0.5) * 30,
               vx: (Math.random() - 0.5) * 30,
-              vy: -55 - Math.random() * 70,
-              life: 0.7 + Math.random() * 0.3,
-              maxLife: 1.0,
-              size: 3.5 + Math.random() * 4,
+              vy: -60 - Math.random() * 75,
+              life: 0.72 + Math.random() * 0.32,
+              maxLife: 1.04,
+              size: 4 + Math.random() * 4.5,
               color: i % 2 === 0 ? 0x6ce88a : 0xfff3a1,
-              kind: 'circle',
+              kind: i % 2 === 0 ? 'star' : 'circle',
+              drag: 0.96,
+              outlined: true,
             });
           }
         } else if (kind === 'deploy') {
-          ringsRef.current.push({ x: cx, y: cy, r: 6, maxR: 54, life: 0.36, maxLife: 0.36, color: 0xffd25a });
-          for (let i = 0; i < Math.floor(count * 0.7); i++) {
+          ringsRef.current.push({ x: cx, y: cy, r: 6, maxR: 60, life: 0.38, maxLife: 0.38, color: 0xffd25a });
+          for (let i = 0; i < Math.floor(count * 0.75); i++) {
             const ang = Math.random() * Math.PI * 2;
-            const spd = 40 + Math.random() * 75;
+            const spd = 48 + Math.random() * 82;
             list.push({
               x: cx,
               y: cy,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd * 0.6,
-              life: 0.4 + Math.random() * 0.2,
-              maxLife: 0.6,
-              size: 3 + Math.random() * 3,
+              life: 0.42 + Math.random() * 0.22,
+              maxLife: 0.64,
+              size: 3.5 + Math.random() * 3.5,
               color: i % 2 === 0 ? 0xfff0b3 : 0xdab97a,
-              kind: 'circle',
+              kind: i % 3 === 0 ? 'star' : 'circle',
+              drag: 0.92,
+              outlined: true,
             });
           }
         } else if (kind === 'clash') {
-          ringsRef.current.push({ x: cx, y: cy, r: 8, maxR: 60, life: 0.28, maxLife: 0.28, color: 0xffffff });
+          ringsRef.current.push({ x: cx, y: cy, r: 8, maxR: 72, life: 0.3, maxLife: 0.3, color: 0xffe066, flash: true });
           for (let i = 0; i < count; i++) {
             const ang = Math.random() * Math.PI * 2;
-            const spd = 90 + Math.random() * 140;
+            const spd = 105 + Math.random() * 155;
             list.push({
               x: cx,
               y: cy,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd,
-              life: 0.35 + Math.random() * 0.2,
-              maxLife: 0.55,
-              size: 2.5 + Math.random() * 3,
+              life: 0.36 + Math.random() * 0.2,
+              maxLife: 0.56,
+              size: 3 + Math.random() * 3.5,
               color: i % 2 === 0 ? 0xffffff : 0xffcc4d,
-              kind: 'streak',
+              kind: i % 3 === 0 ? 'star' : 'streak',
+              drag: 0.9,
+              outlined: i % 3 === 0,
             });
           }
         } else if (kind === 'victory') {
+          ringsRef.current.push({ x: cx, y: cy, r: 12, maxR: 110, life: 0.55, maxLife: 0.55, color: 0xffe37a, flash: true });
           for (let i = 0; i < count * 1.4; i++) {
             list.push({
               x: Math.random() * w,
               y: -10 - Math.random() * 40,
-              vx: (Math.random() - 0.5) * 60,
-              vy: 70 + Math.random() * 110,
+              vx: (Math.random() - 0.5) * 65,
+              vy: 75 + Math.random() * 115,
               life: 1.4 + Math.random() * 0.8,
               maxLife: 2.2,
-              size: 5 + Math.random() * 4,
+              size: 5.5 + Math.random() * 4,
               color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-              kind: 'confetti',
+              kind: i % 4 === 0 ? 'star' : 'confetti',
+              outlined: true,
             });
           }
         }
@@ -384,7 +412,19 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
                   maxLife: 2.2,
                   size: 2.4,
                   color: 0xc8ff88,
-                  kind: 'circle',
+                  kind: 'star',
+                });
+              } else if (st === 'meadow' || st === 'ruins') {
+                particlesRef.current.push({
+                  x: Math.random() * w,
+                  y: Math.random() * h,
+                  vx: 10 + Math.random() * 14,
+                  vy: -6 - Math.random() * 10,
+                  life: 2.6,
+                  maxLife: 2.6,
+                  size: 2.2 + Math.random() * 1.4,
+                  color: st === 'ruins' ? 0xffe89e : 0xfff7c2,
+                  kind: 'star',
                 });
               }
             }
@@ -392,14 +432,24 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
 
             gfx.clear();
 
-            // Update rings
+            // Update rings (ease-out expansion + optional storybook impact flash)
             const nextRings: Ring[] = [];
             for (const r of ringsRef.current) {
               r.life -= dt;
               if (r.life <= 0) continue;
               const p = 1 - r.life / r.maxLife;
-              const radius = r.r + (r.maxR - r.r) * p;
-              gfx.circle(r.x, r.y, radius).stroke({ width: 3 * (1 - p), color: r.color, alpha: 0.75 * (1 - p) });
+              const eased = 1 - (1 - p) * (1 - p);
+              const radius = r.r + (r.maxR - r.r) * eased;
+              if (r.flash && p < 0.35) {
+                const fa = (1 - p / 0.35) * 0.42;
+                gfx.circle(r.x, r.y, radius * 0.65).fill({ color: 0xfffbe0, alpha: fa });
+              }
+              gfx
+                .circle(r.x, r.y, radius)
+                .stroke({ width: Math.max(1, 5 * (1 - p)), color: 0x4a2e1a, alpha: 0.32 * (1 - p) });
+              gfx
+                .circle(r.x, r.y, radius)
+                .stroke({ width: Math.max(1, 3.2 * (1 - p)), color: r.color, alpha: 0.85 * (1 - p) });
               nextRings.push(r);
             }
             ringsRef.current = nextRings;
@@ -410,18 +460,49 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
             for (const p of src) {
               p.life -= dt;
               if (p.life <= 0) continue;
+              if (p.drag) {
+                const damp = Math.pow(p.drag, dt * 60);
+                p.vx *= damp;
+                p.vy *= damp;
+              }
+              if (p.gravity) {
+                p.vy += p.gravity * dt;
+              }
               p.x += p.vx * dt;
               p.y += p.vy * dt;
               const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
               if (p.kind === 'streak') {
                 gfx
                   .moveTo(p.x, p.y)
-                  .lineTo(p.x - p.vx * 0.04, p.y - p.vy * 0.04)
+                  .lineTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045)
                   .stroke({ width: p.size, color: p.color, alpha });
+              } else if (p.kind === 'star') {
+                const s = p.size * (0.7 + alpha * 0.55);
+                const inner = s * 0.34;
+                const pts = [
+                  p.x, p.y - s,
+                  p.x + inner, p.y - inner,
+                  p.x + s, p.y,
+                  p.x + inner, p.y + inner,
+                  p.x, p.y + s,
+                  p.x - inner, p.y + inner,
+                  p.x - s, p.y,
+                  p.x - inner, p.y - inner,
+                ];
+                gfx.poly(pts, true).fill({ color: p.color, alpha });
+                if (p.outlined) {
+                  gfx.poly(pts, true).stroke({ width: 1.2, color: 0x4a2e1a, alpha: alpha * 0.65 });
+                }
               } else if (p.kind === 'confetti') {
                 gfx.rect(p.x, p.y, p.size, p.size * 0.65).fill({ color: p.color, alpha });
+                if (p.outlined) {
+                  gfx.rect(p.x, p.y, p.size, p.size * 0.65).stroke({ width: 1, color: 0x4a2e1a, alpha: alpha * 0.55 });
+                }
               } else {
                 gfx.circle(p.x, p.y, p.size).fill({ color: p.color, alpha });
+                if (p.outlined) {
+                  gfx.circle(p.x, p.y, p.size).stroke({ width: 1.2, color: 0x4a2e1a, alpha: alpha * 0.55 });
+                }
               }
               nextParticles.push(p);
             }
