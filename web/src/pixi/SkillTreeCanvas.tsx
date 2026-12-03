@@ -105,8 +105,9 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
 
         const bgLayer = new Graphics();
         const edgeLayer = new Graphics();
+        const pulseLayer = new Graphics();
         const nodeLayer = new Container();
-        world.addChild(bgLayer, edgeLayer, nodeLayer);
+        world.addChild(bgLayer, edgeLayer, pulseLayer, nodeLayer);
 
         for (const mult of [0.16, 0.3, 0.44, 0.56]) {
           bgLayer.circle(cx, cy, span * mult).stroke({ width: 2, color: 0xb8924f, alpha: 0.22 });
@@ -119,6 +120,25 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             .lineTo(cx + Math.cos(ang) * outerR, cy + Math.sin(ang) * outerR)
             .stroke({ width: 1.5, color: 0xb8924f, alpha: 0.16 });
         }
+        // 中央の羅針盤（コンパスローズ）装飾
+        const cr = span * 0.12;
+        const ci = cr * 0.26;
+        bgLayer
+          .poly(
+            [
+              cx, cy - cr,
+              cx + ci, cy - ci,
+              cx + cr, cy,
+              cx + ci, cy + ci,
+              cx, cy + cr,
+              cx - ci, cy + ci,
+              cx - cr, cy,
+              cx - ci, cy - ci,
+            ],
+            true
+          )
+          .fill({ color: 0xd9a84e, alpha: 0.16 })
+          .stroke({ width: 1.5, color: 0x8a562d, alpha: 0.22 });
 
         const draw = () => {
           const {
@@ -193,6 +213,14 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
                 alpha: isDimmed ? 0.18 : 0.7,
               });
             }
+            if (isStart || isUltimate) {
+              const s = r * 0.46;
+              const si = s * 0.34;
+              g.poly(
+                [0, -s, si, -si, s, 0, si, si, 0, s, -si, si, -s, 0, -si, -si],
+                true
+              ).fill({ color: isStart ? 0xffe88a : 0xfffdf0, alpha: isDimmed ? 0.22 : 0.92 });
+            }
             g.circle(-r * 0.28, -r * 0.28, r * 0.26).fill({
               color: 0xffffff,
               alpha: isDimmed ? 0.12 : 0.48,
@@ -200,10 +228,32 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             g.position.set(n.x, n.y);
             g.eventMode = 'static';
             g.cursor = 'pointer';
+            g.on('pointerover', () => {
+              g.scale.set(1.16);
+            });
+            g.on('pointerout', () => {
+              g.scale.set(1);
+            });
             g.on('pointertap', () => propsRef.current.onSelectNode(n.id));
             nodeLayer.addChild(g);
           }
         };
+
+        let pulsePhase = 0;
+        app.ticker.add((ticker) => {
+          if (destroyed) return;
+          pulsePhase += (ticker.deltaMS || 16) * 0.004;
+          pulseLayer.clear();
+          const sel = propsRef.current.selectedId;
+          if (!sel) return;
+          const node = propsRef.current.nodes.find((n) => n.id === sel);
+          if (!node) return;
+          const baseR = node.id === 'START' ? 26 : node.kind === 'ultimate' || node.kind === '奥義' ? 20 : 13;
+          const wave = (Math.sin(pulsePhase) + 1) * 0.5;
+          pulseLayer
+            .circle(node.x, node.y, baseR + 6 + wave * 8)
+            .stroke({ width: 3, color: 0xffe37a, alpha: 0.72 - wave * 0.42 });
+        });
 
         redrawRef.current = draw;
         draw();
