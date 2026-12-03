@@ -2,6 +2,7 @@
 // サーバーにゲストの記録がある端末だけ、15秒ごとに読む（対戦中・裏にあるときは読まない）。
 // 黙ってゲストを作らないよう、loadIdentity がないときは何もしない。
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { loadIdentity } from '../engine/rankedClient';
 import { friendsApi, type FriendInvite } from '../engine/friendsClient';
@@ -54,7 +55,7 @@ export function FriendInviteToast() {
     return () => window.clearTimeout(t);
   }, [note]);
 
-  if (inBattle || (!invite && !note)) return null;
+  if (inBattle) return null;
 
   const answer = async (accept: boolean) => {
     if (!invite || busy) return;
@@ -71,59 +72,95 @@ export function FriendInviteToast() {
     else setNote('招待を断りました');
   };
 
+  const visible = Boolean(invite || note);
+
   return (
-    <div
-      role={invite ? 'alertdialog' : 'status'}
-      aria-label={invite ? '対戦の招待' : undefined}
-      style={{
-        position: 'absolute',
-        top: 8,
-        left: 12,
-        right: 12,
-        zIndex: 60,
-        margin: '0 auto',
-        maxWidth: 460,
-        padding: '8px 10px',
-        borderRadius: 14,
-        border: '2px solid #4a2e1a',
-        background: 'linear-gradient(180deg, #fffaf0 0%, #f6e2b0 100%)',
-        boxShadow: 'inset 0 1.5px 0 #ffffff, 0 4px 0 rgba(74, 46, 26, 0.3), 0 8px 18px rgba(74, 46, 26, 0.25)',
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 8,
-        fontWeight: 900,
-      }}
-    >
-      {invite ? (
-        <>
-          {invite.avatar && (
-            <span style={{ padding: invite.iconFrame ? 7 : 0, flexShrink: 0 }}>
-              <FramedAvatar
-                cardType={invite.avatar}
-                frameId={invite.iconFrame}
-                size={34}
-                alt=""
-                style={{ borderRadius: '50%', border: '2px solid #4a2e1a', background: '#fffaf0' }}
-              />
-            </span>
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key={invite ? `inv-${invite.inviteId}` : `note-${note}`}
+          initial={{ opacity: 0, y: -22, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -16, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+          role={invite ? 'alertdialog' : 'status'}
+          aria-label={invite ? '対戦の招待' : undefined}
+          style={{
+            position: 'absolute',
+            top: 8,
+            left: 12,
+            right: 12,
+            zIndex: 60,
+            margin: '0 auto',
+            maxWidth: 460,
+            padding: '8px 10px',
+            borderRadius: 14,
+            border: '2.5px solid #4a2e1a',
+            background: 'linear-gradient(180deg, #fffaf0 0%, #f6e2b0 100%)',
+            boxShadow: 'inset 0 1.5px 0 #ffffff, 0 4px 0 rgba(74, 46, 26, 0.3), 0 10px 22px rgba(42, 24, 10, 0.28)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 8,
+            fontWeight: 900,
+            overflow: 'hidden',
+          }}
+        >
+          {invite ? (
+            <>
+              {invite.avatar && (
+                <span style={{ padding: invite.iconFrame ? 7 : 0, flexShrink: 0 }}>
+                  <FramedAvatar
+                    cardType={invite.avatar}
+                    frameId={invite.iconFrame}
+                    size={34}
+                    alt=""
+                    style={{ borderRadius: '50%', border: '2px solid #4a2e1a', background: '#fffaf0' }}
+                  />
+                </span>
+              )}
+              <div style={{ flex: '1 1 150px', minWidth: 0, fontSize: 13, lineHeight: 1.4 }}>
+                {/* 名前は人が入れた文字。React の文字として出す */}
+                <span>{invite.name}</span> さんから対戦の招待が届きました
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+                <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => answer(true)}>
+                  参加する
+                </GameButton>
+                <GameButton size="sm" variant="normal-stone" disabled={busy} onClick={() => answer(false)}>
+                  断る
+                </GameButton>
+              </div>
+              {ttlMs > 0 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 3,
+                    background: 'rgba(74, 46, 26, 0.16)',
+                  }}
+                >
+                  <motion.div
+                    initial={{ scaleX: 1 }}
+                    animate={{ scaleX: 0 }}
+                    transition={{ duration: ttlMs / 1000, ease: 'linear' }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      transformOrigin: 'left center',
+                      background: 'linear-gradient(90deg, #5b8ef2 0%, #ffb833 100%)',
+                    }}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <span style={{ fontSize: 12 }}>{note}</span>
           )}
-          <div style={{ flex: '1 1 150px', minWidth: 0, fontSize: 13, lineHeight: 1.4 }}>
-            {/* 名前は人が入れた文字。React の文字として出す */}
-            <span>{invite.name}</span> さんから対戦の招待が届きました
-          </div>
-          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
-            <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => answer(true)}>
-              参加する
-            </GameButton>
-            <GameButton size="sm" variant="normal-stone" disabled={busy} onClick={() => answer(false)}>
-              断る
-            </GameButton>
-          </div>
-        </>
-      ) : (
-        <span style={{ fontSize: 12 }}>{note}</span>
+        </motion.div>
       )}
-    </div>
+    </AnimatePresence>
   );
 }
