@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { cardTypeToImagePath } from '../engine/dataLoader';
 import { decodeDeckCode, encodeDeckCode } from '../engine/deckCode';
@@ -25,6 +26,14 @@ const RARITY_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'epic', label: 'SR' },
   { id: 'legendary', label: 'UR' },
 ];
+
+const RARITY_BAR_GRADIENT: Record<string, string> = {
+  common: 'linear-gradient(180deg, #b59a6e 0%, #8a6c42 100%)',
+  uncommon: 'linear-gradient(180deg, #5fd188 0%, #2f8c52 100%)',
+  rare: 'linear-gradient(180deg, #6ba6ff 0%, #2c62c9 100%)',
+  epic: 'linear-gradient(180deg, #c278f5 0%, #7d2db5 100%)',
+  legendary: 'linear-gradient(180deg, #ffe780 0%, #e89a14 100%)',
+};
 
 const ELEM_META: Record<string, { label: string; bg: string; border: string; color: string }> = {
   fire: { label: '火属性', bg: 'linear-gradient(180deg, #fff3e3 0%, #ffd2a8 100%)', border: '#c95624', color: '#7a2508' },
@@ -62,6 +71,17 @@ export function DeckScreen() {
   const [shareOpen, setShareOpen] = useState(false);
   const [importDraft, setImportDraft] = useState('');
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [resetArmed, setResetArmed] = useState(false);
+
+  useEffect(() => {
+    setResetArmed(false);
+  }, [selectedDeckId, activeCustomSlot]);
+
+  useEffect(() => {
+    if (!resetArmed) return;
+    const timer = window.setTimeout(() => setResetArmed(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [resetArmed]);
 
   const decks = data?.decks || {};
   const cards = data?.cards || {};
@@ -298,7 +318,10 @@ export function DeckScreen() {
                         <div className={styles.rarityBarTrack}>
                           <div
                             className={styles.rarityBarFill}
-                            style={{ height: `${Math.round((cnt / maxR) * 100)}%` }}
+                            style={{
+                              height: `${Math.round((cnt / maxR) * 100)}%`,
+                              background: RARITY_BAR_GRADIENT[rk.id],
+                            }}
                           />
                         </div>
                         <span>{rk.label}</span>
@@ -309,7 +332,13 @@ export function DeckScreen() {
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <GameButton variant="primary-gold" size="sm" style={{ flex: 1 }} onClick={() => setTab('battle')}>
+                <GameButton
+                  variant="primary-gold"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  disabled={isCustom && (stats.totalCost > 100 || stats.total === 0)}
+                  onClick={() => setTab('battle')}
+                >
                   このデッキで戦う
                 </GameButton>
                 {!isCustom ? (
@@ -321,8 +350,19 @@ export function DeckScreen() {
                     複製して編集
                   </GameButton>
                 ) : (
-                  <GameButton variant="normal-stone" size="sm" onClick={resetCustomDeck}>
-                    初期に戻す
+                  <GameButton
+                    variant={resetArmed ? 'danger-ruby' : 'normal-stone'}
+                    size="sm"
+                    onClick={() => {
+                      if (!resetArmed) {
+                        setResetArmed(true);
+                        return;
+                      }
+                      setResetArmed(false);
+                      resetCustomDeck();
+                    }}
+                  >
+                    {resetArmed ? 'もう一度押す' : '初期に戻す'}
                   </GameButton>
                 )}
                 <GameButton
@@ -507,10 +547,26 @@ export function DeckScreen() {
         </div>
       )}
 
-      {inspectType && inspectedDef && (
-        <div className={styles.modalBackdrop} onClick={() => setInspectType(null)}>
-          <div style={{ width: '100%', maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <AnimatePresence>
+        {inspectType && inspectedDef && (
+          <motion.div
+            key="deck-inspect-modal"
+            className={styles.modalBackdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setInspectType(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.94, y: 12, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{ width: '100%', maxWidth: 440 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 17 }}>{inspectedDef.name}</strong>
                 <RoundButton onClick={() => setInspectType(null)} aria-label="閉じる">
@@ -697,9 +753,10 @@ export function DeckScreen() {
                 </GameButton>
               </div>
             </ParchmentSheet>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {view3DType && cards[view3DType] && (
         <Card3DModal
@@ -709,10 +766,26 @@ export function DeckScreen() {
         />
       )}
 
-      {shareOpen && (
-        <div className={styles.modalBackdrop} onClick={() => setShareOpen(false)}>
-          <div style={{ width: '100%', maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <AnimatePresence>
+        {shareOpen && (
+          <motion.div
+            key="deck-share-modal"
+            className={styles.modalBackdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setShareOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.94, y: 12, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{ width: '100%', maxWidth: 420 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
                 <strong style={{ fontSize: 17 }}>デッキ共有コード</strong>
                 <RoundButton onClick={() => setShareOpen(false)} aria-label="閉じる">
@@ -785,10 +858,11 @@ export function DeckScreen() {
                   {shareStatus}
                 </div>
               )}
-            </ParchmentSheet>
-          </div>
-        </div>
-      )}
+              </ParchmentSheet>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
