@@ -45,8 +45,15 @@ jobs:
       - name: Build delta web package & assets manifest
         run: |
           set -euo pipefail
+          # Rust サーバーは web/dist/assets -> assets/、web/dist/data -> data/ へフォールバック配信するため、
+          # web/dist 内に重複コピーされた素材・データを除いて Vite 成果物（JS/CSS/HTML/WASM）のみにする。
+          # これにより pkg-web.zip が約 90MB -> 約 1.5MB になり、差分更新した画像・データも確実に反映される。
+          rm -rf web/dist/data
+          find web/dist/assets -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+          find web/dist/assets -mindepth 1 -maxdepth 1 -type f ! -name '*.js' ! -name '*.css' ! -name '*.woff2' -delete
           mkdir -p delta-common
           zip -qr delta-common/pkg-web.zip web/dist
+          ls -lh delta-common/pkg-web.zip
           python3 - <<'PY'
           import hashlib, json, os
           exclude = ('assets/review/', 'assets/raw/', 'assets/blender/', 'assets/models/diorama/')
