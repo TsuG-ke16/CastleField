@@ -1,10 +1,44 @@
-import { useState, type CSSProperties } from 'react';
-import { motion } from 'motion/react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import type { RankedChange } from '../engine/rankedClient';
 import styles from './ResultOverlay.module.css';
+
+function useCountUp(target: number | null, durationMs = 680, delayMs = 140): number | null {
+  const [value, setValue] = useState<number | null>(() => (target === null ? null : 0));
+
+  useEffect(() => {
+    if (target === null) {
+      setValue(null);
+      return;
+    }
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setValue(target);
+      return;
+    }
+    let rafId = 0;
+    const startAt = performance.now() + delayMs;
+    const tick = (now: number) => {
+      if (now < startAt) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const progress = Math.min(1, (now - startAt) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setValue(Math.round(target * eased));
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    setValue(0);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, durationMs, delayMs]);
+
+  return value;
+}
 
 const VICTORY_CONFETTI = Array.from({ length: 18 }, (_, i) => ({
   left: `${5 + ((i * 19) % 90)}%`,
@@ -116,6 +150,10 @@ export function ResultOverlay({
   battleLog,
 }: ResultOverlayProps) {
   const [showLog, setShowLog] = useState(false);
+  const resolvedCoin = coinReward === null ? null : (coinReward ?? (won ? 150 : 40));
+  const resolvedXp = won ? 85 : 25;
+  const shownCoin = useCountUp(resolvedCoin, 720, 160);
+  const shownXp = useCountUp(resolvedXp, 640, 260);
 
   return (
     <div
@@ -196,12 +234,12 @@ export function ResultOverlay({
             <div className={`${styles.summaryRow} ${styles.summaryRowDivider}`}>
               <span>獲得コイン</span>
               <span className={`tabular ${styles.rewardAccent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <PaintedIcon name="coin" size={14} />{coinReward === null ? '…' : `+${coinReward ?? (won ? 150 : 40)}`}
+                <PaintedIcon name="coin" size={14} />{shownCoin === null ? '…' : `+${shownCoin}`}
               </span>
             </div>
             <div className={styles.summaryRow}>
               <span>獲得経験値</span>
-              <span className={`tabular ${styles.xpAccent}`}>+{won ? 85 : 25} XP</span>
+              <span className={`tabular ${styles.xpAccent}`}>+{shownXp ?? resolvedXp} XP</span>
             </div>
           </div>
 
@@ -227,9 +265,13 @@ export function ResultOverlay({
                 </span>
               </div>
               <div style={{ height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
-                <div
-                  style={{
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{
                     width: `${Math.min(100, Math.round((progression.currentLevelXp / Math.max(1, progression.nextLevelXp)) * 100))}%`,
+                  }}
+                  transition={{ delay: 0.28, duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+                  style={{
                     height: '100%',
                     background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)',
                     boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.55)',
@@ -248,28 +290,39 @@ export function ResultOverlay({
               >
                 {showLog ? '▲ バトルログを閉じる' : `▼ バトルログを見る (${battleLog.length}件)`}
               </button>
-              {showLog && (
-                <div
-                  style={{
-                    width: '100%',
-                    maxHeight: 110,
-                    overflowY: 'auto',
-                    background: '#fbf3dc',
-                    border: '1.5px solid #d4bc7d',
-                    borderRadius: 8,
-                    padding: '6px 8px',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 2,
-                  }}
-                >
-                  {battleLog.map((line, i) => (
-                    <div key={i}>• {line}</div>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {showLog && (
+                  <motion.div
+                    key="battle-log-drawer"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeOut' }}
+                    style={{ width: '100%', overflow: 'hidden' }}
+                  >
+                    <div
+                      style={{
+                        width: '100%',
+                        maxHeight: 110,
+                        overflowY: 'auto',
+                        background: '#fbf3dc',
+                        border: '1.5px solid #d4bc7d',
+                        borderRadius: 8,
+                        padding: '6px 8px',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      {battleLog.map((line, i) => (
+                        <div key={i}>• {line}</div>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
