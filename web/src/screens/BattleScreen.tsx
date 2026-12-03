@@ -912,7 +912,15 @@ export function BattleScreen() {
         }
         return;
       }
-      if ((e.key === ' ' || e.key === 'Enter') && !s.showMenu && !s.showUpgrades && !s.selectedCard && s.myTurn && s.phase === 'main') {
+      if (
+        (e.key === ' ' || e.key === 'Enter') &&
+        !(target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.getAttribute('role') === 'button')) &&
+        !s.showMenu &&
+        !s.showUpgrades &&
+        !s.selectedCard &&
+        s.myTurn &&
+        s.phase === 'main'
+      ) {
         e.preventDefault();
         s.handleEndTurn();
         return;
@@ -1011,6 +1019,10 @@ export function BattleScreen() {
   const showHandoff = playMode === 'local' && gameState.phase !== 'gameOver' && activeSide !== confirmedSide;
   const stageKey = gameState.stage || (selectedStageId === 'random' ? 'meadow' : selectedStageId);
   const stageInfo = data?.stages?.[stageKey];
+  const affordableUpgradeCount =
+    myTurn && gameState.phase === 'main' && data?.upgrades
+      ? Object.keys(data.upgrades).filter((uid) => adapterRef.current?.canBuyUpgrade(uid).ok).length
+      : 0;
 
   return (
     <section className={styles.battleRoot} aria-label="バトル画面">
@@ -1453,7 +1465,7 @@ export function BattleScreen() {
             </button>
           </div>
         )}
-        <div className={styles.toastBanner}>{toastMsg}</div>
+        <div className={styles.toastBanner} role="status" aria-live="polite">{toastMsg}</div>
         <AnimatePresence>
           {selectedCard && cards[selectedCard.type] && !isDefensePrompt && (
             <motion.div
@@ -1648,8 +1660,10 @@ export function BattleScreen() {
             </GameButton>
             <GameButton
               size="sm"
-              variant="normal-stone"
+              variant={affordableUpgradeCount > 0 ? 'primary-gold' : 'normal-stone'}
               disabled={!myTurn || gameState.phase !== 'main'}
+              title={affordableUpgradeCount > 0 ? `コインで強化（${affordableUpgradeCount}件購入可能）` : 'コインで強化'}
+              aria-label={affordableUpgradeCount > 0 ? `コインで強化（所持${pMe.coins}、${affordableUpgradeCount}件購入可能）` : `コインで強化（所持${pMe.coins}）`}
               onClick={() => setShowUpgrades(true)}
             >
               <PaintedIcon name="coin" size={14} />
@@ -1659,6 +1673,7 @@ export function BattleScreen() {
               type="button"
               onClick={() => setShowStamps((v) => !v)}
               aria-label="スタンプ"
+              aria-expanded={showStamps}
               style={{
                 minWidth: 44,
                 minHeight: 44,
@@ -1680,7 +1695,8 @@ export function BattleScreen() {
             <button
               type="button"
               onClick={() => setHandCollapsed((v) => !v)}
-              aria-label={handCollapsed ? '手札を広げる' : '手札をたたむ'}
+              aria-label={handCollapsed ? `手札を広げる（${(pMe.hand || []).length}枚）` : '手札をたたむ'}
+              aria-expanded={!handCollapsed}
               style={{
                 minWidth: 44,
                 minHeight: 44,
@@ -1695,7 +1711,7 @@ export function BattleScreen() {
                 cursor: 'pointer',
               }}
             >
-              {handCollapsed ? '▲' : '▼'}
+              {handCollapsed ? `▲${(pMe.hand || []).length}` : '▼'}
             </button>
           </div>
 
