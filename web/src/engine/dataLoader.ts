@@ -9,71 +9,85 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 let cachedData: LoadedGameData | null = null;
+let inflightData: Promise<LoadedGameData> | null = null;
 
 export async function loadAllGameData(): Promise<LoadedGameData> {
   if (cachedData) return cachedData;
-  const [
-    cards,
-    rules,
-    monsters,
-    upgrades,
-    castles,
-    decks,
-    rarities,
-    stages,
-    weather,
-    shop,
-    gacha,
-    skillTree,
-    stamps,
-    economy,
-  ] = await Promise.all([
-    fetchJson<LoadedGameData['cards']>('/data/cards.json'),
-    fetchJson<LoadedGameData['rules']>('/data/rules.json'),
-    fetchJson<LoadedGameData['monsters']>('/data/monsters.json'),
-    fetchJson<LoadedGameData['upgrades']>('/data/upgrades.json'),
-    fetchJson<LoadedGameData['castles']>('/data/castles.json'),
-    fetchJson<LoadedGameData['decks']>('/data/decks.json'),
-    fetchJson<LoadedGameData['rarities']>('/data/rarities.json'),
-    fetchJson<LoadedGameData['stages']>('/data/stages.json'),
-    fetchJson<LoadedGameData['weather']>('/data/weather.json'),
-    fetchJson<LoadedGameData['shop']>('/data/shop.json'),
-    fetchJson<LoadedGameData['gacha']>('/data/gacha.json'),
-    fetchJson<LoadedGameData['skillTree']>('/data/classic/skilltree.json'),
-    fetchJson<StampDef[]>('/data/stamps.json').catch(() => [] as StampDef[]),
-    fetchJson<LoadedGameData['economy']>('/data/v2/economy.json'),
-  ]);
+  if (inflightData) return inflightData;
+  inflightData = (async () => {
+    const [
+      cards,
+      rules,
+      monsters,
+      upgrades,
+      castles,
+      decks,
+      rarities,
+      stages,
+      weather,
+      shop,
+      gacha,
+      skillTree,
+      stamps,
+      economy,
+    ] = await Promise.all([
+      fetchJson<LoadedGameData['cards']>('/data/cards.json'),
+      fetchJson<LoadedGameData['rules']>('/data/rules.json'),
+      fetchJson<LoadedGameData['monsters']>('/data/monsters.json'),
+      fetchJson<LoadedGameData['upgrades']>('/data/upgrades.json'),
+      fetchJson<LoadedGameData['castles']>('/data/castles.json'),
+      fetchJson<LoadedGameData['decks']>('/data/decks.json'),
+      fetchJson<LoadedGameData['rarities']>('/data/rarities.json'),
+      fetchJson<LoadedGameData['stages']>('/data/stages.json'),
+      fetchJson<LoadedGameData['weather']>('/data/weather.json'),
+      fetchJson<LoadedGameData['shop']>('/data/shop.json'),
+      fetchJson<LoadedGameData['gacha']>('/data/gacha.json'),
+      fetchJson<LoadedGameData['skillTree']>('/data/classic/skilltree.json'),
+      fetchJson<StampDef[]>('/data/stamps.json').catch(() => [] as StampDef[]),
+      fetchJson<LoadedGameData['economy']>('/data/v2/economy.json'),
+    ]);
 
-  cachedData = {
-    cards,
-    rules,
-    monsters,
-    upgrades,
-    castles,
-    decks,
-    rarities,
-    stages,
-    weather,
-    stamps,
-    economy,
-    shop,
-    gacha,
-    skillTree,
-  };
-  return cachedData;
+    cachedData = {
+      cards,
+      rules,
+      monsters,
+      upgrades,
+      castles,
+      decks,
+      rarities,
+      stages,
+      weather,
+      stamps,
+      economy,
+      shop,
+      gacha,
+      skillTree,
+    };
+    return cachedData;
+  })().finally(() => {
+    inflightData = null;
+  });
+  return inflightData;
 }
 
 let cachedStories: Record<string, string> | null = null;
+let inflightStories: Promise<Record<string, string>> | null = null;
 
 /** 図鑑のカードのストーリー文（data/card-stories.json。通常モードのカードだけにある）。読めなければ空 */
 export async function loadCardStories(): Promise<Record<string, string>> {
   if (cachedStories) return cachedStories;
-  try {
-    cachedStories = await fetchJson<Record<string, string>>('/data/card-stories.json');
-  } catch {
-    cachedStories = {};
-  }
-  return cachedStories;
+  if (inflightStories) return inflightStories;
+  inflightStories = (async () => {
+    try {
+      cachedStories = await fetchJson<Record<string, string>>('/data/card-stories.json');
+    } catch {
+      cachedStories = {};
+    }
+    return cachedStories;
+  })().finally(() => {
+    inflightStories = null;
+  });
+  return inflightStories;
 }
 
 export interface ModeBundle {
