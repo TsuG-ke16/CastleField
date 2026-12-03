@@ -1,6 +1,7 @@
 // メニューの「フレンド」。サーバー側（docs/v2-redesign/09-friends.md）の API を画面にしたもの。
 // フレンドの一覧・申請・ブロックに加えて、オンライン状態（オンライン・対戦中）と、対戦の招待（招く／届いた招待は FriendInviteToast）がある。観戦はまだない。
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
@@ -17,6 +18,7 @@ import {
   type FriendSettings,
 } from '../engine/friendsClient';
 import styles from './MenuScreen.module.css';
+import fpStyles from './FriendsPanel.module.css';
 
 const EMPTY: FriendList = { friends: [], incoming: [], outgoing: [], blocked: [] };
 
@@ -35,21 +37,35 @@ const mutedStyle = { fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)'
 
 type Person = { name: string; avatar?: string | null; iconFrame?: string | null };
 
-function Row({ who, sub, online, children }: { who: Person; sub?: string; online?: boolean; children: ReactNode }) {
+function Row({
+  who,
+  sub,
+  presence,
+  incoming,
+  children,
+}: {
+  who: Person;
+  sub?: string;
+  presence?: 'online' | 'in_match';
+  incoming?: boolean;
+  children: ReactNode;
+}) {
   const { name } = who;
+  const rowClass = [
+    fpStyles.friendRow,
+    presence === 'in_match'
+      ? fpStyles.friendRowInMatch
+      : presence === 'online'
+        ? fpStyles.friendRowOnline
+        : incoming
+          ? fpStyles.friendRowIncoming
+          : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 8,
-        padding: '6px 8px',
-        borderRadius: 10,
-        border: '1.5px solid #d4bc7d',
-        background: '#fffdf4',
-      }}
-    >
+    <div className={rowClass}>
       {who.avatar ? (
         <span style={{ padding: who.iconFrame ? 7 : 0, flexShrink: 0 }}>
           <FramedAvatar
@@ -83,24 +99,24 @@ function Row({ who, sub, online, children }: { who: Person; sub?: string; online
       <div style={{ flex: '1 1 110px', minWidth: 0 }}>
         {/* 名前は人が入れた文字列。React の文字として出す（HTML にしない） */}
         <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {online && (
-            <span
-              aria-label="オンライン"
-              style={{
-                display: 'inline-block',
-                width: 9,
-                height: 9,
-                marginRight: 5,
-                borderRadius: '50%',
-                background: '#3fbf5a',
-                border: '1.5px solid #1f6b30',
-                verticalAlign: 1,
-              }}
-            />
-          )}
+          {presence === 'in_match' ? (
+            <span aria-label="対戦中" className={fpStyles.statusDotInMatch} />
+          ) : presence === 'online' ? (
+            <span aria-label="オンライン" className={fpStyles.statusDotOnline} />
+          ) : null}
           {name}
         </div>
-        {sub && <div style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{sub}</div>}
+        {presence === 'in_match' ? (
+          <div style={{ marginTop: 2 }}>
+            <span className={fpStyles.statusBadgeInMatch}>対戦中</span>
+          </div>
+        ) : presence === 'online' ? (
+          <div style={{ marginTop: 2 }}>
+            <span className={fpStyles.statusBadgeOnline}>オンライン</span>
+          </div>
+        ) : sub ? (
+          <div style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{sub}</div>
+        ) : null}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginLeft: 'auto' }}>{children}</div>
     </div>
@@ -127,11 +143,19 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FriendSearchResult[] | null>(null);
   // 解除・ブロックは2回押して確かめる（押しまちがいで消さないように）
   const [confirm, setConfirm] = useState<{ id: string; action: 'remove' | 'block' } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   // 20秒ごとの読み直しと、操作のあとの読み直しが重なっても、あとから始めた方だけ画面に反映する（古い一覧で上書きしない）
   const refreshSeq = useRef(0);
@@ -251,15 +275,23 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
     );
   };
 
+  const onlineCount = list.friends.filter((f) => f.status === 'online' || f.status === 'in_match').length;
+
   const header = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
       <GameButton size="sm" variant="normal-stone" onClick={onBack}>
         ← メニュー
       </GameButton>
       <h1 style={titleStyle}>フレンド</h1>
       {!loading && myCode && (
-        <>
-          <span className={`${styles.headerPill} tabular`} style={{ marginLeft: 'auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+          {onlineCount > 0 && (
+            <span className={`${fpStyles.onlineCountPill} tabular`} aria-label={`オンライン ${onlineCount}人`}>
+              <span aria-hidden="true" className={fpStyles.statusDotOnline} style={{ marginRight: 0, width: 7, height: 7 }} />
+              {onlineCount}人オンライン
+            </span>
+          )}
+          <span className={`${styles.headerPill} tabular`}>
             {list.friends.length}/{FRIEND_LIMITS.maxFriends}人
           </span>
           <GameButton
@@ -275,7 +307,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           >
             更新
           </GameButton>
-        </>
+        </div>
       )}
     </div>
   );
@@ -307,30 +339,44 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
     <section className={styles.page} aria-label="フレンド">
       {header}
 
-      {note && (
-        <div role="status" className={styles.headerPill} style={{ alignSelf: 'stretch', whiteSpace: 'normal', fontSize: 12 }}>
-          {note}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {note && (
+          <motion.div
+            key={note}
+            role="status"
+            className={fpStyles.noteBanner}
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+          >
+            {note}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className={styles.sectionPill}>あなたのフレンドコード</div>
-      <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
-        <span className="tabular" style={{ fontSize: 24, fontWeight: 900, letterSpacing: 3, userSelect: 'all' }} aria-label="フレンドコード">
+      <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+        <span className={`${fpStyles.codePlaque} tabular`} aria-label="フレンドコード">
           {formatFriendCode(myCode)}
         </span>
         <div style={mutedStyle}>このコードを友達に教えると、フレンド申請を送ってもらえます。コードは変わりません。</div>
         <GameButton
           size="sm"
+          variant={copied ? 'selected-royal' : 'primary-gold'}
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(myCode);
               setNote('コードをコピーしました');
+              setCopied(true);
+              if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+              copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
             } catch {
               setNote('コピーできませんでした（コードを長押しして選んでください）');
             }
           }}
         >
-          コードをコピー
+          {copied ? 'コピーしました！' : 'コードをコピー'}
         </GameButton>
       </ParchmentSheet>
 
@@ -406,10 +452,10 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
 
       {list.incoming.length > 0 && (
         <>
-          <div className={styles.sectionPill}>届いた申請（{list.incoming.length}）</div>
+          <div className={fpStyles.incomingPill}>届いた申請（{list.incoming.length}）</div>
           <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {list.incoming.map((e) => (
-              <Row key={e.userId} who={e} sub={dateLabel(e.requestedAt) && `${dateLabel(e.requestedAt)} に届きました`}>
+              <Row key={e.userId} who={e} incoming sub={dateLabel(e.requestedAt) && `${dateLabel(e.requestedAt)} に届きました`}>
                 <GameButton
                   size="sm"
                   variant="primary-gold"
@@ -439,7 +485,12 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           <div style={mutedStyle}>まだフレンドがいません。コードを教え合うか、名前で探して申請しましょう。</div>
         ) : (
           list.friends.map((e) => (
-            <Row key={e.userId} who={e} sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)} online={e.status === 'online' || e.status === 'in_match'}>
+            <Row
+              key={e.userId}
+              who={e}
+              sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)}
+              presence={e.status === 'online' || e.status === 'in_match' ? e.status : undefined}
+            >
               <GameButton size="sm" variant="primary-gold" disabled={busy} onClick={() => inviteFriend(e)}>
                 招待
               </GameButton>

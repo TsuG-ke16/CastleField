@@ -1,0 +1,175 @@
+.friendRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px solid #d4bc7d;
+  background: linear-gradient(180deg, #fffef8 0%, #f9eed4 100%);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.14);
+  transition: transform 130ms ease, box-shadow 130ms ease, border-color 130ms ease;
+}
+
+@media (hover: hover) {
+  .friendRow:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 1.5px 0 #ffffff, 0 4px 8px rgba(74, 46, 26, 0.16);
+  }
+}
+
+.friendRowOnline {
+  border-color: #56b36e;
+  background: linear-gradient(180deg, #fbfff9 0%, #eef9ea 100%);
+}
+
+.friendRowInMatch {
+  border-color: #df9c34;
+  background: linear-gradient(180deg, #fffdf4 0%, #fcf0d2 100%);
+}
+
+.friendRowIncoming {
+  border-color: #d89a2c;
+  background: linear-gradient(180deg, #fffdf3 0%, #faeac2 100%);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 2px 6px rgba(216, 154, 44, 0.24);
+}
+
+.statusDotOnline,
+.statusDotInMatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  position: relative;
+}
+
+.statusDotOnline {
+  background: #35c256;
+  border: 1.5px solid #1b692d;
+  box-shadow: 0 0 0 0 rgba(53, 194, 86, 0.55);
+  animation: cfFriendOnlinePulse 2.2s ease-out infinite;
+}
+
+.statusDotInMatch {
+  background: #f5a623;
+  border: 1.5px solid #8a4f08;
+  box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.6);
+  animation: cfFriendMatchPulse 1.8s ease-out infinite;
+}
+
+@keyframes cfFriendOnlinePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(53, 194, 86, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(53, 194, 86, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(53, 194, 86, 0);
+  }
+}
+
+@keyframes cfFriendMatchPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.6);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(245, 166, 35, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 166, 35, 0);
+  }
+}
+
+.statusBadgeOnline,
+.statusBadgeInMatch {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.statusBadgeOnline {
+  background: #e1f7e5;
+  border: 1px solid #48a85e;
+  color: #19622a;
+}
+
+.statusBadgeInMatch {
+  background: #fff0cc;
+  border: 1px solid #d98e22;
+  color: #874905;
+}
+
+.codePlaque {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 18px;
+  border-radius: 12px;
+  border: 2px solid #c99a3e;
+  background: linear-gradient(180deg, #fffdf5 0%, #f6e4b8 100%);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.22);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 3px;
+  color: #4a2e1a;
+  user-select: all;
+}
+
+.onlineCountPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e7faea 0%, #cdeed3 100%);
+  border: 1.5px solid #2b7a3d;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 0 rgba(27, 105, 45, 0.22);
+  font-size: 11px;
+  font-weight: 900;
+  color: #175c27;
+  white-space: nowrap;
+}
+
+.noteBanner {
+  align-self: stretch;
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fffef6 0%, #faeac2 100%);
+  border: 1.5px solid #c99a3e;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(74, 46, 26, 0.16);
+  font-weight: 900;
+  color: #4a2e1a;
+}
+
+.incomingPill {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 2px 11px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe79a 0%, #f5c24c 100%);
+  border: 1.5px solid #6b4116;
+  box-shadow: inset 0 1px 0 #fff8d6, 0 2px 0 rgba(74, 46, 26, 0.24);
+  color: #4a2e1a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statusDotOnline,
+  .statusDotInMatch {
+    animation: none;
+  }
+  .friendRow {
+    transition: none;
+  }
+}
