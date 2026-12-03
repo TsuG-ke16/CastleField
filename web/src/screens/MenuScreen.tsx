@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { countClaimableMissions, useAppStore } from '../stores/useAppStore';
 import { runRustWasmBenchmark, type RustBenchmarkResult } from '../engine/wasmAdapter';
 import { getShopItemMap, getSkinFilter, getSkinPreviewImage } from '../engine/skinUtils';
@@ -63,6 +64,13 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     friendRequestCount,
   } = useAppStore();
   const [walletBusy, setWalletBusy] = useState(false);
+  const [missionToast, setMissionToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!missionToast) return;
+    const timer = window.setTimeout(() => setMissionToast(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [missionToast]);
   const [walletNote, setWalletNote] = useState<string | null>(null);
   const [previewBackSkin, setPreviewBackSkin] = useState<{ id: string; name: string } | null>(null);
   const [transferCode, setTransferCode] = useState<{ code: string; expiresAt: number } | null>(null);
@@ -402,10 +410,12 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       });
     const claimableList = missions.filter((m) => m.cur >= m.goal && !claimedMissions.includes(m.id));
     const claimableCoins = claimableList.reduce((sum, m) => sum + m.reward, 0);
+    const completedCount = missions.filter((m) => m.cur >= m.goal).length;
+    const winRate = stats.matchesPlayed > 0 ? Math.round((stats.wins / stats.matchesPlayed) * 100) : null;
 
     return (
       <section className={styles.page}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
           <GameButton size="sm" variant="normal-stone" onClick={() => setSubPage('main')}>
             ← メニュー
           </GameButton>
@@ -422,7 +432,39 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           >
             ランキング・実績ミッション
           </h1>
+          {missions.length > 0 && (
+            <span className={`${styles.headerPill} tabular`} style={{ marginLeft: 'auto' }}>
+              達成 {completedCount}/{missions.length}
+            </span>
+          )}
         </div>
+
+        <AnimatePresence initial={false}>
+          {missionToast && (
+            <motion.div
+              key={missionToast}
+              role="status"
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{
+                flexShrink: 0,
+                padding: '7px 12px',
+                borderRadius: 12,
+                background: 'linear-gradient(180deg, #fffef5 0%, #fae5a8 100%)',
+                border: '1.5px solid #c99a3e',
+                boxShadow: 'inset 0 1px 0 #ffffff, 0 2px 6px rgba(74, 46, 26, 0.16)',
+                fontSize: 12,
+                fontWeight: 900,
+                color: '#4a2e1a',
+                textAlign: 'center',
+              }}
+            >
+              {missionToast}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <ParchmentSheet style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, textAlign: 'center', flexShrink: 0 }}>
           <div className={styles.statCell}>
@@ -431,7 +473,14 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
           <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>勝利</div>
-            <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">{stats.wins}</div>
+            <div style={{ fontSize: 18, fontWeight: 900 }} className="tabular">
+              {stats.wins}
+              {winRate !== null && (
+                <span style={{ fontSize: 10, fontWeight: 800, color: 'var(--cf-ink-muted)', marginLeft: 3 }}>
+                  ({winRate}%)
+                </span>
+              )}
+            </div>
           </div>
           <div className={styles.statCell}>
             <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)' }}>ガチャ</div>
@@ -452,6 +501,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
               crown
               onClick={() => {
                 for (const m of claimableList) claimMissionReward(m.id, m.reward);
+                setMissionToast(`+${claimableCoins.toLocaleString()} コインをまとめて受け取りました！（${claimableList.length}件）`);
               }}
             >
               まとめて受け取る（+{claimableCoins} コイン / {claimableList.length}件）
@@ -463,9 +513,19 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           {missions.map((m) => {
             const done = m.cur >= m.goal;
             const claimed = claimedMissions.includes(m.id);
+            const claimable = done && !claimed;
             const pct = Math.min(100, Math.round((m.cur / m.goal) * 100));
             return (
-              <ParchmentSheet key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <ParchmentSheet
+                key={m.id}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  opacity: claimed ? 0.72 : 1,
+                  boxShadow: claimable ? '0 0 0 2px #f2b728, 0 4px 12px rgba(242, 183, 40, 0.28)' : undefined,
+                }}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <strong style={{ fontSize: 13 }}>{m.title}</strong>
                   <span style={{ fontSize: 12, fontWeight: 900 }} className="tabular">
@@ -485,12 +545,19 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, fontWeight: 800 }}>報酬: 🪙{m.reward}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 800 }} className="tabular">
+                    <span>報酬:</span>
+                    <PaintedIcon name="coin" size={14} />
+                    <span>{m.reward.toLocaleString()}</span>
+                  </span>
                   <GameButton
                     size="sm"
                     variant={claimed ? 'normal-stone' : done ? 'primary-gold' : 'normal-stone'}
                     disabled={!done || claimed}
-                    onClick={() => claimMissionReward(m.id, m.reward)}
+                    onClick={() => {
+                      claimMissionReward(m.id, m.reward);
+                      setMissionToast(`「${m.title}」の報酬 +${m.reward.toLocaleString()} コインを受け取りました！`);
+                    }}
                   >
                     {claimed ? '受取済み' : done ? '報酬を受け取る' : '未達成'}
                   </GameButton>
