@@ -149,6 +149,21 @@
   font-weight: 900;
   color: #24479b;
   cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.logToggleBtn:focus-visible {
+  outline: 3px solid #ffe37a;
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .logToggleBtn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.03);
+  }
 }
 
 .mascotStageWin .mascotImg {
@@ -156,6 +171,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .logToggleBtn {
+    transition: none;
+  }
   .mascotStageWin::before,
   .mascotStageWin .mascotImg,
   .confettiPiece {
