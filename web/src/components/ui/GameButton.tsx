@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { motion, type HTMLMotionProps } from 'motion/react';
+import { motion, useReducedMotion, type HTMLMotionProps } from 'motion/react';
 import { soundManager } from '../../audio/soundManager';
 import styles from './GameButton.module.css';
 
@@ -26,11 +26,12 @@ export function GameButton({
   type = 'button',
   ...rest
 }: GameButtonProps) {
+  const reducedMotion = useReducedMotion();
   return (
     <motion.button
       type={type}
       disabled={disabled}
-      whileTap={disabled ? undefined : { y: 3, scale: 0.97 }}
+      whileTap={disabled || reducedMotion ? undefined : { y: 3, scale: 0.97 }}
       transition={{ type: 'spring', stiffness: 520, damping: 28 }}
       className={[styles.btn, styles[variant], styles[size], fullWidth ? styles.fullWidth : '', className].filter(Boolean).join(' ')}
       onClick={(e) => {
@@ -43,6 +44,8 @@ export function GameButton({
         <img
           src="/assets/v2/icons/crown.webp"
           alt=""
+          decoding="async"
+          draggable={false}
           className={styles.crownAccent}
           aria-hidden="true"
         />
@@ -66,11 +69,12 @@ export function RoundButton({
   type = 'button',
   ...rest
 }: RoundButtonProps) {
+  const reducedMotion = useReducedMotion();
   return (
     <motion.button
       type={type}
       disabled={disabled}
-      whileTap={disabled ? undefined : { y: 2, scale: 0.93 }}
+      whileTap={disabled || reducedMotion ? undefined : { y: 2, scale: 0.93 }}
       transition={{ type: 'spring', stiffness: 540, damping: 28 }}
       className={[styles.round, tone === 'gold' ? styles.roundGold : styles.roundStone, className].filter(Boolean).join(' ')}
       onClick={(e) => {

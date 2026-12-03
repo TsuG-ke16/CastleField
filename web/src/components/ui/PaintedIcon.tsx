@@ -52,6 +52,10 @@ export function PaintedIcon({ name, size = 24, className = '', alt = '' }: Paint
       className={className}
       style={{ width: size, height: size, objectFit: 'contain', flexShrink: 0 }}
       decoding="async"
+      draggable={false}
+      onError={(e) => {
+        e.currentTarget.style.visibility = 'hidden';
+      }}
     />
   );
 }
