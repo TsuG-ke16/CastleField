@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Application, Graphics } from 'pixi.js';
+import { Application, Container, Graphics } from 'pixi.js';
+import { FxSheetPlayer } from './fxSheetLoader';
 
 export type FxKind =
   | 'fire'
@@ -55,6 +56,8 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
     const hostRef = useRef<HTMLDivElement>(null);
     const particlesRef = useRef<Particle[]>([]);
     const ringsRef = useRef<Ring[]>([]);
+    const spriteLayerRef = useRef<Container | null>(null);
+    const fxPlayerRef = useRef<FxSheetPlayer | null>(null);
     const propsRef = useRef({ stageId, weatherId, isNight, quality, reducedMotion });
     propsRef.current = { stageId, weatherId, isNight, quality, reducedMotion };
 
@@ -65,6 +68,17 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
         const h = el?.clientHeight || 360;
         const cx = w * 0.5;
         const cy = kind === 'deploy' ? h * 0.62 : kind === 'victory' ? h * 0.35 : h * 0.45;
+
+        // fx-manifest.json に WebP スプライトシートが登録されていれば PixiJS AnimatedSprite で再生
+        const keepParticles =
+          fxPlayerRef.current?.trigger(kind, spriteLayerRef.current, {
+            x: cx,
+            y: cy,
+            height: h,
+            reducedMotion: propsRef.current.reducedMotion,
+          }) ?? true;
+        if (!keepParticles) return;
+
         const baseCount = propsRef.current.quality === '2d' ? 14 : 30;
         const count = propsRef.current.reducedMotion ? Math.max(4, Math.floor(baseCount * 0.4)) : baseCount;
         const list = particlesRef.current;
@@ -291,7 +305,14 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
           el.appendChild(app.canvas);
 
           const gfx = new Graphics();
+          const spriteLayer = new Container();
           app.stage.addChild(gfx);
+          app.stage.addChild(spriteLayer);
+          spriteLayerRef.current = spriteLayer;
+
+          const player = new FxSheetPlayer();
+          fxPlayerRef.current = player;
+          void player.loadManifest();
 
           app.ticker.add((ticker) => {
             if (destroyed) return;
@@ -415,6 +436,9 @@ export const BattleFxOverlay = forwardRef<BattleFxHandle, BattleFxOverlayProps>(
 
       return () => {
         destroyed = true;
+        spriteLayerRef.current = null;
+        fxPlayerRef.current?.dispose();
+        fxPlayerRef.current = null;
         try {
           if (app.renderer) {
             app.destroy(true, { children: true });
