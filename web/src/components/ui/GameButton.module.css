@@ -16,13 +16,23 @@
   border-style: solid;
   border-image-fill: fill;
   border-image-repeat: stretch;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   filter: drop-shadow(0 3px 0 rgba(74, 46, 26, 0.25));
   transition: transform 110ms ease, filter 110ms ease;
 }
 
-.btn:not(:disabled):hover {
-  transform: translateY(-1px);
-  filter: drop-shadow(0 4px 0 rgba(74, 46, 26, 0.3)) brightness(1.04);
+@media (hover: hover) {
+  .btn:not(:disabled):hover {
+    transform: translateY(-1px);
+    filter: drop-shadow(0 4px 0 rgba(74, 46, 26, 0.3)) brightness(1.04);
+  }
+}
+
+.btn:focus-visible {
+  outline: 3px solid #ffe37a;
+  outline-offset: 2px;
+  border-radius: 12px;
 }
 
 .btn:not(:disabled):active {
@@ -125,18 +135,34 @@
   background-size: 100% 100%;
   background-repeat: no-repeat;
   cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   filter: drop-shadow(0 2px 0 rgba(74, 46, 26, 0.28));
   transition: transform 110ms ease, filter 110ms ease;
 }
 
-.round:not(:disabled):hover {
-  transform: translateY(-1px);
-  filter: drop-shadow(0 3px 0 rgba(74, 46, 26, 0.32)) brightness(1.04);
+@media (hover: hover) {
+  .round:not(:disabled):hover {
+    transform: translateY(-1px);
+    filter: drop-shadow(0 3px 0 rgba(74, 46, 26, 0.32)) brightness(1.04);
+  }
+}
+
+.round:focus-visible {
+  outline: 3px solid #ffe37a;
+  outline-offset: 2px;
+  border-radius: 50%;
 }
 
 .round:not(:disabled):active {
   transform: translateY(2px);
   filter: drop-shadow(0 1px 0 rgba(74, 46, 26, 0.28));
+}
+
+.round:disabled {
+  opacity: 0.55;
+  filter: grayscale(0.55);
+  cursor: not-allowed;
 }
 
 .roundStone {
