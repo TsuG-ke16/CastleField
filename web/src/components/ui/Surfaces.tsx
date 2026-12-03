@@ -37,8 +37,8 @@ export function RibbonBanner({
       ? '/assets/v2/ui/frames/banner-victory-ribbon.webp'
       : '/assets/v2/ui/frames/banner-defeat-ribbon.webp';
   return (
-    <div className={`${styles.ribbonWrap} ${className}`}>
-      <img src={src} alt={label} className={styles.ribbonImg} />
+    <div className={`${styles.ribbonWrap} ${className}`} data-tone={tone}>
+      <img src={src} alt="" aria-hidden="true" decoding="async" draggable={false} className={styles.ribbonImg} />
       <span className={styles.ribbonText}>{label}</span>
     </div>
   );
