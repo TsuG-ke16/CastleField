@@ -22,6 +22,7 @@ const RARITY_PALETTE: Record<
   epic: { border: '#a855f7', edge: 0xc084fc, metalness: 0.78, roughness: 0.24, label: 'エピック', foil: 0.75, sheenHex: 0xe2b8ff },
   legend: { border: '#f5b82e', edge: 0xffd564, metalness: 0.88, roughness: 0.18, label: 'レジェンド', foil: 1.0, sheenHex: 0xffe680 },
   legendary: { border: '#f5b82e', edge: 0xffd564, metalness: 0.88, roughness: 0.18, label: 'レジェンド', foil: 1.0, sheenHex: 0xffe680 },
+  special: { border: '#f5b82e', edge: 0xffe074, metalness: 0.92, roughness: 0.16, label: 'スペシャル', foil: 1.0, sheenHex: 0xffd86b },
   mythic: { border: '#f43f8e', edge: 0xff6eb4, metalness: 0.92, roughness: 0.16, label: 'ミシック', foil: 1.0, sheenHex: 0xffa6d8 },
 };
 
@@ -257,6 +258,8 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     targetX: 0.08,
     currentY: flipped ? Math.PI : 0,
     currentX: 0.08,
+    targetZ: 6.2,
+    currentZ: 6.2,
     dragging: false,
     lastX: 0,
     lastY: 0,
@@ -280,6 +283,7 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     const s = stateRef.current;
     s.targetX = 0.08;
     s.targetY = s.flipped ? Math.PI : 0;
+    s.targetZ = 6.2;
   }, [resetSignal]);
 
   useEffect(() => {
@@ -433,6 +437,12 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       const s = stateRef.current;
       s.targetX = 0.08;
       s.targetY = s.flipped ? Math.PI : 0;
+      s.targetZ = 6.2;
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const s = stateRef.current;
+      s.targetZ = Math.max(4.2, Math.min(8.2, s.targetZ + e.deltaY * 0.004));
     };
 
     dom.addEventListener('pointerdown', onDown);
@@ -440,6 +450,7 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     dom.addEventListener('pointerup', onUp);
     dom.addEventListener('pointercancel', onUp);
     dom.addEventListener('dblclick', onDblClick);
+    dom.addEventListener('wheel', onWheel, { passive: false });
 
     const onResize = () => {
       const nw = Math.max(240, host.clientWidth || 320);
@@ -450,6 +461,11 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
     };
     window.addEventListener('resize', onResize);
 
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     let prevTime = performance.now();
     const tick = (now: number) => {
       if (disposed) return;
@@ -457,26 +473,28 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       prevTime = now;
 
       const s = stateRef.current;
-      if (s.autoRotate && !s.dragging) {
+      if (s.autoRotate && !s.dragging && !reducedMotion) {
         s.targetY += dt * 0.72;
       }
       const ease = 1 - Math.exp(-10 * dt);
       s.currentY += (s.targetY - s.currentY) * ease;
       s.currentX += (s.targetX - s.currentX) * ease;
+      s.currentZ += (s.targetZ - s.currentZ) * ease;
 
+      camera.position.z = s.currentZ;
       mesh.rotation.y = s.currentY;
       mesh.rotation.x = s.currentX;
-      mesh.position.y = Math.sin(now * 0.0022) * 0.06;
+      mesh.position.y = reducedMotion ? 0 : Math.sin(now * 0.0022) * 0.06;
 
       // 傾きに合わせてハイライト光源を揺らし、高レアではホログラム調の虹色シフトを加える
       sheenLight.position.x = Math.sin(s.currentY) * 2.8 + 1.0;
       sheenLight.position.y = -s.currentX * 2.4 + 1.0;
       if (palette.foil >= 0.75) {
-        const hue = ((s.currentY * 0.22 + now * 0.00018) % 1 + 1) % 1;
+        const hue = ((s.currentY * 0.22 + (reducedMotion ? 0 : now * 0.00018)) % 1 + 1) % 1;
         sheenLight.color.setHSL(hue, 0.58, 0.76);
       }
 
-      if (sparkles) {
+      if (sparkles && !reducedMotion) {
         sparkles.rotation.y = now * 0.00025;
         sparkles.position.y = Math.sin(now * 0.0014) * 0.08;
       }
@@ -495,6 +513,7 @@ export function Card3DScene({ typeKey, card, backSkinFilter, flipped, autoRotate
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointercancel', onUp);
       dom.removeEventListener('dblclick', onDblClick);
+      dom.removeEventListener('wheel', onWheel);
       geo.dispose();
       edgeMat.dispose();
       frontMat.dispose();
