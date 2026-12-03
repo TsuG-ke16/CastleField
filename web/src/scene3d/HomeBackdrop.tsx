@@ -13,7 +13,7 @@ const MOTES: Array<{ left: string; top: string; size: number; dur: string; delay
   { left: '44%', top: '42%', size: 5, dur: '6.8s', delay: '2.2s' },
 ];
 
-export function HomeBackdrop({ mode }: { tab: AppTab; mode: ModeId; quality?: '3d' | '2d' }) {
+export function HomeBackdrop({ tab, mode }: { tab: AppTab; mode: ModeId; quality?: '3d' | '2d' }) {
   const modeClass =
     mode === 'factions'
       ? styles.modeFactions
@@ -21,19 +21,37 @@ export function HomeBackdrop({ mode }: { tab: AppTab; mode: ModeId; quality?: '3
         ? styles.modeClassic
         : styles.modeKingdom;
 
+  const isReadingTab = tab === 'deck' || tab === 'shop' || tab === 'menu';
+  const visibleMotes = isReadingTab ? MOTES.slice(0, 4) : MOTES;
+  const artFilter =
+    tab === 'battle'
+      ? 'none'
+      : tab === 'gacha'
+        ? 'brightness(0.92) saturate(1.08)'
+        : 'brightness(0.84) saturate(0.94)';
+
   return (
-    <div className={`${styles.backdropRoot} ${modeClass}`} aria-hidden="true">
-      <picture className={styles.artLayer}>
+    <div className={`${styles.backdropRoot} ${modeClass}`} data-tab={tab} aria-hidden="true">
+      <picture
+        className={styles.artLayer}
+        style={{
+          filter: artFilter,
+          transition: 'filter 320ms ease',
+        }}
+      >
         <source media="(orientation: portrait)" srcSet="/assets/v2/renders/home-portrait.webp" />
         <img
           src="/assets/v2/renders/home-landscape.webp"
-          alt="王国の城"
+          alt=""
+          decoding="async"
+          draggable={false}
+          fetchPriority="high"
           className={styles.artImg}
         />
       </picture>
       <div className={styles.sunbeam} />
       <div className={styles.modeTint} />
-      {MOTES.map((m, i) => (
+      {visibleMotes.map((m, i) => (
         <span
           key={i}
           className={styles.mote}
