@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { cardTypeToImagePath, loadCardStories, loadModeBundle } from '../engine/dataLoader';
 import type { ModeBundle } from '../engine/dataLoader';
@@ -151,6 +152,11 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
       .filter((g) => g.members.length);
   }, [matches, rarities, useRarities]);
 
+  const flatOrder = useMemo(() => groups.flatMap((g) => g.members.map(([type]) => type)), [groups]);
+  const detailIndex = detail ? flatOrder.indexOf(detail) : -1;
+  const prevType = detailIndex > 0 ? flatOrder[detailIndex - 1] : null;
+  const nextType = detailIndex >= 0 && detailIndex < flatOrder.length - 1 ? flatOrder[detailIndex + 1] : null;
+
   const baseRates = useMemo<Record<string, number>>(
     () => (data ? (dropRates(data.cards, data.rarities) as Record<string, number>) : {}),
     [data],
@@ -176,6 +182,24 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
       el?.focus({ preventScroll: true });
     });
   };
+
+  useEffect(() => {
+    if (!detail || view3D) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' && prevType) {
+        e.preventDefault();
+        jumpDetail(prevType);
+      } else if (e.key === 'ArrowRight' && nextType) {
+        e.preventDefault();
+        jumpDetail(nextType);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDetail();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const resetFilters = () => {
     setQuery('');
@@ -223,7 +247,14 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
     const paths = isKingdom && !def.monster ? fusionPaths(type, detailCards) : [];
     const multiplier = Number(detailRules.soldierCastleDamageMultiplier ?? 1);
     return (
-      <div className={styles.body} aria-label={`${def.name}のくわしい説明`}>
+      <motion.div
+        key={type}
+        className={styles.body}
+        aria-label={`${def.name}のくわしい説明`}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+      >
 
         <ParchmentSheet className={styles.detailSheet}>
           <div className={styles.detailHero}>
@@ -310,14 +341,37 @@ export function CardGuideScreen({ onBack }: { onBack: () => void }) {
               )}
             </>
           )}
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <GameButton size="sm" variant="selected-royal" fullWidth onClick={() => setView3D(true)}>
               3Dで眺める（表面・裏面スキン）
             </GameButton>
+            {detailIndex >= 0 && flatOrder.length > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <GameButton
+                  size="sm"
+                  variant="normal-stone"
+                  disabled={!prevType}
+                  onClick={() => prevType && jumpDetail(prevType)}
+                >
+                  ← 前のカード
+                </GameButton>
+                <span className="tabular" style={{ fontSize: 12, fontWeight: 900, color: 'var(--cf-ink-muted)' }}>
+                  {detailIndex + 1} / {flatOrder.length}
+                </span>
+                <GameButton
+                  size="sm"
+                  variant="normal-stone"
+                  disabled={!nextType}
+                  onClick={() => nextType && jumpDetail(nextType)}
+                >
+                  次のカード →
+                </GameButton>
+              </div>
+            )}
           </div>
         </ParchmentSheet>
         {view3D && <Card3DModal typeKey={type} card={def} onClose={() => setView3D(false)} />}
-      </div>
+      </motion.div>
     );
   }
 
