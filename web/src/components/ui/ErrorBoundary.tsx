@@ -33,14 +33,16 @@ interface AppBoundaryProps {
 
 interface AppBoundaryState {
   errorMessage: string | null;
+  resetArmed: boolean;
+  copied: boolean;
 }
 
 /** Top-level UI recovery screen for unexpected render errors (plain CSS tokens, raster-safe). */
 export class AppErrorBoundary extends Component<AppBoundaryProps, AppBoundaryState> {
-  state: AppBoundaryState = { errorMessage: null };
+  state: AppBoundaryState = { errorMessage: null, resetArmed: false, copied: false };
 
-  static getDerivedStateFromError(error: Error): AppBoundaryState {
-    return { errorMessage: error?.message || String(error) || '不明なエラー' };
+  static getDerivedStateFromError(error: Error): Partial<AppBoundaryState> {
+    return { errorMessage: error?.message || String(error) || '不明なエラー', resetArmed: false, copied: false };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
@@ -111,6 +113,34 @@ export class AppErrorBoundary extends Component<AppBoundaryProps, AppBoundarySta
           <button
             type="button"
             onClick={() => {
+              const msg = this.state.errorMessage || '';
+              if (navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(msg).then(
+                  () => this.setState({ copied: true }),
+                  () => {}
+                );
+              }
+            }}
+            style={{
+              minHeight: 42,
+              borderRadius: 12,
+              border: '2px solid #8a562d',
+              background: this.state.copied ? '#e6f6ea' : '#fffaf0',
+              color: this.state.copied ? '#19622a' : '#4a2e1a',
+              fontSize: 13,
+              fontWeight: 800,
+              cursor: 'pointer',
+            }}
+          >
+            {this.state.copied ? 'エラー内容をコピーしました' : 'エラー内容をコピー'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!this.state.resetArmed) {
+                this.setState({ resetArmed: true });
+                return;
+              }
               try {
                 localStorage.removeItem('castlefield_v2_save_v1');
               } catch {
@@ -122,14 +152,16 @@ export class AppErrorBoundary extends Component<AppBoundaryProps, AppBoundarySta
               minHeight: 42,
               borderRadius: 12,
               border: '2px solid #4a2e1a',
-              background: '#efe0bd',
-              color: '#4a2e1a',
+              background: this.state.resetArmed
+                ? 'linear-gradient(180deg, #ef5a52 0%, #b8251e 100%)'
+                : '#efe0bd',
+              color: this.state.resetArmed ? '#fffaf0' : '#4a2e1a',
               fontSize: 13,
               fontWeight: 800,
               cursor: 'pointer',
             }}
           >
-            セーブを初期化して復帰
+            {this.state.resetArmed ? 'もう一度押してセーブ初期化（元に戻せません）' : 'セーブを初期化して復帰'}
           </button>
         </div>
       </div>
