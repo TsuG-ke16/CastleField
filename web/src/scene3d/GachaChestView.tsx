@@ -1,55 +1,102 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import styles from './GachaChestView.module.css';
 
-const CHEST_FRAMES = Array.from(
-  { length: 12 },
-  (_, i) => `/assets/v2/renders/chest-open-${String(i).padStart(2, '0')}.webp`
-);
+const CLOSED_CHEST_SRC = '/assets/v2/renders/chest-open-00.webp';
+const OPEN_CHEST_SRC = '/assets/v2/renders/chest-open-11.webp';
 
-function GachaChestLite({ opening }: { opening: boolean }) {
-  const [frame, setFrame] = useState(0);
+const IDLE_SPARKS = [
+  { left: '24%', top: '34%', delay: '0s' },
+  { left: '76%', top: '28%', delay: '0.7s' },
+  { left: '20%', top: '62%', delay: '1.3s' },
+  { left: '80%', top: '58%', delay: '1.9s' },
+  { left: '50%', top: '18%', delay: '0.4s' },
+];
+
+const BURST_SPARKS = Array.from({ length: 12 }, (_, i) => ({
+  angle: `${i * 30}deg`,
+  dist: `${-92 - (i % 3) * 24}px`,
+  delay: `${(i % 4) * 25}ms`,
+}));
+
+export interface GachaChestViewProps {
+  opening: boolean;
+  quality?: '3d' | '2d';
+  highlightRarity?: string;
+}
+
+export function GachaChestView({ opening, highlightRarity }: GachaChestViewProps) {
+  const [phase, setPhase] = useState<'idle' | 'charge' | 'reveal'>('idle');
 
   useEffect(() => {
-    for (const src of CHEST_FRAMES) {
-      const img = new Image();
-      img.src = src;
-    }
+    const imgClosed = new Image();
+    imgClosed.src = CLOSED_CHEST_SRC;
+    const imgOpen = new Image();
+    imgOpen.src = OPEN_CHEST_SRC;
   }, []);
 
   useEffect(() => {
     if (!opening) {
-      setFrame(0);
+      setPhase('idle');
       return;
     }
-    let cur = 0;
-    setFrame(0);
-    const timer = window.setInterval(() => {
-      cur = Math.min(CHEST_FRAMES.length - 1, cur + 1);
-      setFrame(cur);
-      if (cur >= CHEST_FRAMES.length - 1) {
-        window.clearInterval(timer);
-      }
-    }, 52);
-    return () => window.clearInterval(timer);
+    setPhase('charge');
+    const timer = window.setTimeout(() => {
+      setPhase('reveal');
+    }, 390);
+    return () => window.clearTimeout(timer);
   }, [opening]);
 
+  const rarityCls =
+    highlightRarity && styles[`rarity-${highlightRarity}`]
+      ? styles[`rarity-${highlightRarity}`]
+      : '';
+
+  const chestSrc = phase === 'reveal' ? OPEN_CHEST_SRC : CLOSED_CHEST_SRC;
+  const imgCls =
+    phase === 'charge'
+      ? styles.chestCharge
+      : phase === 'reveal'
+        ? styles.chestReveal
+        : styles.chestIdle;
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}>
+    <div className={`${styles.root} ${rarityCls}`}>
+      <div className={`${styles.pedestalGlow} ${opening ? styles.pedestalGlowActive : ''}`} />
+
+      {phase === 'idle' &&
+        IDLE_SPARKS.map((s, idx) => (
+          <span
+            key={idx}
+            className={styles.idleSpark}
+            style={{ left: s.left, top: s.top, animationDelay: s.delay }}
+          />
+        ))}
+
       <img
-        src={CHEST_FRAMES[frame]}
-        alt="王国の宝箱"
-        style={{
-          width: 220,
-          height: 220,
-          objectFit: 'contain',
-          filter: 'drop-shadow(0 12px 20px rgba(74,46,26,0.28))',
-          transition: 'transform 120ms ease',
-          transform: opening ? 'scale(1.06)' : 'scale(1)',
-        }}
+        src={chestSrc}
+        alt={phase === 'reveal' ? '開いた王国の宝箱' : '王国の宝箱'}
+        className={`${styles.chestImg} ${imgCls}`}
       />
+
+      {phase === 'reveal' && (
+        <>
+          <div className={styles.burstFlash} />
+          <div className={styles.burstRing} />
+          {BURST_SPARKS.map((s, idx) => (
+            <span
+              key={idx}
+              className={styles.spark}
+              style={
+                {
+                  '--cf-ang': s.angle,
+                  '--cf-dist': s.dist,
+                  animationDelay: s.delay,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </>
+      )}
     </div>
   );
-}
-
-export function GachaChestView({ opening }: { opening: boolean; quality?: '3d' | '2d' }) {
-  return <GachaChestLite opening={opening} />;
 }

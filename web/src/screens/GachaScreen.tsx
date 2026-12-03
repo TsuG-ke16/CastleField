@@ -47,6 +47,7 @@ export function GachaScreen() {
   } = useAppStore();
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [openingRarity, setOpeningRarity] = useState<string>('common');
   const [rewards, setRewards] = useState<GachaRewardItem[] | null>(null);
   const [subModal, setSubModal] = useState<'none' | 'showcase' | 'rates' | 'history'>('none');
   const [showcaseRarity, setShowcaseRarity] = useState<'all' | 'legendary' | 'epic' | 'rare' | 'uncommon'>('all');
@@ -106,8 +107,14 @@ export function GachaScreen() {
     setBusy(false);
     if (!rolled) return;
     pendingRewardsRef.current = rolled;
+    const rankOrder: Record<string, number> = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 };
+    const topRarity = rolled.reduce(
+      (best, item) => ((rankOrder[item.rarity] ?? 0) > (rankOrder[best] ?? 0) ? item.rarity : best),
+      'common'
+    );
+    setOpeningRarity(topRarity);
     setOpening(true);
-    openTimerRef.current = window.setTimeout(finishOpening, 680);
+    openTimerRef.current = window.setTimeout(finishOpening, 960);
   };
 
   // 値段・天井・提供割合は data/gacha.json から（サーバーのガチャも同じファイルを読む）
@@ -163,7 +170,7 @@ export function GachaScreen() {
       >
         <div className={styles.stageCaption}>{opening ? '宝箱が開く…！' : '王国の秘宝コレクション'}</div>
         <div className={styles.stageCanvasWrap}>
-          <GachaChestView opening={opening} quality={quality} />
+          <GachaChestView opening={opening} quality={quality} highlightRarity={openingRarity} />
         </div>
         {opening && (
           <div
