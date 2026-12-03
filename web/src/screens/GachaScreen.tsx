@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { getShopItemMap, getSkinFilter, getSkinPreviewImage } from '../engine/skinUtils';
 import { GachaChestView } from '../scene3d/GachaChestView';
+import { Card3DModal } from '../scene3d/Card3DModal';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
@@ -51,6 +52,15 @@ export function GachaScreen() {
   const [rewards, setRewards] = useState<GachaRewardItem[] | null>(null);
   const [subModal, setSubModal] = useState<'none' | 'showcase' | 'rates' | 'history'>('none');
   const [showcaseRarity, setShowcaseRarity] = useState<'all' | 'legendary' | 'epic' | 'rare' | 'uncommon'>('all');
+  const [previewBackSkin, setPreviewBackSkin] = useState<{ id: string; name: string } | null>(null);
+
+  const sampleCardEntry = useMemo(() => {
+    const cards = data?.cards || {};
+    if (cards.knight) return { key: 'knight', card: cards.knight };
+    if (cards.infantry) return { key: 'infantry', card: cards.infantry };
+    const first = Object.entries(cards)[0];
+    return first ? { key: first[0], card: first[1] } : null;
+  }, [data]);
   const openTimerRef = useRef<number | null>(null);
   const pendingRewardsRef = useRef<GachaRewardItem[] | null>(null);
 
@@ -272,6 +282,15 @@ export function GachaScreen() {
                       <span style={{ fontSize: 10, color: r.isNew ? '#de4f46' : '#7a5638' }}>
                         {r.isNew ? 'NEW!' : '交換pt +25'}
                       </span>
+                      {equipKind === 'back' && sampleCardEntry && (
+                        <button
+                          type="button"
+                          className={styles.equipMiniBtn}
+                          onClick={() => setPreviewBackSkin({ id: r.id, name: r.name })}
+                        >
+                          3Dで見る
+                        </button>
+                      )}
                       {equipKind && (
                         <button
                           type="button"
@@ -353,6 +372,15 @@ export function GachaScreen() {
                           </div>
                           <span style={{ fontSize: 11 }}>{it.name || id}</span>
                           <span style={{ fontSize: 9, opacity: 0.75 }}>{RARITY_LABEL[rk] || rk.toUpperCase()}</span>
+                          {getEquipKind(id) === 'back' && sampleCardEntry && (
+                            <button
+                              type="button"
+                              className={styles.equipMiniBtn}
+                              onClick={() => setPreviewBackSkin({ id, name: it.name || id })}
+                            >
+                              3D試着
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -384,6 +412,16 @@ export function GachaScreen() {
             </ParchmentSheet>
           </div>
         </div>
+      )}
+      {previewBackSkin && sampleCardEntry && (
+        <Card3DModal
+          typeKey={sampleCardEntry.key}
+          card={sampleCardEntry.card}
+          initialFlipped
+          backSkinIdOverride={previewBackSkin.id}
+          titleOverride={`${previewBackSkin.name}（3Dプレビュー）`}
+          onClose={() => setPreviewBackSkin(null)}
+        />
       )}
     </section>
   );
