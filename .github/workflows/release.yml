@@ -116,6 +116,43 @@ jobs:
               else
                 echo "[UPDATE] 新しいバージョンがあります: $LATEST_TITLE (現在: $CUR_VER)"
                 echo "[UPDATE] https://github.com/TsuG-ke16/CastleField/releases/tag/latest"
+                if [ -t 0 ]; then
+                  read -r -p "[UPDATE] 今すぐ自動更新しますか？ [y/N]: " ANS || ANS=""
+                  if [ "$ANS" = "y" ] || [ "$ANS" = "Y" ]; then
+                    TMP_UPD="$(mktemp -d)"
+                    trap 'rm -rf "$TMP_UPD"' EXIT
+                    echo "[UPDATE] 最新版をダウンロード中..."
+                    if curl -fL --retry 2 -o "$TMP_UPD/castlefield-linux-x86_64.tar.gz" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/castlefield-linux-x86_64.tar.gz" \
+                      && curl -fsSL -o "$TMP_UPD/SHA256SUMS.txt" "https://github.com/TsuG-ke16/CastleField/releases/download/latest/SHA256SUMS.txt"; then
+                      if command -v sha256sum >/dev/null 2>&1; then
+                        (cd "$TMP_UPD" && grep 'castlefield-linux-x86_64.tar.gz' SHA256SUMS.txt | sha256sum -c -)
+                      fi
+                      tar -xzf "$TMP_UPD/castlefield-linux-x86_64.tar.gz" -C "$TMP_UPD"
+                      if [ -d "$TMP_UPD/castlefield" ]; then
+                        rm -rf "$DIR/web/dist"
+                        mkdir -p "$DIR/web"
+                        cp -a "$TMP_UPD/castlefield/castlefield-server" "$DIR/"
+                        chmod +x "$DIR/castlefield-server"
+                        cp -a "$TMP_UPD/castlefield/web/dist" "$DIR/web/dist"
+                        cp -a "$TMP_UPD/castlefield/data" "$DIR/"
+                        cp -a "$TMP_UPD/castlefield/assets" "$DIR/"
+                        cp -a "$TMP_UPD/castlefield/version.txt" "$DIR/"
+                        cp -a "$TMP_UPD/castlefield/run-castlefield.sh" "$DIR/"
+                        chmod +x "$DIR/run-castlefield.sh"
+                        NEW_VER="$(cat "$DIR/version.txt" 2>/dev/null || echo unknown)"
+                        echo "--- $(date '+%Y-%m-%d %H:%M:%S') auto-update ($CUR_VER -> $NEW_VER) ---" >> "$LOG_FILE"
+                        echo "[UPDATE] 更新完了 ($CUR_VER -> $NEW_VER)。最新版で起動します..."
+                        rm -rf "$TMP_UPD"
+                        trap - EXIT
+                        exec "$DIR/run-castlefield.sh"
+                      fi
+                    else
+                      echo "[UPDATE] ダウンロードに失敗したため、現在のバージョンで起動します。"
+                    fi
+                    rm -rf "$TMP_UPD"
+                    trap - EXIT
+                  fi
+                fi
               fi
             else
               echo "[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）"
@@ -145,6 +182,104 @@ jobs:
           }
           (git rev-parse --short HEAD).Trim() | Set-Content -Path "$stage\version.txt" -Encoding ASCII
           @'
+          param(
+            [switch]$CheckOnly,
+            [switch]$Apply,
+            [string]$AppDir = $PSScriptRoot,
+            [string]$CurrentVersion = "unknown",
+            [string]$LogFile = ""
+          )
+          $ErrorActionPreference = "Stop"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $repo = "TsuG-ke16/CastleField"
+          $apiUrl = "https://api.github.com/repos/$repo/releases/tags/latest"
+          $zipName = "castlefield-windows-x86_64.zip"
+          $zipUrl = "https://github.com/$repo/releases/download/latest/$zipName"
+          $sumUrl = "https://github.com/$repo/releases/download/latest/SHA256SUMS.txt"
+
+          if ($CheckOnly) {
+            try {
+              $r = Invoke-RestMethod -Uri $apiUrl -TimeoutSec 4 -ErrorAction Stop
+              if (-not $r.name) {
+                Write-Host "[UPDATE] 最新版チェックをスキップ（取得結果が空）"
+                exit 0
+              }
+              if ($CurrentVersion -ne "unknown" -and $r.name -like "*$CurrentVersion*") {
+                Write-Host ("[UPDATE] 最新版です (" + $r.name + ")")
+                exit 0
+              }
+              Write-Host ("[UPDATE] 新しいバージョンがあります! " + $r.name + " (現在: " + $CurrentVersion + ")")
+              Write-Host "[UPDATE] https://github.com/$repo/releases/tag/latest"
+              exit 10
+            } catch {
+              Write-Host "[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）"
+              exit 0
+            }
+          }
+
+          if ($Apply) {
+            $tmp = Join-Path $env:TEMP ("castlefield-update-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            try {
+              $zipPath = Join-Path $tmp $zipName
+              $sumPath = Join-Path $tmp "SHA256SUMS.txt"
+              Write-Host "[UPDATE] 最新版 ZIP をダウンロード中..."
+              Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+              Invoke-WebRequest -Uri $sumUrl -OutFile $sumPath -UseBasicParsing -TimeoutSec 20
+
+              $expectedLine = Get-Content $sumPath | Where-Object { $_ -match [regex]::Escape($zipName) } | Select-Object -First 1
+              if ($expectedLine) {
+                $expectedHash = ($expectedLine.Trim() -split '\s+')[0].ToLowerInvariant()
+                $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($expectedHash -ne $actualHash) {
+                  throw "SHA-256 checksum mismatch (expected $expectedHash, got $actualHash)"
+                }
+                Write-Host "[UPDATE] チェックサム検証 OK"
+              }
+
+              $extractDir = Join-Path $tmp "extracted"
+              Write-Host "[UPDATE] 展開中..."
+              Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+              $srcDir = Join-Path $extractDir "castlefield"
+              if (-not (Test-Path $srcDir)) {
+                throw "展開された ZIP に castlefield フォルダが見つかりません"
+              }
+
+              Write-Host "[UPDATE] ファイルを更新中（セーブデータは保持されます）..."
+              $oldDist = Join-Path $AppDir "web\dist"
+              if (Test-Path $oldDist) { Remove-Item -Recurse -Force $oldDist }
+              New-Item -ItemType Directory -Force -Path (Join-Path $AppDir "web") | Out-Null
+
+              Copy-Item -Force (Join-Path $srcDir "castlefield-server.exe") (Join-Path $AppDir "castlefield-server.exe")
+              Copy-Item -Recurse -Force (Join-Path $srcDir "web\dist") (Join-Path $AppDir "web\dist")
+              Copy-Item -Recurse -Force (Join-Path $srcDir "data") $AppDir
+              Copy-Item -Recurse -Force (Join-Path $srcDir "assets") $AppDir
+              Copy-Item -Force (Join-Path $srcDir "version.txt") (Join-Path $AppDir "version.txt")
+              if (Test-Path (Join-Path $srcDir "run-castlefield.bat")) {
+                Copy-Item -Force (Join-Path $srcDir "run-castlefield.bat") (Join-Path $AppDir "run-castlefield.bat")
+              }
+              if (Test-Path (Join-Path $srcDir "update-castlefield.ps1")) {
+                Copy-Item -Force (Join-Path $srcDir "update-castlefield.ps1") (Join-Path $AppDir "update-castlefield.ps1")
+              }
+
+              $newVer = (Get-Content (Join-Path $AppDir "version.txt") -ErrorAction SilentlyContinue | Select-Object -First 1)
+              if (-not $newVer) { $newVer = "unknown" }
+              if ($LogFile) {
+                $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+                Add-Content -Path $LogFile -Value ("--- $stamp auto-update ($CurrentVersion -> $newVer) ---") -Encoding UTF8
+              }
+              Write-Host ("[UPDATE] 更新完了! (" + $CurrentVersion + " -> " + $newVer + ")")
+              exit 0
+            } catch {
+              Write-Host ("[UPDATE] 自動更新に失敗しました: " + $_.Exception.Message)
+              Write-Host "[UPDATE] 現在のバージョンのまま起動を続けます。"
+              exit 1
+            } finally {
+              if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+            }
+          }
+          '@ | Set-Content -Path "$stage\update-castlefield.ps1" -Encoding utf8BOM
+          @'
           @echo off
           chcp 65001 >nul
           setlocal
@@ -165,8 +300,20 @@ jobs:
           echo  LOG : %CF_LOG%
           echo ================================================
 
-          powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; $r = Invoke-RestMethod -Uri 'https://api.github.com/repos/TsuG-ke16/CastleField/releases/tags/latest' -TimeoutSec 4; if (-not $r.name) { Write-Host '[UPDATE] 最新版チェックをスキップ（オフラインまたは取得失敗）' } elseif ($r.name -like '*%CUR_VER%*') { Write-Host ('[UPDATE] 最新版です (' + $r.name + ')') } else { Write-Host ('[UPDATE] 新しいバージョンがあります! ' + $r.name + ' (現在: %CUR_VER%)'); Write-Host '[UPDATE] https://github.com/TsuG-ke16/CastleField/releases/tag/latest' }"
+          if not exist "%DIR%update-castlefield.ps1" goto start_server
+          powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%update-castlefield.ps1" -CheckOnly -CurrentVersion "%CUR_VER%"
+          if not errorlevel 10 goto start_server
+          set "ANS="
+          set /p "ANS=[UPDATE] 今すぐ自動更新しますか？ (y=更新 / Enter=そのまま起動): "
+          if /i not "%ANS%"=="y" goto start_server
+          powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%update-castlefield.ps1" -Apply -AppDir "%DIR%" -CurrentVersion "%CUR_VER%" -LogFile "%CF_LOG%"
+          if errorlevel 1 goto start_server
+          echo [UPDATE] 最新版で再起動します...
+          endlocal
+          cmd /c "%~dp0run-castlefield.bat"
+          exit /b %ERRORLEVEL%
 
+          :start_server
           echo --- %DATE% %TIME% start (version: %CUR_VER%) --->>"%CF_LOG%"
           powershell -NoProfile -Command "& '%DIR%castlefield-server.exe' 2>&1 | Tee-Object -FilePath '%CF_LOG%' -Append"
           pause
