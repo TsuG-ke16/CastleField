@@ -11,10 +11,12 @@ data-store/
 *.db
 *.db-wal
 *.db-shm
+*.redb
 .env
 
 # v2 web build & raw source sheets
 web/dist/
+web/tsconfig.tsbuildinfo
 assets/v2/raw/
 
 # Rust build artifacts

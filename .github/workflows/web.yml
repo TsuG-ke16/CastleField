@@ -2,7 +2,7 @@ name: Web Frontend & Asset Guard CI
 
 on:
   push:
-    branches: [ main, "feature/**" ]
+    branches: [ main, "feature/**", "fix/**" ]
   pull_request:
 
 jobs:

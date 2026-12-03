@@ -1,6 +1,6 @@
 import type { ActionResult, GameEvent, GameState, PlayTarget } from './types';
 
-/** デバッグモード（?debug=1）で使う操作。JS のエンジンだけが持つ（Rust のコアにはない） */
+/** デバッグモード（?debug=1）で使う操作（JS・Rust WASM 両対応） */
 export interface DebugControls {
   setCastleHp(playerId: string, hp: number): ActionResult;
   setHand(playerId: string, types: string[]): ActionResult;
