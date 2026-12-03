@@ -249,6 +249,62 @@
   background: linear-gradient(180deg, #dc4238 0%, #8f1d17 100%);
 }
 
+@keyframes cfDangerVignette {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes cfTargetHintBob {
+  0%, 100% {
+    transform: translate(-50%, 0);
+  }
+  50% {
+    transform: translate(-50%, -4px);
+  }
+}
+
+.dangerVignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(208, 42, 34, 0.45) 100%);
+  animation: cfDangerVignette 1.6s ease-in-out infinite;
+}
+
+.castleDamaged {
+  filter: drop-shadow(0 0 12px rgba(235, 86, 48, 0.65));
+}
+
+.targetHintPill {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe885 0%, #f2a922 100%);
+  border: 2px solid #4a2e1a;
+  color: #4a2e1a;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 3px 6px rgba(42, 24, 10, 0.35);
+  animation: cfTargetHintBob 1.1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dangerVignette,
+  .targetHintPill {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .castleTarget,
   .castleShaking,

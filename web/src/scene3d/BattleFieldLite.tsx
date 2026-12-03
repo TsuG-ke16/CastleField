@@ -38,6 +38,14 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
   const oppCastleImg =
     oppSide === 'p1' ? '/assets/v2/renders/castle-blue-v2.webp' : '/assets/v2/renders/castle-orange-v2.webp';
 
+  const myPlayer = props.state.players[mySide];
+  const oppPlayer = props.state.players[oppSide];
+  const myHpRatio = myPlayer ? myPlayer.castleHp / Math.max(1, myPlayer.castleMaxHp || 100) : 1;
+  const oppHpRatio = oppPlayer ? oppPlayer.castleHp / Math.max(1, oppPlayer.castleMaxHp || 100) : 1;
+  const myInDanger = myHpRatio > 0 && myHpRatio <= 0.3;
+  const myDamaged = myHpRatio > 0 && myHpRatio <= 0.4;
+  const oppDamaged = oppHpRatio > 0 && oppHpRatio <= 0.4;
+
   return (
     <div
       className={styles.fieldRoot}
@@ -52,17 +60,19 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
         className={`${styles.backdropImg} ${isNight ? styles.backdropNight : ''}`}
       />
       <div className={`${styles.atmosphereScrim} ${isNight ? styles.atmosphereNight : ''}`} />
+      {myInDanger && <div className={styles.dangerVignette} aria-hidden="true" />}
 
       <div className={styles.boardOverlay}>
         {/* Opponent Castle */}
         <button
           type="button"
           onClick={() => props.highlightEnemyCastle && props.onSelectEnemyCastle()}
-          className={`${styles.castleBtn} ${props.highlightEnemyCastle ? styles.castleTarget : ''} ${isShaking ? styles.castleShaking : ''}`}
+          className={`${styles.castleBtn} ${props.highlightEnemyCastle ? styles.castleTarget : ''} ${isShaking ? styles.castleShaking : ''} ${oppDamaged ? styles.castleDamaged : ''}`}
           style={{ pointerEvents: props.highlightEnemyCastle ? 'auto' : 'none' }}
           aria-label="相手の城"
         >
           <img src={oppCastleImg} alt="相手の城" className={styles.castleImg} />
+          {props.highlightEnemyCastle && <span className={styles.targetHintPill}>攻撃！</span>}
         </button>
 
         {/* 3 Lanes Grid */}
@@ -169,7 +179,7 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
         </div>
 
         {/* Viewer Castle */}
-        <div className={`${styles.castleBtn} ${isShaking ? styles.castleShaking : ''}`}>
+        <div className={`${styles.castleBtn} ${isShaking ? styles.castleShaking : ''} ${myDamaged ? styles.castleDamaged : ''}`}>
           <img
             src={myCastleImg}
             alt="自分の城"
