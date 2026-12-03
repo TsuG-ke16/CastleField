@@ -1,5 +1,5 @@
 # Stage 1: Build pure-Rust WASM engine and Axum online server
-FROM rust:1.85-bookworm AS rust-builder
+FROM rust:1.97-bookworm AS rust-builder
 WORKDIR /src
 
 RUN rustup target add wasm32-unknown-unknown

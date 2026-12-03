@@ -30,6 +30,9 @@ interface WasmExports extends WebAssembly.Exports {
   cf_end_turn(handle: number): number;
   cf_surrender(handle: number, pidPtr: number, pidLen: number): number;
   cf_run_cpu_turn(handle: number, pidPtr: number, pidLen: number, lvPtr: number, lvLen: number): number;
+  cf_debug_set_castle_hp(handle: number, pidPtr: number, pidLen: number, hp: number): number;
+  cf_debug_set_hand(handle: number, pidPtr: number, pidLen: number, tPtr: number, tLen: number): number;
+  cf_debug_set_deck(handle: number, tPtr: number, tLen: number, pidPtr: number, pidLen: number): number;
   cf_run_benchmark(cfgPtr: number, cfgLen: number, games: number, seed: number): number;
 }
 
@@ -167,9 +170,40 @@ export class WasmEngineAdapter implements GameEngineAdapter {
   private listeners = new Set<(event: GameEvent) => void>();
   private disposed = false;
 
+  readonly debug: import('./adapter').DebugControls;
+
   private constructor(exports: WasmExports, handle: number) {
     this.e = exports;
     this.handle = handle;
+    this.debug = {
+      setCastleHp: (playerId: string, hp: number) => {
+        const res = this.callJson<ActionResult>(
+          (h, pp, pl, v) => this.e.cf_debug_set_castle_hp(h, pp, pl, v),
+          playerId,
+          Math.trunc(hp)
+        );
+        this.flushEvents();
+        return res;
+      },
+      setHand: (playerId: string, types: string[]) => {
+        const res = this.callJson<ActionResult>(
+          (h, pp, pl, tp, tl) => this.e.cf_debug_set_hand(h, pp, pl, tp, tl),
+          playerId,
+          JSON.stringify(types)
+        );
+        this.flushEvents();
+        return res;
+      },
+      setDeck: (types: string[], playerId?: string) => {
+        const res = this.callJson<ActionResult>(
+          (h, tp, tl, pp, pl) => this.e.cf_debug_set_deck(h, tp, tl, pp, pl),
+          JSON.stringify(types),
+          playerId || ''
+        );
+        this.flushEvents();
+        return res;
+      },
+    };
   }
 
   static async create(

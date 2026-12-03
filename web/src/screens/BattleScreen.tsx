@@ -309,8 +309,7 @@ export function BattleScreen() {
             }
             return;
           }
-        } else if (engineMode === 'rust-wasm' && !debugParams.debug) {
-          // デバッグモードは JS のエンジンで動かす（Rust のコアには城HP・手札を変える操作がない）
+        } else if (engineMode === 'rust-wasm') {
           try {
             adapter = await WasmEngineAdapter.create(
               data,
