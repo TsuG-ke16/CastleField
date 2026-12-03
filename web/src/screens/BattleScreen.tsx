@@ -10,7 +10,6 @@ import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../eng
 import { settleRematch, isWaitingMulligan } from '../engine/onlineRules';
 import { readDebugParams } from '../engine/debugMode';
 import { coinTossFirst } from '../engine/coinToss';
-import { BattleDebugPanel } from './BattleDebugPanel';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
@@ -24,63 +23,9 @@ import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { ResultOverlay } from './ResultOverlay';
 import { FramedAvatar } from '../components/ui/FramedAvatar';
+import { IDLE_CLAIM_MS, summarizeEvent, type MatchSummary } from './battle/battleHelpers';
+import { BattleMenuModal, HandoffCurtainModal, UpgradeShopModal, WaitingOpponentModal } from './battle/BattleModals';
 import styles from './BattleScreen.module.css';
-
-interface MatchSummary {
-  winner: string | null;
-  turns: number;
-  damageDealt: number;
-  cardsPlayed: number;
-  monstersDefeated: number;
-}
-
-function describeUpgrade(u: { description?: string; effect?: string; amount?: number }): string {
-  if (u.description && u.description.trim()) return u.description;
-  switch (u.effect) {
-    case 'repairCastle':
-      return `城HPを${u.amount ?? 0}回復`;
-    case 'drawCards':
-      return `カードを${u.amount ?? 0}枚引く`;
-    case 'sharpenSoldiers':
-      return `盤面の味方兵士の攻撃+${u.amount ?? 0}`;
-    default:
-      return 'コインで戦力を強化';
-  }
-}
-
-function summarizeEvent(ev: GameEvent): string | null {
-  switch (ev.type) {
-    case 'turnStarted':
-      return `ターン${ev.turn}: ${ev.playerId === 'p1' ? 'P1' : 'P2'} の行動開始`;
-    case 'soldierDeployed':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が兵士を配置 (⚔${ev.attack} ❤${ev.hp})`;
-    case 'spellCast':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が魔法発動`;
-    case 'castleDamaged':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} の城に ${ev.amount} ダメージ`;
-    case 'castleHealed':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} の城が ${ev.amount} 回復`;
-    case 'monsterAppeared':
-      return `野生の魔物が出現！(❤${ev.hp})`;
-    case 'monsterDefeated':
-      return `${ev.playerId === 'p1' ? 'P1' : 'P2'} が魔物を撃破 (+報酬)`;
-    case 'cardsFused':
-      return `カード合成成功！上位カードへ進化`;
-    case 'spellReflected':
-      return `反射で魔法を跳ね返した！(${ev.amount})`;
-    case 'diceRolled': {
-      const val = ev.roll ?? ev.value ?? ev.result ?? '';
-      return `🎲 ダイス結果: ${val}`;
-    }
-    case 'gameOver':
-      return ev.winner ? `決着！ ${ev.winner === 'p1' ? 'P1' : 'P2'} の勝利` : '引き分け';
-    default:
-      return null;
-  }
-}
-
-/** ランクマッチで、相手が動かないまま勝ちを申し出られるまでの時間（サーバーの ranks.json の ranked.idleTurnMs と同じ） */
-const IDLE_CLAIM_MS = 180_000;
 
 export function BattleScreen() {
   const {
@@ -1809,234 +1754,68 @@ export function BattleScreen() {
       </footer>
 
       {activeEngine === 'online' && onlineStatus === 'waiting' && gameState.phase === 'ready' && (
-        <div className={styles.handoffCurtain}>
-          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'center' }}>
-            <strong style={{ fontSize: 18 }}>対戦相手を待っています…</strong>
-            <div style={{ fontSize: 13, fontWeight: 900, background: '#fbf3dc', padding: '6px 10px', borderRadius: 10, border: '1.5px solid #c9b075' }}>
-              合言葉：{onlinePassphrase}
-            </div>
-            <GameButton
-              variant="primary-gold"
-              fullWidth
-              onClick={async () => {
-                const url = `${window.location.origin}/?room=${encodeURIComponent(onlinePassphrase.trim())}&stage=${encodeURIComponent(selectedStageId)}`;
-                try {
-                  await navigator.clipboard?.writeText(url);
-                  setInviteCopied(true);
-                  setTimeout(() => setInviteCopied(false), 2400);
-                } catch {
-                  setInviteCopied(false);
-                }
-              }}
-            >
-              {inviteCopied ? 'コピーしました！' : '招待URLをコピー'}
-            </GameButton>
-            <GameButton variant="normal-stone" size="sm" fullWidth onClick={leaveAndExit}>
-              ホームへ戻る
-            </GameButton>
-          </ParchmentSheet>
-        </div>
+        <WaitingOpponentModal
+          onlinePassphrase={onlinePassphrase}
+          selectedStageId={selectedStageId}
+          inviteCopied={inviteCopied}
+          onCopyResult={setInviteCopied}
+          onLeave={leaveAndExit}
+        />
       )}
 
       {showHandoff && (
-        <div className={styles.handoffCurtain}>
-          <ParchmentSheet style={{ maxWidth: 360, width: '100%', display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center', alignItems: 'center' }}>
-            <span
-              style={{
-                padding: '4px 14px',
-                borderRadius: 999,
-                border: '2px solid #ffd98a',
-                background:
-                  activeSide === 'p1'
-                    ? 'linear-gradient(180deg, #4b7ee6 0%, #24499e 100%)'
-                    : 'linear-gradient(180deg, #e06d26 0%, #a84210 100%)',
-                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 0 rgba(74, 46, 26, 0.3)',
-                color: '#fffaf0',
-                fontSize: 15,
-                fontWeight: 900,
-              }}
-            >
-              {activeSide === 'p1' ? 'プレイヤー1（青）' : 'プレイヤー2（赤）'} の番です
-            </span>
-            <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-              {isDefensePrompt ? '防御判定が飛んできました！端末を渡してください。' : '端末を受け取ったら下のボタンを押してください（相手の手札は隠されています）。'}
-            </p>
-            <GameButton
-              variant="primary-gold"
-              fullWidth
-              onClick={() => {
-                setConfirmedSide(activeSide);
-                setToastMsg(`${activeSide === 'p1' ? 'P1(青)' : 'P2(赤)'} の番！カードを出そう`);
-                refreshState();
-              }}
-            >
-              準備OK（手札を見る）
-            </GameButton>
-          </ParchmentSheet>
-        </div>
+        <HandoffCurtainModal
+          activeSide={activeSide}
+          isDefensePrompt={isDefensePrompt}
+          onConfirm={() => {
+            setConfirmedSide(activeSide);
+            setToastMsg(`${activeSide === 'p1' ? 'P1(青)' : 'P2(赤)'} の番！カードを出そう`);
+            refreshState();
+          }}
+        />
       )}
 
       {showUpgrades && data?.upgrades && (
-        <div className={styles.modalBackdrop} onClick={() => setShowUpgrades(false)}>
-          <div style={{ width: '100%', maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  paddingBottom: 8,
-                  borderBottom: '1.5px dashed #c9a25e',
-                }}
-              >
-                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 16 }}>
-                  <PaintedIcon name="coin" size={18} />
-                  <span>コインで強化（所持 {pMe.coins}）</span>
-                </strong>
-                <RoundButton onClick={() => setShowUpgrades(false)} aria-label="閉じる">
-                  <PaintedIcon name="close" size={16} />
-                </RoundButton>
-              </div>
-              <div style={{ maxHeight: '62dvh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {Object.entries(data.upgrades).map(([uid, u]) => {
-                  const canAfford = adapterRef.current?.canBuyUpgrade(uid).ok ?? false;
-                  return (
-                    <div
-                      key={uid}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4,
-                        background: 'linear-gradient(180deg, #fffef8 0%, #f7e9c8 100%)',
-                        border: '1.5px solid #c9a25e',
-                        boxShadow: 'inset 0 1.5px 0 #ffffff, 0 2px 0 rgba(74, 46, 26, 0.16)',
-                        borderRadius: 10,
-                        padding: 6,
-                      }}
-                    >
-                      <GameButton
-                        size="sm"
-                        fullWidth
-                        variant={canAfford ? 'primary-gold' : 'normal-stone'}
-                        disabled={!canAfford}
-                        onClick={() => {
-                          adapterRef.current?.buyUpgrade(uid);
-                          soundManager.play('coin');
-                          refreshState();
-                        }}
-                      >
-                        <span>{u.name}（</span>
-                        <PaintedIcon name="coin" size={14} />
-                        <span className="tabular">{u.cost}）</span>
-                      </GameButton>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', padding: '0 4px', lineHeight: 1.4 }}>
-                        {describeUpgrade(u)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </ParchmentSheet>
-          </div>
-        </div>
+        <UpgradeShopModal
+          coins={pMe.coins}
+          upgrades={data.upgrades}
+          canBuy={(uid) => adapterRef.current?.canBuyUpgrade(uid).ok ?? false}
+          onBuy={(uid) => {
+            adapterRef.current?.buyUpgrade(uid);
+            soundManager.play('coin');
+            refreshState();
+          }}
+          onClose={() => setShowUpgrades(false)}
+        />
       )}
 
       {showMenu && (
-        <div className={styles.modalBackdrop} onClick={() => setShowMenu(false)}>
-          <div style={{ width: '100%', maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  paddingBottom: 8,
-                  borderBottom: '1.5px dashed #c9a25e',
-                }}
-              >
-                <strong style={{ fontSize: 17 }}>対戦メニュー</strong>
-                <RoundButton onClick={() => setShowMenu(false)} aria-label="閉じる">
-                  <PaintedIcon name="close" size={16} />
-                </RoundButton>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
-                <GameButton
-                  size="sm"
-                  variant={muted ? 'normal-stone' : 'selected-royal'}
-                  onClick={toggleMute}
-                >
-                  効果音 {muted ? 'OFF' : 'ON'}
-                </GameButton>
-                <GameButton
-                  size="sm"
-                  variant={bgmMuted ? 'normal-stone' : 'selected-royal'}
-                  onClick={toggleBgmMute}
-                >
-                  BGM {bgmMuted ? 'OFF' : 'ON'}
-                </GameButton>
-                <GameButton
-                  size="sm"
-                  variant={quality === '3d' ? 'selected-royal' : 'normal-stone'}
-                  onClick={() => setQuality(quality === '3d' ? '2d' : '3d')}
-                >
-                  {quality === '3d' ? '3D' : '2D省エネ'}
-                </GameButton>
-              </div>
-              <GameButton
-                size="sm"
-                variant="normal-stone"
-                fullWidth
-                onClick={() => setShowLog((v) => !v)}
-              >
-                {showLog ? '対戦ログを閉じる' : `対戦ログを見る (${battleLog.length})`}
-              </GameButton>
-              {showLog && (
-                <div className={styles.logBox}>
-                  {battleLog.length === 0 ? 'まだ行動がありません' : battleLog.map((line, i) => <div key={i}>• {line}</div>)}
-                </div>
-              )}
-              {debugParams.debug && adapterRef.current?.debug && (
-                <BattleDebugPanel
-                  debug={adapterRef.current.debug}
-                  state={gameState}
-                  me={activeSide}
-                  cards={modeCards ?? data?.cards ?? {}}
-                  seed={debugParams.seed}
-                  onChanged={refreshState}
-                />
-              )}
-              <div
-                style={{
-                  paddingTop: 8,
-                  borderTop: '1.5px dashed #c9a25e',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <GameButton
-                  variant="danger-ruby"
-                  fullWidth
-                  onClick={() => {
-                    setShowMenu(false);
-                    adapterRef.current?.surrender(activeSide);
-                    refreshState();
-                  }}
-                >
-                  降参する
-                </GameButton>
-                <GameButton variant="normal-stone" fullWidth onClick={leaveAndExit}>
-                  {activeEngine === 'online' && playMode === 'ranked' && gameState.phase !== 'gameOver'
-                    ? '部屋を出る（負けになります）'
-                    : 'ホームに戻る'}
-                </GameButton>
-                <GameButton variant="primary-gold" fullWidth onClick={() => setShowMenu(false)}>
-                  試合を続ける
-                </GameButton>
-              </div>
-            </ParchmentSheet>
-          </div>
-        </div>
+        <BattleMenuModal
+          muted={muted}
+          bgmMuted={bgmMuted}
+          quality={quality}
+          showLog={showLog}
+          battleLog={battleLog}
+          debugEnabled={debugParams.debug}
+          debugControls={adapterRef.current?.debug}
+          debugSeed={debugParams.seed}
+          gameState={gameState}
+          activeSide={activeSide}
+          cards={modeCards ?? data?.cards ?? {}}
+          isOnlineRankedActive={activeEngine === 'online' && playMode === 'ranked' && gameState.phase !== 'gameOver'}
+          onToggleMute={toggleMute}
+          onToggleBgmMute={toggleBgmMute}
+          onToggleQuality={() => setQuality(quality === '3d' ? '2d' : '3d')}
+          onToggleLog={() => setShowLog((v) => !v)}
+          onDebugChanged={refreshState}
+          onSurrender={() => {
+            setShowMenu(false);
+            adapterRef.current?.surrender(activeSide);
+            refreshState();
+          }}
+          onLeave={leaveAndExit}
+          onClose={() => setShowMenu(false)}
+        />
       )}
 
       {gameState.phase === 'gameOver' && (

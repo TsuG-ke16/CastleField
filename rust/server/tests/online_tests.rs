@@ -890,7 +890,8 @@ async fn playing_an_opponents_card_id_gives_the_same_reason_as_a_missing_card() 
 
 #[tokio::test]
 async fn start_waits_for_the_second_player() {
-    let db = std::env::temp_dir().join(format!("cf_online_start_{}.redb", std::process::id()));
+    let db =
+        std::env::temp_dir().join(format!("cf_online_start_waits_{}.redb", std::process::id()));
     let _ = std::fs::remove_file(&db);
     let app = build_router(create_state(&repo_root().join("data"), &db).unwrap(), None);
     let (_, ja) = post(
