@@ -1,10 +1,18 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { motion } from 'motion/react';
 import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import type { RankedChange } from '../engine/rankedClient';
 import styles from './ResultOverlay.module.css';
+
+const VICTORY_CONFETTI = Array.from({ length: 18 }, (_, i) => ({
+  left: `${5 + ((i * 19) % 90)}%`,
+  delay: `${((i * 170) % 1800)}ms`,
+  duration: `${2600 + (i % 5) * 420}ms`,
+  color: ['#ffe37a', '#5b8ef2', '#f26b5e', '#65d68a', '#ffd24d'][i % 5],
+  drift: `${((i % 2 === 0 ? 1 : -1) * (14 + (i % 4) * 8))}px`,
+}));
 
 interface ResultOverlayProps {
   won: boolean;
@@ -122,13 +130,33 @@ export function ResultOverlay({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 16,
+        overflow: 'hidden',
       }}
     >
+      {won && (
+        <div className={styles.confettiLayer} aria-hidden="true">
+          {VICTORY_CONFETTI.map((c, idx) => (
+            <span
+              key={idx}
+              className={styles.confettiPiece}
+              style={
+                {
+                  left: c.left,
+                  background: c.color,
+                  animationDelay: c.delay,
+                  animationDuration: c.duration,
+                  '--cf-drift': c.drift,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
       <motion.div
         initial={{ scale: 0.84, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-        style={{ width: '100%', maxWidth: 400 }}
+        style={{ position: 'relative', zIndex: 1, width: '100%', maxWidth: 400 }}
       >
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxHeight: '92dvh', overflowY: 'auto' }}>
           <RibbonBanner tone={won ? 'victory' : 'defeat'} label={won ? 'あなたの勝ち！' : '敗北…'} />

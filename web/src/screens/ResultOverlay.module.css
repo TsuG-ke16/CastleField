@@ -7,6 +7,53 @@
   }
 }
 
+@keyframes cfConfettiFall {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(var(--cf-drift, 18px), 108vh, 0) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cfMascotCheer {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.04);
+  }
+}
+
+.confettiLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.confettiPiece {
+  position: absolute;
+  top: -12px;
+  width: 9px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1.5px solid rgba(74, 46, 26, 0.45);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+  animation-name: cfConfettiFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
 .mascotStage {
   position: relative;
   width: 156px;
@@ -104,9 +151,18 @@
   cursor: pointer;
 }
 
+.mascotStageWin .mascotImg {
+  animation: cfMascotCheer 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .mascotStageWin::before {
+  .mascotStageWin::before,
+  .mascotStageWin .mascotImg,
+  .confettiPiece {
     animation: none;
+  }
+  .confettiLayer {
+    display: none;
   }
 }
 
