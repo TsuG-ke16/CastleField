@@ -160,7 +160,12 @@ export function cardShort(def: CardDef): Array<[string, string]> {
     case 'purifyFlare': return [['', '浄化'], ['', `-${def.amount}`]];
     case 'pushBackEnemySoldiers': return [['', `${def.amount}マス戻す`]];
     case 'shieldSoldier': return [['', `盾 +${def.amount}`]];
+    case 'singleDamage': return [['', `単体 -${def.amount}`]];
+    case 'weakenAttack': return [['', `弱体 -${def.amount}`]];
+    case 'reviveFallen': return [['', '蘇生']];
+    case 'randomElementDamage': return [['', `ランダム -${def.amount}`]];
     case 'armorCastle': return [['', `城壁 ${def.amount}`]];
+    case 'damageCastleAndHeal': return [['', `城 -${def.amount}`], ['', `回復 +${(def as CardDef & { heal?: number }).heal ?? 0}`]];
     default: return [];
   }
 }
