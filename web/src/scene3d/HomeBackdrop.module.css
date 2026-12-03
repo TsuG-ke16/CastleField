@@ -1,0 +1,137 @@
+.backdropRoot {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(180deg, #6dc4ff 0%, #bfe6ff 52%, #e8d9a8 100%);
+}
+
+@keyframes cfBackdropBreath {
+  0%, 100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.05) translate3d(0, -6px, 0);
+  }
+}
+
+.artLayer {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  display: block;
+  animation: cfBackdropBreath 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.artImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 42%;
+  display: block;
+  transition: filter 420ms ease;
+}
+
+.modeFactions .artImg {
+  filter: saturate(1.12) contrast(1.04) sepia(0.14);
+}
+
+.modeClassic .artImg {
+  filter: saturate(0.95) brightness(0.9) hue-rotate(-14deg);
+}
+
+.sunbeam {
+  position: absolute;
+  top: -18%;
+  right: -12%;
+  width: 75%;
+  height: 75%;
+  background: radial-gradient(
+    ellipse at 70% 25%,
+    rgba(255, 248, 200, 0.42) 0%,
+    rgba(255, 224, 130, 0.16) 38%,
+    rgba(255, 224, 130, 0) 70%
+  );
+  mix-blend-mode: screen;
+  transition: opacity 400ms ease;
+}
+
+.modeClassic .sunbeam {
+  background: radial-gradient(
+    ellipse at 70% 25%,
+    rgba(198, 178, 255, 0.34) 0%,
+    rgba(116, 152, 255, 0.16) 42%,
+    rgba(116, 152, 255, 0) 70%
+  );
+}
+
+.modeTint {
+  position: absolute;
+  inset: 0;
+  transition: background 420ms ease;
+}
+
+.modeKingdom .modeTint {
+  background: linear-gradient(
+    180deg,
+    rgba(72, 168, 255, 0.08) 0%,
+    rgba(255, 244, 210, 0) 45%,
+    rgba(42, 26, 12, 0.24) 100%
+  );
+}
+
+.modeFactions .modeTint {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 154, 68, 0.18) 0%,
+    rgba(255, 206, 118, 0.06) 46%,
+    rgba(46, 20, 10, 0.3) 100%
+  );
+}
+
+.modeClassic .modeTint {
+  background: linear-gradient(
+    180deg,
+    rgba(40, 56, 132, 0.28) 0%,
+    rgba(90, 74, 164, 0.1) 48%,
+    rgba(18, 16, 36, 0.36) 100%
+  );
+}
+
+@keyframes cfMoteFloat {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(14px, -72px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.mote {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fffef2 0%, #ffe07a 55%, rgba(255, 214, 102, 0) 100%);
+  box-shadow: 0 0 8px rgba(255, 224, 122, 0.7);
+  animation: cfMoteFloat var(--mote-dur, 7s) ease-in-out var(--mote-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artLayer,
+  .mote {
+    animation: none;
+  }
+  .mote {
+    opacity: 0.45;
+  }
+}
