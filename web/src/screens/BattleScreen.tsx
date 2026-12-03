@@ -49,7 +49,6 @@ export function BattleScreen() {
     selectedSoldierSkin,
     selectedBackSkin,
     quality,
-    setQuality,
     muted,
     toggleMute,
     bgmMuted,
@@ -1793,7 +1792,6 @@ export function BattleScreen() {
         <BattleMenuModal
           muted={muted}
           bgmMuted={bgmMuted}
-          quality={quality}
           showLog={showLog}
           battleLog={battleLog}
           debugEnabled={debugParams.debug}
@@ -1805,7 +1803,6 @@ export function BattleScreen() {
           isOnlineRankedActive={activeEngine === 'online' && playMode === 'ranked' && gameState.phase !== 'gameOver'}
           onToggleMute={toggleMute}
           onToggleBgmMute={toggleBgmMute}
-          onToggleQuality={() => setQuality(quality === '3d' ? '2d' : '3d')}
           onToggleLog={() => setShowLog((v) => !v)}
           onDebugChanged={refreshState}
           onSurrender={() => {

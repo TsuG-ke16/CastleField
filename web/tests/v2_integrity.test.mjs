@@ -171,11 +171,7 @@ test('resilience ErrorBoundaries and vite:preloadError recovery are wired across
   assert.match(mainSrc, /vite:preloadError/);
   assert.match(mainSrc, /AppErrorBoundary/);
 
-  for (const rel of [
-    'src/scene3d/BattleFieldView.tsx',
-    'src/scene3d/HomeBackdrop.tsx',
-    'src/scene3d/GachaChestView.tsx',
-  ]) {
+  for (const rel of ['src/scene3d/Card3DModal.tsx']) {
     const viewSrc = fs.readFileSync(path.join(WEB_DIR, rel), 'utf8');
     assert.match(viewSrc, /SceneErrorBoundary/, `${rel} must wrap lazy 3D scene in SceneErrorBoundary`);
   }

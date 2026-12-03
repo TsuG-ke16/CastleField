@@ -164,7 +164,6 @@ export function UpgradeShopModal(props: {
 export function BattleMenuModal(props: {
   muted: boolean;
   bgmMuted: boolean;
-  quality: '3d' | '2d';
   showLog: boolean;
   battleLog: string[];
   debugEnabled: boolean;
@@ -176,7 +175,6 @@ export function BattleMenuModal(props: {
   isOnlineRankedActive: boolean;
   onToggleMute: () => void;
   onToggleBgmMute: () => void;
-  onToggleQuality: () => void;
   onToggleLog: () => void;
   onDebugChanged: () => void;
   onSurrender: () => void;
@@ -186,7 +184,6 @@ export function BattleMenuModal(props: {
   const {
     muted,
     bgmMuted,
-    quality,
     showLog,
     battleLog,
     debugEnabled,
@@ -198,7 +195,6 @@ export function BattleMenuModal(props: {
     isOnlineRankedActive,
     onToggleMute,
     onToggleBgmMute,
-    onToggleQuality,
     onToggleLog,
     onDebugChanged,
     onSurrender,
@@ -224,15 +220,12 @@ export function BattleMenuModal(props: {
               <PaintedIcon name="close" size={16} />
             </RoundButton>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
             <GameButton size="sm" variant={muted ? 'normal-stone' : 'selected-royal'} onClick={onToggleMute}>
               効果音 {muted ? 'OFF' : 'ON'}
             </GameButton>
             <GameButton size="sm" variant={bgmMuted ? 'normal-stone' : 'selected-royal'} onClick={onToggleBgmMute}>
               BGM {bgmMuted ? 'OFF' : 'ON'}
-            </GameButton>
-            <GameButton size="sm" variant={quality === '3d' ? 'selected-royal' : 'normal-stone'} onClick={onToggleQuality}>
-              {quality === '3d' ? '3D' : '2D省エネ'}
             </GameButton>
           </div>
           <GameButton size="sm" variant="normal-stone" fullWidth onClick={onToggleLog}>

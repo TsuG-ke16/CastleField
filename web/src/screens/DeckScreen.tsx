@@ -6,6 +6,7 @@ import { GameCard } from '../components/ui/GameCard';
 import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet } from '../components/ui/Surfaces';
+import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './DeckScreen.module.css';
 
 const KIND_FILTERS: Array<{ id: string; label: string }> = [
@@ -123,6 +124,8 @@ export function DeckScreen() {
     if (!inDeckOnly) return filteredCatalog;
     return filteredCatalog.filter(([key]) => (customDeck[key] ?? 0) > 0);
   }, [filteredCatalog, inDeckOnly, customDeck]);
+
+  const [view3DType, setView3DType] = useState<string | null>(null);
 
   const fusionChain = useMemo(() => {
     if (!inspectType || !cards[inspectType]) return [];
@@ -682,6 +685,13 @@ export function DeckScreen() {
                 >
                   ★ {activeCustomName} に追加 ({customDeck[inspectType] ?? 0}枚)
                 </GameButton>
+                <GameButton
+                  size="sm"
+                  variant="selected-royal"
+                  onClick={() => setView3DType(inspectType)}
+                >
+                  3Dで眺める
+                </GameButton>
                 <GameButton size="sm" variant="primary-gold" onClick={() => setInspectType(null)}>
                   閉じる
                 </GameButton>
@@ -689,6 +699,14 @@ export function DeckScreen() {
             </ParchmentSheet>
           </div>
         </div>
+      )}
+
+      {view3DType && cards[view3DType] && (
+        <Card3DModal
+          typeKey={view3DType}
+          card={cards[view3DType]}
+          onClose={() => setView3DType(null)}
+        />
       )}
 
       {shareOpen && (

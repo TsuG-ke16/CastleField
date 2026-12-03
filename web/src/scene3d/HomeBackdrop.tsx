@@ -1,10 +1,4 @@
-import { Suspense, lazy } from 'react';
 import type { AppTab, ModeId } from '../engine/types';
-import { SceneErrorBoundary } from '../components/ui/ErrorBoundary';
-
-const LazyHomeDiorama = lazy(() =>
-  import('./HomeDioramaScene').then((m) => ({ default: m.HomeDioramaScene }))
-);
 
 function HomeLiteView() {
   return (
@@ -39,15 +33,6 @@ function HomeLiteView() {
   );
 }
 
-export function HomeBackdrop({ tab, mode, quality }: { tab: AppTab; mode: ModeId; quality: '3d' | '2d' }) {
-  if (quality === '2d') {
-    return <HomeLiteView />;
-  }
-  return (
-    <SceneErrorBoundary fallback={<HomeLiteView />}>
-      <Suspense fallback={<HomeLiteView />}>
-        <LazyHomeDiorama tab={tab} mode={mode} quality={quality} />
-      </Suspense>
-    </SceneErrorBoundary>
-  );
+export function HomeBackdrop(_props: { tab: AppTab; mode: ModeId; quality?: '3d' | '2d' }) {
+  return <HomeLiteView />;
 }

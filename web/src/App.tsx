@@ -571,7 +571,7 @@ export function App() {
               <strong style={{ fontSize: 17 }}>王国のお知らせ（v2 更新情報）</strong>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, fontWeight: 700, lineHeight: 1.65, display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <li>手描きの専用背景イラスト・王宮紋章エンブレム・SR/URカード光沢＆属性バトル演出を追加！</li>
-                <li>2D省エネモード &amp; 3Dジオラマ描画を対戦メニューからいつでも切替できます。</li>
+                <li>ホーム・戦場・ガチャは軽量な 2D 描画に統一され、カード鑑賞は 3D ビューアで 360° 眺められます。</li>
                 <li>マイデッキ4枠（コピー・名前変更・採用中絞り込み・レアリティ分布グラフ）に対応。</li>
                 <li>バトル終了後に自動記録される対戦履歴（直近12戦・ログ展開）＆リザルト XP/ログ確認。</li>
                 <li>ショップ並び替え・レア度色分け＆ガチャ獲得時の1タップ装備を追加。</li>
