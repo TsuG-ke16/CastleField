@@ -1,5 +1,7 @@
 /* CastleField v2 Single Design Token Source — Character Illustration Alignment */
 :root {
+  color-scheme: light;
+
   /* Ink & Outline */
   --cf-ink: #4a2e1a;
   --cf-ink-muted: #7a5638;
@@ -54,4 +56,8 @@
   /* Layout Safe Areas */
   --cf-safe-top: env(safe-area-inset-top, 0px);
   --cf-safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Focus & Motion */
+  --cf-focus-ring: #ffb833;
+  --cf-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }

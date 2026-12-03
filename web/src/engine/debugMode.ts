@@ -21,7 +21,7 @@ export function parseCardList(text: string, known: Record<string, unknown>): { t
   const types: string[] = [];
   const unknown: string[] = [];
   for (const part of text.split(/[,、\n]+/)) {
-    const t = part.trim();
+    const t = part.normalize('NFKC').trim();
     if (!t) continue;
     const m = /^([A-Za-z0-9_]+)\s*(?:[x×*]\s*)?(\d+)?$/.exec(t);
     if (!m) {
