@@ -110,3 +110,25 @@ export const economyApi = {
       ? call<{ ok: true; owned: string[]; equipped: Record<string, string> } | { ok: false; reason: string }>(serverUrl, name, '/api/collection')
       : ({ ok: false, reason: 'ゲストの記録がありません' } as const),
 };
+
+/** サーバーのプレイヤーレベル（/api/progress。式はサーバーが持つ） */
+export interface ServerProgress {
+  xp: number;
+  level: number;
+  xpIntoLevel: number;
+  xpForNext: number;
+  maxed: boolean;
+  title: string;
+  /** 受け取れるレベル報酬 */
+  rewards: Array<{ level: number; coins: number }>;
+  coins: number;
+}
+
+export type ProgressResult = ({ ok: true } & ServerProgress & { claimed?: number[]; coinsGained?: number }) | { ok: false; reason: string };
+
+export const progressApi = {
+  get: (serverUrl: string | undefined, name: string) => call<ProgressResult>(serverUrl, name, '/api/progress'),
+  /** レベル報酬を受け取る（level を省略すると受け取れるものを全部） */
+  claim: (serverUrl: string | undefined, name: string, level?: number) =>
+    call<ProgressResult>(serverUrl, name, '/api/progress/claim', level === undefined ? {} : { level }),
+};

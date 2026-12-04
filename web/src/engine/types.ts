@@ -1,3 +1,4 @@
+import type { ProgressionConfig } from './progression';
 export type ModeId = 'kingdom' | 'factions' | 'classic';
 export type PlayMode = 'cpu' | 'casual' | 'ranked' | 'friend' | 'local';
 export type CpuLevel = 'easy' | 'normal' | 'hard';
@@ -188,6 +189,8 @@ export interface LoadedGameData {
   weather: Record<string, { name: string; description?: string }>;
   stamps: StampDef[];
   economy: EconomyDef;
+  /** data/progression.json（プレイヤーレベルの式。engine/progression.ts） */
+  progression: ProgressionConfig;
   shop: { items: Record<string, Omit<ShopItem, 'id'>> | ShopItem[] } | ShopItem[];
   gacha: Record<string, unknown>;
   skillTree: {

@@ -94,7 +94,11 @@
 - レベル：次まで 60, 80, 100, …（`base + growth × (レベル − 1)`）。最大100。称号は `titles`
 - レベル報酬：レベル2以上で1レベルにつき1回。コイン（`levelReward.coins`、`milestones` のレベルはその値）はサーバーのお財布に入る。同じレベルは「もう受け取っています」、届いていないレベルは「まだ受け取れません」
 - 経験値・受け取った報酬はお財布の記録（`EconomyProfile.xp`・`level_rewards`）に保存
-- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない。v2 の画面は、レベルを端末の独自の式（勝利×60＋試合×25＋…）で出していて、この API を使っていない（UI 担当。どちらに合わせるかは要確認）
+- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない（v2 は `/api/economy/matchReward` でお財布に入れている）
+- **v2 の画面のレベル**（`web/src/engine/progression.ts`・`web/src/stores/useAppStore.ts` の `resolveProgression`。独自の式はやめた）：
+  - **お財布がサーバー保存の人**：レベル・経験値・称号はサーバーの `/api/progress` の値（起動時の `refreshWallet` の後と、試合の後に読み直して store の `serverProgress` に置く）。受け取れるレベル報酬があれば、プロフィール（トップバーのレベル表示を押した先）に「レベル報酬を受け取る」を出して `/api/progress/claim`（level 省略で全部）、返事の `coins` を反映。トップバーのレベル表示に受け取れる数のバッジ。オンライン対戦（合言葉・ランクマッチ）の結果画面は、`progressResult` の `xpGained`・`leveledUp` を出す。CPU対戦・同じ端末の試合はサーバーに経験値が入らないので、結果画面に「経験値はオンライン対戦で入ります」と出す
+  - **端末保存の人**：同じ式（`progression.json`）で、端末の戦績から計算する。1試合 `round((match.base + 勝ちなら match.win) × match.cpuMultiplier)`（端末の試合は CPU・同じ端末なのでサーバーと同じく倍率をかける。試合ごとに四捨五入）。つまり 経験値 ＝ 負け試合数 × round(base×m) ＋ 勝ち試合数 × round((base+win)×m)。`minTurns` は端末の戦績に無いので見ない。レベル報酬は端末保存では出さない
+  - `progression.json` が無い・おかしいとき：画面は既定の式（サーバーの `ProgressConfig::default` と同じ）に戻る（おかしい項目のまとまりだけ。サーバーは起動を止める）
 - テスト：`progress.rs` の単体テスト（レベルの式・`progression.json` を読む）、`tests/online_tests.rs` の `server_decided_matches_give_xp_and_level_rewards`（人どうし・すぐ終わった試合・レベル2と報酬・二重受け取り・CPU 相手・同じアカウント2席）
 
 ## アカウントの書き出し・削除（`rust/server/src/account.rs`。docs/accounts.md「データの書き出し」「削除」）

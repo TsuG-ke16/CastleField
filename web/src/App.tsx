@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { computePlayerProgression, useAppStore } from './stores/useAppStore';
+import { resolveProgression, useAppStore } from './stores/useAppStore';
+import { xpFraction, xpLabel } from './engine/progression';
 import { cardTypeToImagePath } from './engine/dataLoader';
 import { soundManager } from './audio/soundManager';
 import { TopBar, BottomNav } from './components/nav/NavChrome';
@@ -73,6 +74,9 @@ export function App() {
     data,
     onlineServerUrl,
     refreshWallet,
+    walletMode,
+    serverProgress,
+    claimLevelRewards,
     walletMessage,
     setWalletMessage,
     setPlayMode,
@@ -271,7 +275,7 @@ export function App() {
     );
   }
 
-  const prog = computePlayerProgression(stats);
+  const prog = resolveProgression({ data, stats, walletMode, serverProgress });
   const winRate = stats.matchesPlayed > 0 ? Math.round((stats.wins / stats.matchesPlayed) * 100) : 0;
 
   return (
@@ -438,12 +442,12 @@ export function App() {
                   </span>
                   <div style={{ flex: 1, fontSize: 12, fontWeight: 900 }}>
                     <div style={{ fontSize: 15 }}>Lv.{prog.level} {prog.title}</div>
-                    <div className="tabular">総XP: {prog.xp} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
+                    <div className="tabular">総XP: {prog.xp} ・ {xpLabel(prog)} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
                     <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{
-                          width: `${Math.min(100, Math.round((prog.currentLevelXp / Math.max(1, prog.nextLevelXp)) * 100))}%`,
+                          width: `${Math.round(xpFraction(prog) * 100)}%`,
                         }}
                         transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                         style={{ height: '100%', background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.55)' }}
@@ -451,6 +455,18 @@ export function App() {
                     </div>
                   </div>
                 </div>
+
+                {walletMode === 'server' && serverProgress && serverProgress.rewards.length > 0 && (
+                  <GameButton
+                    variant="primary-gold"
+                    fullWidth
+                    onClick={() => {
+                      void claimLevelRewards();
+                    }}
+                  >
+                    レベル報酬を受け取る（{serverProgress.rewards.length}つ・コイン{serverProgress.rewards.reduce((n, r) => n + r.coins, 0)}）
+                  </GameButton>
+                )}
 
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 900 }}>
                   表示名
