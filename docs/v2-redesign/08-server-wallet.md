@@ -57,8 +57,10 @@
 - `POST /api/collection`：`owned`（持っている品）・`equipped`（枠 → 品。持っていない・なくなった品は外して返す）
 - `POST /api/collection/equip`（`slot`・`itemId`。`itemId` が null なら外す）：枠は shop.json の `slots`。キャラ・魔法のスキンは対象ごとに1つ（`charSkin:<対象>`・`spellSkin:<対象>`）。品の `slot`・`target` が枠と同じで、`world` がショップの世界か `all` で、持っている品だけ（Node 版と同じ文：「そこには装備できません」「持っていないアイテムです」）
 - `iconFrame` の枠は、アカウントのアイコンフレーム（フレンド・ランキング・プロフィールに出るもの）と同じにする
-- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。v2 の画面がこれを読んで相手の城・兵士の見た目を変えるのは UI 担当（今の画面は装備を端末に持っている）
-- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`
+- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。最新のものは `Room.cosmetics` に持ち、**WebSocket をつなぐたび（`lastSeq` に関係なく。つなぎ直し・Lagged の送り直しのあとも）、盤面（state）のあとに送る**（あとからつないだ席・ランクマッチの席・リングから溢れたあとでも届く。リングには入れず、`seq` は今の値）。「もう1回」で新しいものに置き換わる
+- **画面で反映する**：`web/src/engine/seatCosmetics.ts` がイベントから相手の席の装備を取り出し、相手の城・兵士の見た目（shop.json の `filters`）にする（`BattleScreen`）。来ない（CPU 対戦・同じ端末・ゲスト）か、端末の shop.json に無い品なら既定の見た目
+- 装備の持ち主：サーバー保存のときは**サーバーが正**。起動時・引き継ぎ直後は `/api/collection` の `equipped` を端末の装備に入れ、画面で装備を変えたら `/api/collection/equip` にも送る。端末からまとめて送るのは「サーバーに保存する」に切りかえた直後（移行）だけ
+- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`、`integration_tests.rs` の `seat_cosmetics_reach_late_and_reconnecting_sockets`・`seat_cosmetics_reach_both_ranked_seats`（と `join_play_reconnect_finish_and_reward` の「もう1回」のあと）
 
 ## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
 

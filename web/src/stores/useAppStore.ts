@@ -7,6 +7,7 @@ import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type PeriodMissionsView, type ServerWallet } from '../engine/economyClient';
 import { countClaimable } from '../engine/walletView';
+import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots, serverEquippedToLocal, serverItemFor } from '../engine/seatCosmetics';
 import { clearIdentity, transferApi } from '../engine/rankedClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
@@ -302,6 +303,10 @@ interface AppStoreState {
   /** シーズン報酬などで受け取った品を所持品に入れる */
   grantOwnedItems: (itemIds: string[]) => void;
   equipSkin: (kind: 'castle' | 'soldier' | 'back' | 'frame', skinId: string | null) => void;
+  /** 「サーバーに保存する」に切りかえた直後だけ：端末の今の装備をまとめてサーバーに送る（断られた品は黙って無視） */
+  syncEquipmentToServer: () => Promise<void>;
+  /** サーバー保存のとき：サーバーの装備を端末の装備にする（起動時・引き継ぎ直後。サーバーが正） */
+  loadEquipmentFromServer: () => Promise<void>;
   toggleSkillNode: (nodeId: string) => void;
   resetSkills: () => void;
   grantRewardCoins: (amount: number) => void;
@@ -339,6 +344,17 @@ if (initial.muted) {
 }
 if (initial.bgmMuted) {
   soundManager.setBgmMuted(true);
+}
+
+/** サーバーへの装備の送信は1本の列で順に行う（あとから積んだものが最後に効く） */
+let equipChain: Promise<unknown> = Promise.resolve();
+function enqueueEquip(get: () => AppStoreState, slot: string, itemId: string | null): void {
+  equipChain = equipChain
+    .then(() => {
+      const { onlineServerUrl, playerName } = get();
+      return economyApi.equip(onlineServerUrl, playerName, slot, itemId);
+    })
+    .catch(() => undefined);
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => {
@@ -699,15 +715,46 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     equipSkin: (kind, skinId) => {
       soundManager.play('tap');
+      // サーバー保存のときは、対戦の相手にも見せるためサーバーにも送る（既定の品は外す。断られたら黙って無視）
+      const sendToServer = () => {
+        if (get().walletMode !== 'server') return;
+        const slot = EQUIP_KIND_TO_SLOT[kind];
+        enqueueEquip(get, slot, serverItemFor(get().data, slot, skinId));
+      };
       if (kind === 'frame') {
         // 持っていないフレームは付けられない（null は外す）
-        if (skinId === null || get().ownedSkins.includes(skinId)) savePatch({ selectedIconFrame: skinId });
+        if (skinId === null || get().ownedSkins.includes(skinId)) {
+          savePatch({ selectedIconFrame: skinId });
+          sendToServer();
+        }
         return;
       }
       if (skinId === null) return;
       if (kind === 'castle') savePatch({ selectedCastleSkin: skinId });
       if (kind === 'soldier') savePatch({ selectedSoldierSkin: skinId });
       if (kind === 'back') savePatch({ selectedBackSkin: skinId });
+      sendToServer();
+    },
+
+    syncEquipmentToServer: async () => {
+      if (get().walletMode !== 'server') return;
+      // 1本の列に順に積む（あとの操作が必ず勝つ）。持っていない品で断られても、ほかの枠は続ける
+      for (const { slot, itemId } of localEquipmentToServerSlots(get(), get().data)) enqueueEquip(get, slot, itemId);
+      await equipChain;
+    },
+
+    loadEquipmentFromServer: async () => {
+      if (get().walletMode !== 'server') return;
+      const { onlineServerUrl, playerName, data } = get();
+      try {
+        await equipChain; // 送りかけの装備があれば、先に終わらせる
+        const r = await economyApi.collection(onlineServerUrl, playerName);
+        if (!r.ok) return;
+        const next = serverEquippedToLocal(data, r.equipped);
+        savePatch(next);
+      } catch {
+        // つながらないときは、端末の値のまま
+      }
     },
 
     toggleSkillNode: (nodeId) => {
@@ -785,6 +832,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!w.ok) return { ok: false, reason: w.reason };
         get().applyWallet(w);
         savePatch({ walletMode: 'server' });
+        void get().syncEquipmentToServer();
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
@@ -798,6 +846,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!r.ok) return { ok: false, reason: r.reason || '引き継げませんでした' };
         savePatch({ walletMode: 'server', rankedSummary: null, ...(r.name ? { playerName: r.name } : {}) });
         await get().refreshWallet();
+        await get().loadEquipmentFromServer();
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
