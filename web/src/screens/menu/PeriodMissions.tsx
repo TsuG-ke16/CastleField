@@ -45,6 +45,8 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
   const onlineServerUrl = useAppStore((s) => s.onlineServerUrl);
   const playerName = useAppStore((s) => s.playerName);
   const data = useAppStore((s) => s.periodMissions);
+  const status = useAppStore((s) => s.periodMissionsStatus);
+  const loadError = useAppStore((s) => s.periodMissionsError);
   const loadPeriodMissions = useAppStore((s) => s.loadPeriodMissions);
   const setPeriodMissions = useAppStore((s) => s.setPeriodMissions);
   const setServerCoins = useAppStore((s) => s.setServerCoins);
@@ -59,12 +61,6 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
     const t = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(t);
   }, []);
-
-  const reload = async () => {
-    setMessage(null);
-    const r = await loadPeriodMissions();
-    if (!r.ok && r.reason) setMessage(r.reason);
-  };
 
   const claim = async (id: string, name: string) => {
     if (busyRef.current) return;
@@ -105,10 +101,16 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
       )}
       {!data && (
         <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div className={styles.note}>{message ? 'うまく読めませんでした' : '読んでいます…'}</div>
-          <GameButton size="sm" variant="normal-stone" onClick={() => void reload()}>
-            読み直す
-          </GameButton>
+          <div className={styles.note}>
+            {status === 'error'
+              ? `${loadError === 'サーバーにつながりません' || !loadError ? 'サーバーにつながりません。' : `${loadError}。`}期間ミッションは表示できません`
+              : '読んでいます…'}
+          </div>
+          {status === 'error' && (
+            <GameButton size="sm" variant="normal-stone" onClick={() => void loadPeriodMissions()}>
+              読み直す
+            </GameButton>
+          )}
         </ParchmentSheet>
       )}
       {PERIODS.map(({ key, title }) => {

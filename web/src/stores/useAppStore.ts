@@ -317,6 +317,9 @@ interface AppStoreState {
   refreshWallet: () => Promise<void>;
   /** 期間つきのミッション（サーバー保存のときだけ。メモリだけで、端末には残さない） */
   periodMissions: PeriodMissionsView | null;
+  /** 読み込みの状態。error のときは periodMissionsError に理由 */
+  periodMissionsStatus: 'idle' | 'loading' | 'error';
+  periodMissionsError: string | null;
   loadPeriodMissions: () => Promise<{ ok: boolean; reason?: string }>;
   setPeriodMissions: (v: PeriodMissionsView | null) => void;
   /** サーバーが返したコインの値をそのまま写す */
@@ -399,6 +402,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
     periodMissions: null,
+    periodMissionsStatus: 'idle',
+    periodMissionsError: null,
     rankedTicket: null,
     casualResume: null,
     rankedSummary: null,
@@ -818,13 +823,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     loadPeriodMissions: async () => {
       if (get().walletMode !== 'server') return { ok: false };
       const { onlineServerUrl, playerName } = get();
+      set({ periodMissionsStatus: 'loading' });
+      const fail = (reason: string) => {
+        set({ periodMissionsStatus: 'error', periodMissionsError: reason });
+        return { ok: false, reason };
+      };
       try {
         const r = await economyApi.missions(onlineServerUrl, playerName);
-        if (!r.ok) return { ok: false, reason: r.reason };
+        if (!r.ok) return fail(r.reason);
         if (get().walletMode === 'server') set({ periodMissions: { daily: r.daily, weekly: r.weekly, season: r.season } });
+        set({ periodMissionsStatus: 'idle', periodMissionsError: null });
         return { ok: true };
       } catch (e) {
-        return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+        return fail(e instanceof Error ? e.message : String(e));
       }
     },
 
