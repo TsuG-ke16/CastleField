@@ -191,6 +191,10 @@ export interface LoadedGameData {
   shop: { items: Record<string, Omit<ShopItem, 'id'>> | ShopItem[] } | ShopItem[];
   gacha: Record<string, unknown>;
   skillTree: {
+    budget?: number;
+    ring?: string[];
+    center?: string;
+    groups?: Record<string, { name: string; ring?: number; color?: string; glyph?: string }>;
     start?: { id: string; name: string; cost?: number; layout: { x: number; y: number } };
     nodes: Array<{
       id: string;
