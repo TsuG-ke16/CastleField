@@ -119,12 +119,100 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
         name: raw.start.name || 'スタート',
         group: 'START',
         kind: 'start',
-        x: raw.start.layout?.x ?? 0,
-        y: raw.start.layout?.y ?? 0,
+        x: 0,
+        y: 0,
         desc: 'すべてのスキル経路の起点です。ここから好きな系統へ伸ばせます。',
         ends: null,
       });
     }
+
+    // PoE 2 風の天球ホイール配置（18系統の曲線クラスタ＋中央「幸運」の対称内輪＋交差ジュエルの幾何配置）
+    const ringOrder = raw.ring || [];
+    const ringIdx = new Map(ringOrder.map((g, idx) => [g, idx]));
+    const ringCount = Math.max(1, ringOrder.length);
+    const centerGroup = raw.center || 'L';
+
+    // 各系統8ノードの曲線ホイール極座標（半径, 角度オフセット[deg]）
+    const WHEEL_SLOTS: Record<string, { r: number; deg: number }> = {
+      '01': { r: 410, deg: 0 },
+      '02': { r: 610, deg: -5.4 },
+      '03': { r: 610, deg: 5.4 },
+      '04': { r: 805, deg: -6.1 },
+      '05': { r: 805, deg: 6.1 },
+      '06': { r: 985, deg: -4.7 },
+      '07': { r: 985, deg: 4.7 },
+      '08': { r: 1145, deg: 0 },
+    };
+
+    // 中央「幸運」系統を START を囲む対称の内輪アストロラーベとして配置
+    const CENTER_SLOTS: Record<string, { x: number; y: number }> = {
+      '01': { x: 0, y: -138 },
+      '02': { x: -124, y: -74 },
+      '03': { x: 124, y: -74 },
+      '04': { x: -158, y: 42 },
+      '05': { x: 158, y: 42 },
+      '06': { x: -102, y: 154 },
+      '07': { x: 102, y: 154 },
+      '08': { x: 0, y: 238 },
+    };
+
+    const placed = new Map<string, { x: number; y: number }>();
+    placed.set('START', { x: 0, y: 0 });
+
+    for (const n of list) {
+      if (n.id === 'START') {
+        n.x = 0;
+        n.y = 0;
+        continue;
+      }
+      if (n.kind === 'cross') continue;
+      const suffix = n.id.slice(-2);
+      if (n.group === centerGroup && CENTER_SLOTS[suffix]) {
+        n.x = CENTER_SLOTS[suffix].x;
+        n.y = CENTER_SLOTS[suffix].y;
+        placed.set(n.id, { x: n.x, y: n.y });
+        continue;
+      }
+      const idx = ringIdx.get(n.group);
+      const slot = WHEEL_SLOTS[suffix];
+      if (idx !== undefined && slot) {
+        const baseAngle = -Math.PI / 2 + (idx * Math.PI * 2) / ringCount;
+        const ang = baseAngle + (slot.deg * Math.PI) / 180;
+        n.x = Math.round(Math.cos(ang) * slot.r);
+        n.y = Math.round(Math.sin(ang) * slot.r);
+        placed.set(n.id, { x: n.x, y: n.y });
+      }
+    }
+
+    // 交差ノード（X01..X48）を接続先2点の極座標中点へ整然と配置（重なり防止スタッガー付き）
+    const occupiedBuckets = new Map<string, number>();
+    for (const n of list) {
+      if (n.kind !== 'cross' || !Array.isArray(n.ends) || n.ends.length < 2) continue;
+      const pA = placed.get(n.ends[0]);
+      const pB = placed.get(n.ends[1]);
+      if (!pA || !pB) continue;
+      const aA = Math.atan2(pA.y, pA.x);
+      const aB = Math.atan2(pB.y, pB.x);
+      let diff = aB - aA;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const midAng = aA + diff * 0.5;
+      const rA = Math.hypot(pA.x, pA.y);
+      const rB = Math.hypot(pB.x, pB.y);
+      // 遠い対岸同士をつなぐ交差は内側のジュエルリング（r=315）に収めて視界をすっきりさせる
+      let targetR = Math.abs(diff) > (70 * Math.PI) / 180 ? 315 : (rA + rB) * 0.5;
+      const bucketKey = `${Math.round((midAng * 180) / Math.PI / 6)}:${Math.round(targetR / 70)}`;
+      const dup = occupiedBuckets.get(bucketKey) || 0;
+      occupiedBuckets.set(bucketKey, dup + 1);
+      if (dup > 0) {
+        const sign = dup % 2 === 1 ? 1 : -1;
+        targetR += sign * Math.ceil(dup / 2) * 58;
+      }
+      n.x = Math.round(Math.cos(midAng) * targetR);
+      n.y = Math.round(Math.sin(midAng) * targetR);
+      placed.set(n.id, { x: n.x, y: n.y });
+    }
+
     return list;
   }, [data]);
 

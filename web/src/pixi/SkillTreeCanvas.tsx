@@ -139,7 +139,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
         const cy = (minY + maxY) / 2 || 0;
         const span = Math.max(maxX - minX, maxY - minY, 600);
         const computeFitScale = () =>
-          Math.max(0.2, Math.min(1.05, Math.min(el.clientWidth, el.clientHeight) / (span * 1.18)));
+          Math.max(0.14, Math.min(1.05, Math.min(el.clientWidth, el.clientHeight) / (span * 1.34)));
 
         // Smooth PoE2-style camera state
         const fit0 = computeFitScale();
@@ -216,7 +216,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             }
             gx /= members.length;
             gy /= members.length;
-            const targetScale = Math.max(0.74, Math.min(1.15, Math.min(el.clientWidth, el.clientHeight) / 560));
+            const targetScale = Math.max(0.56, Math.min(0.92, Math.min(el.clientWidth, el.clientHeight) / 860));
             animateTo(gx, gy, targetScale);
           },
         };
@@ -333,7 +333,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
           }
           const byId = new Map(ns.map((n) => [n.id, n]));
 
-          // Soft category nebula clouds behind each arm's centroid
+          // Engraved PoE 2 Brass Wheel Frames around each constellation cluster (no flat polka dots!)
           nebulaLayer.clear();
           const groupCenters = new Map<string, { x: number; y: number; n: number }>();
           for (const n of ns) {
@@ -344,12 +344,27 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             cur.n += 1;
             groupCenters.set(n.group, cur);
           }
+          // Sacred Inner Astrolabe Halo around START / 幸運
+          nebulaLayer
+            .circle(cx, cy, 265)
+            .stroke({ width: 2, color: 0xc9a15a, alpha: 0.28 });
+          nebulaLayer
+            .circle(cx, cy, 274)
+            .stroke({ width: 1, color: 0x8f7748, alpha: 0.16 });
+
           for (const [gId, c] of groupCenters.entries()) {
-            const col = parseHexColor(gMeta[gId]?.color, 0x5b8df0);
+            const mx = c.x / c.n;
+            const my = c.y / c.n;
+            if (Math.hypot(mx - cx, my - cy) < 200) continue; // skip inner center halo
+            const col = parseHexColor(gMeta[gId]?.color, 0xc9a15a);
             const focused = grp === gId;
+            // Fine brass cluster wheel rings (architectural PoE 2 style)
             nebulaLayer
-              .circle(c.x / c.n, c.y / c.n, focused ? 185 : 145)
-              .fill({ color: col, alpha: focused ? 0.14 : grp ? 0.025 : 0.055 });
+              .circle(mx, my, 195)
+              .stroke({ width: focused ? 2.4 : 1.4, color: focused ? col : 0x9d7d43, alpha: focused ? 0.52 : grp ? 0.08 : 0.2 });
+            nebulaLayer
+              .circle(mx, my, 182)
+              .stroke({ width: 1, color: col, alpha: focused ? 0.34 : grp ? 0.05 : 0.14 });
           }
 
           // Constellation Edges
@@ -427,7 +442,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
               !isInPreview &&
               !isSearchHit &&
               Boolean((grp && !isStart && n.group !== grp) || (hasSearch && !isStart));
-            const r = isStart ? 28 : isUltimate ? 23 : isNotable ? 16 : isCross ? 12 : 13;
+            const r = isStart ? 34 : isUltimate ? 28 : isNotable ? 20 : isCross ? 15 : 16;
             const gColor = parseHexColor(gMeta[n.group]?.color, 0xc9a15a);
 
             const g = new Graphics();
@@ -539,18 +554,19 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
               const dist = Math.hypot(n.x - cx, n.y - cy) || 1;
               const ux = (n.x - cx) / dist;
               const uy = (n.y - cy) / dist;
+              const labelOffset = dist < 300 ? 44 : 74;
               const label = new Text({
                 text: gMeta[n.group].name,
                 style: {
                   fontFamily: 'M PLUS Rounded 1c, Hiragino Maru Gothic ProN, sans-serif',
-                  fontSize: 26,
+                  fontSize: dist < 300 ? 28 : 34,
                   fontWeight: '900',
                   fill: grp === n.group ? 0xffe89e : 0xe9d7b0,
-                  stroke: { color: 0x090d18, width: 6 },
+                  stroke: { color: 0x090d18, width: 7 },
                 },
               });
               label.anchor.set(0.5);
-              label.position.set(n.x + ux * 58, n.y + uy * 58);
+              label.position.set(n.x + ux * labelOffset, n.y + uy * labelOffset);
               label.alpha = grp && grp !== n.group ? 0.28 : 0.96;
               groupLabelLayer.addChild(label);
             }
@@ -562,7 +578,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
                 text: n.name,
                 style: {
                   fontFamily: 'M PLUS Rounded 1c, Hiragino Maru Gothic ProN, sans-serif',
-                  fontSize: isUltimate ? 16 : 13,
+                  fontSize: isUltimate ? 20 : 15,
                   fontWeight: '800',
                   fill: isSelected
                     ? 0xfff0a6
@@ -571,12 +587,12 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
                       : isUnlocked
                         ? 0xffe49c
                         : 0xe2e8f5,
-                  stroke: { color: 0x070a12, width: 4.5 },
+                  stroke: { color: 0x070a12, width: 5 },
                 },
               });
               nLabel.anchor.set(0.5, 0);
-              nLabel.position.set(n.x, n.y + r + 5);
-              nLabel.alpha = isDimmed ? 0.2 : 0.95;
+              nLabel.position.set(n.x, n.y + r + 8);
+              nLabel.alpha = isDimmed ? 0.18 : 0.96;
               (nLabel as Text & { __alwaysVisible?: boolean }).__alwaysVisible = showAlways;
               nodeLabelLayer.addChild(nLabel);
             }
@@ -616,7 +632,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
           }
 
           // LOD visibility for skill name labels based on current zoom
-          const showDetailLabels = world.scale.x >= 0.62;
+          const showDetailLabels = world.scale.x >= 0.45;
           for (const child of nodeLabelLayer.children) {
             const always = (child as Text & { __alwaysVisible?: boolean }).__alwaysVisible;
             child.visible = Boolean(always || showDetailLabels);
