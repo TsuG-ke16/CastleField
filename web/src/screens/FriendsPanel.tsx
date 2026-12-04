@@ -70,6 +70,23 @@ function Row({
 
   return (
     <div className={rowClass}>
+      <div
+        style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 140px', minWidth: 0, cursor: onOpen ? 'pointer' : undefined }}
+        {...(onOpen
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-label': `${name} さんのプロフィール`,
+              onClick: onOpen,
+              onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpen();
+                }
+              },
+            }
+          : {})}
+      >
       {who.avatar ? (
         <span style={{ padding: who.iconFrame ? 7 : 0, flexShrink: 0 }}>
           <FramedAvatar
@@ -100,10 +117,7 @@ function Row({
           {[...name][0] || '?'}
         </span>
       )}
-      <div
-        style={{ flex: '1 1 110px', minWidth: 0, cursor: onOpen ? 'pointer' : undefined }}
-        {...(onOpen ? { role: 'button', tabIndex: 0, 'aria-label': `${name} さんのプロフィール`, onClick: onOpen, onKeyDown: (e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter') onOpen(); } } : {})}
-      >
+      <div style={{ flex: '1 1 0', minWidth: 0 }}>
         {/* 名前は人が入れた文字列。React の文字として出す（HTML にしない） */}
         <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {presence === 'in_match' ? (
@@ -124,6 +138,7 @@ function Row({
         ) : sub ? (
           <div style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{sub}</div>
         ) : null}
+      </div>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginLeft: 'auto' }}>{children}</div>
     </div>

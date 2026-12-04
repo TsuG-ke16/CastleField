@@ -122,7 +122,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   }
 
   if (subPage === 'account') {
-    return <AccountPanel onBack={() => setSubPage('main')} />;
+    return <AccountPanel onBack={() => setSubPage('main')} onDeleted={() => setTransferCode(null)} />;
   }
 
   if (subPage === 'skins') {
