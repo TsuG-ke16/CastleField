@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { SkillTreeCanvas, type SkillTreeCanvasHandle } from '../pixi/SkillTreeCanvas';
-import { GameButton, RoundButton } from '../components/ui/GameButton';
+import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
-import { ParchmentSheet } from '../components/ui/Surfaces';
 import styles from './SkillTreeScreen.module.css';
 
 interface NormalizedNode {
@@ -29,13 +28,53 @@ const TIER_LABELS: Record<string, string> = {
   '08': '★ 奥義',
 };
 
+/** BFSで現在の取得済みネットワーク（START含む）から対象ノードへの最短未取得経路を求める */
+function findShortestUnlockPath(
+  targetId: string,
+  adjacency: Map<string, string[]>,
+  unlockedSet: Set<string>
+): string[] {
+  if (targetId === 'START' || unlockedSet.has(targetId)) return [];
+  const roots = ['START', ...unlockedSet];
+  const visited = new Set<string>(roots);
+  const parent = new Map<string, string | null>();
+  const queue: string[] = [];
+  for (const r of roots) {
+    parent.set(r, null);
+    queue.push(r);
+  }
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const nxt of adjacency.get(cur) || []) {
+      if (visited.has(nxt)) continue;
+      visited.add(nxt);
+      parent.set(nxt, cur);
+      if (nxt === targetId) {
+        // Reconstruct path including the starting unlocked anchor for edge highlighting
+        const rev: string[] = [nxt];
+        let p = parent.get(nxt) ?? null;
+        while (p !== null) {
+          rev.push(p);
+          if (p === 'START' || unlockedSet.has(p)) break;
+          p = parent.get(p) ?? null;
+        }
+        return rev.reverse();
+      }
+      queue.push(nxt);
+    }
+  }
+  return [];
+}
+
 export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
   const { data, unlockedSkills, toggleSkillNode, resetSkills } = useAppStore();
   const canvasRef = useRef<SkillTreeCanvasHandle | null>(null);
-  const [viewMode, setViewMode] = useState<'tree' | 'map'>('tree');
+  const [viewMode, setViewMode] = useState<'map' | 'tree'>('map');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [searchHitIdx, setSearchHitIdx] = useState(0);
   const [resetArmed, setResetArmed] = useState(false);
 
   const groupsMeta = useMemo(() => data?.skillTree?.groups || {}, [data]);
@@ -82,7 +121,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
         kind: 'start',
         x: raw.start.layout?.x ?? 0,
         y: raw.start.layout?.y ?? 0,
-        desc: 'すべてのスキル経路の起点です。',
+        desc: 'すべてのスキル経路の起点です。ここから好きな系統へ伸ばせます。',
         ends: null,
       });
     }
@@ -113,6 +152,20 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
     }
     return expanded;
   }, [data]);
+
+  const adjacency = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const add = (a: string, b: string) => {
+      const list = map.get(a);
+      if (list) list.push(b);
+      else map.set(a, [b]);
+    };
+    for (const [a, b] of edges) {
+      add(a, b);
+      add(b, a);
+    }
+    return map;
+  }, [edges]);
 
   const orderedGroups = useMemo(() => {
     const raw = data?.skillTree;
@@ -160,7 +213,6 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
     return counts;
   }, [nodes, unlockedSet]);
 
-  // 系統ツリー表示では常に1つの系統を選ぶ（初回は取得済みがある系統、なければ先頭系統）
   const currentTreeGroup = useMemo(() => {
     if (activeGroup && orderedGroups.includes(activeGroup)) return activeGroup;
     const firstWithUnlock = orderedGroups.find((g) => (unlockedByGroup.get(g) || 0) > 0);
@@ -175,7 +227,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
 
   const groupColor = (g: string) => {
     if (g === 'X') return '#d97706';
-    return groupsMeta[g]?.color || '#3465cc';
+    return groupsMeta[g]?.color || '#c9a15a';
   };
 
   const searchQuery = search.trim().toLowerCase();
@@ -194,13 +246,55 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
     });
   }, [nodes, searchQuery, groupsMeta]);
 
-  const filteredMapNodes = useMemo(() => {
-    if (!searchQuery) return nodes;
-    const matchIds = new Set(searchMatches.map((m) => m.id));
-    return nodes.filter((n) => n.id === 'START' || matchIds.has(n.id));
-  }, [nodes, searchQuery, searchMatches]);
+  const searchHighlightIds = useMemo(() => searchMatches.map((m) => m.id), [searchMatches]);
 
-  // 現在の系統の8ノード（01〜08）と、関連する交差スキル
+  useEffect(() => {
+    setSearchHitIdx(0);
+  }, [searchQuery]);
+
+  // PoE 2 auto-path preview: hover takes priority on desktop, otherwise selected node
+  const previewTargetId = hoveredId || selectedId;
+  const previewPathWithAnchor = useMemo(() => {
+    if (!previewTargetId) return [];
+    return findShortestUnlockPath(previewTargetId, adjacency, unlockedSet);
+  }, [previewTargetId, adjacency, unlockedSet]);
+
+  // Selected node's unlockable path (excluding anchor node that is already unlocked/START)
+  const selectedUnlockPath = useMemo(() => {
+    if (!selectedId) return [];
+    const full = findShortestUnlockPath(selectedId, adjacency, unlockedSet);
+    return full.filter((id) => id !== 'START' && !unlockedSet.has(id));
+  }, [selectedId, adjacency, unlockedSet]);
+
+  const remainingPt = Math.max(0, budget - unlockedSkills.length);
+  const isMaxed = unlockedSkills.length >= budget;
+
+  const selectedNode = useMemo(
+    () => (selectedId ? nodeById.get(selectedId) || null : null),
+    [nodeById, selectedId]
+  );
+
+  const isSelectedUnlocked = selectedNode ? unlockedSet.has(selectedNode.id) : false;
+  const isSelectedUnlockable = selectedNode ? unlockableSet.has(selectedNode.id) : false;
+
+  const handleUnlockPath = (ids: string[]) => {
+    for (const id of ids) {
+      if (!unlockedSet.has(id)) {
+        toggleSkillNode(id);
+      }
+    }
+  };
+
+  const handleJumpNextSearch = () => {
+    if (searchMatches.length === 0) return;
+    const hit = searchMatches[searchHitIdx % searchMatches.length];
+    setSearchHitIdx((i) => (i + 1) % searchMatches.length);
+    setSelectedId(hit.id);
+    if (viewMode === 'map') {
+      canvasRef.current?.focusNode(hit.id, 1.08);
+    }
+  };
+
   const groupSlotNode = (slot: string) => nodeById.get(`${currentTreeGroup}${slot}`) || null;
 
   const relatedCrossNodes = useMemo(() => {
@@ -209,15 +303,6 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
       return n.ends.some((endId) => nodeById.get(endId)?.group === currentTreeGroup);
     });
   }, [nodes, nodeById, currentTreeGroup]);
-
-  const selectedNode = useMemo(
-    () => (selectedId ? nodeById.get(selectedId) || null : null),
-    [nodeById, selectedId]
-  );
-
-  const isMaxed = unlockedSkills.length >= budget;
-  const isSelectedUnlocked = selectedNode ? unlockedSet.has(selectedNode.id) : false;
-  const isSelectedUnlockable = selectedNode ? unlockableSet.has(selectedNode.id) : false;
 
   const renderNodeCard = (node: NormalizedNode | null, extraSubtitle?: string) => {
     if (!node) return <div />;
@@ -292,20 +377,34 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
           <span>スキル作戦図</span>
         </strong>
         <span className={`tabular ${styles.ptBadge} ${isMaxed ? styles.ptBadgeMax : ''}`}>
-          {unlockedSkills.length}/{budget}pt
+          残り {remainingPt}pt（{unlockedSkills.length}/{budget}）
         </span>
       </header>
 
       <div className={styles.toolbar}>
         <input
           type="search"
-          placeholder="スキル名・系統・効果で探す…"
+          placeholder="スキル名・効果でハイライト検索…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          aria-label="スキル名・系統・効果で探す"
+          aria-label="スキル名・効果で検索"
           className={styles.searchInput}
         />
+        {searchMatches.length > 0 && (
+          <button type="button" className={styles.searchJumpBtn} onClick={handleJumpNextSearch}>
+            {searchMatches.length}件・次へ
+          </button>
+        )}
         <div className={styles.viewSwitch} role="tablist" aria-label="表示切替">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'map'}
+            className={`${styles.viewBtn} ${viewMode === 'map' ? styles.viewBtnActive : ''}`}
+            onClick={() => setViewMode('map')}
+          >
+            星座マップ
+          </button>
           <button
             type="button"
             role="tab"
@@ -314,15 +413,6 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             onClick={() => setViewMode('tree')}
           >
             系統ツリー
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'map'}
-            className={`${styles.viewBtn} ${viewMode === 'map' ? styles.viewBtnActive : ''}`}
-            onClick={() => setViewMode('map')}
-          >
-            全体図
           </button>
         </div>
         <GameButton
@@ -344,14 +434,17 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
       </div>
 
       {orderedGroups.length > 0 && (
-        <div className={styles.groupBar} aria-label="スキル系統一覧">
+        <div className={styles.groupBar} aria-label="スキル系統ジャンプ">
           {viewMode === 'map' && (
             <button
               type="button"
-              onClick={() => setActiveGroup(null)}
+              onClick={() => {
+                setActiveGroup(null);
+                canvasRef.current?.resetView();
+              }}
               className={`${styles.groupPill} ${activeGroup === null ? styles.groupPillActive : ''}`}
             >
-              すべて
+              全体
             </button>
           )}
           {orderedGroups.map((g) => {
@@ -365,8 +458,12 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
                   if (viewMode === 'tree') {
                     setActiveGroup(g);
                     setSearch('');
+                  } else if (active) {
+                    setActiveGroup(null);
+                    canvasRef.current?.resetView();
                   } else {
-                    setActiveGroup(active ? null : g);
+                    setActiveGroup(g);
+                    canvasRef.current?.focusGroup(g);
                   }
                 }}
                 className={`${styles.groupPill} ${active ? styles.groupPillActive : ''}`}
@@ -380,7 +477,63 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {viewMode === 'tree' ? (
+      {viewMode === 'map' ? (
+        <div className={styles.canvasWrap}>
+          <SkillTreeCanvas
+            ref={canvasRef}
+            nodes={nodes}
+            edges={edges}
+            groupsMeta={groupsMeta}
+            unlockedIds={unlockedSkills}
+            selectedId={selectedId}
+            previewPathIds={previewPathWithAnchor}
+            highlightIds={searchHighlightIds}
+            activeGroup={activeGroup}
+            onSelectNode={(id) => {
+              setSelectedId(id);
+            }}
+            onHoverNode={setHoveredId}
+          />
+
+          <div className={styles.mapHintPill}>
+            系統タップで拡大・遠いノードも1タップ経路取得OK
+          </div>
+
+          <div
+            className={`${styles.zoomControls} ${selectedNode ? styles.zoomControlsRaised : ''}`}
+            aria-label="ズーム操作"
+          >
+            <button
+              type="button"
+              className={styles.zoomBtn}
+              onClick={() => canvasRef.current?.zoomBy(1.3)}
+              aria-label="拡大"
+            >
+              ＋
+            </button>
+            <button
+              type="button"
+              className={styles.zoomBtn}
+              onClick={() => canvasRef.current?.zoomBy(0.77)}
+              aria-label="縮小"
+            >
+              －
+            </button>
+            <button
+              type="button"
+              className={styles.zoomBtn}
+              style={{ fontSize: 11 }}
+              onClick={() => {
+                setActiveGroup(null);
+                canvasRef.current?.resetView();
+              }}
+              aria-label="全体表示"
+            >
+              全体
+            </button>
+          </div>
+        </div>
+      ) : (
         <div className={styles.scrollArea}>
           {searchQuery ? (
             searchMatches.length > 0 ? (
@@ -409,30 +562,21 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
               </div>
 
               <div className={styles.treeBoard}>
-                {/* Tier 1: 入門 (01) */}
                 <div className={styles.tierSingle}>{renderNodeCard(n01)}</div>
-
-                {/* Split 01 -> 02, 03 */}
                 <div className={styles.connSplit} aria-hidden="true">
                   <div className={`${styles.connSplitStem} ${n01 && unlockedSet.has(n01.id) ? styles.connLit : ''}`} />
                   <div className={`${styles.connSplitBar} ${isLit(n01, n02) || isLit(n01, n03) ? styles.connLit : ''}`} />
                   <div className={`${styles.connSplitLeft} ${isLit(n01, n02) ? styles.connLit : ''}`} />
                   <div className={`${styles.connSplitRight} ${isLit(n01, n03) ? styles.connLit : ''}`} />
                 </div>
-
-                {/* Tier 2: 分岐 (02, 03) */}
                 <div className={styles.tierPair}>
                   {renderNodeCard(n02)}
                   {renderNodeCard(n03)}
                 </div>
-
-                {/* Parallel 02->04, 03->05 */}
                 <div className={styles.connParallel} aria-hidden="true">
                   <div className={`${styles.connStick} ${isLit(n02, n04) ? styles.connLit : ''}`} />
                   <div className={`${styles.connStick} ${isLit(n03, n05) ? styles.connLit : ''}`} />
                 </div>
-
-                {/* Tier 3: 連携 (04 -- 05) */}
                 <div className={styles.tierPairBridged}>
                   {renderNodeCard(n04)}
                   <div
@@ -441,28 +585,20 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
                   />
                   {renderNodeCard(n05)}
                 </div>
-
-                {/* Parallel 04->06, 05->07 */}
                 <div className={styles.connParallel} aria-hidden="true">
                   <div className={`${styles.connStick} ${isLit(n04, n06) ? styles.connLit : ''}`} />
                   <div className={`${styles.connStick} ${isLit(n05, n07) ? styles.connLit : ''}`} />
                 </div>
-
-                {/* Tier 4: 熟練 (06, 07) */}
                 <div className={styles.tierPair}>
                   {renderNodeCard(n06)}
                   {renderNodeCard(n07)}
                 </div>
-
-                {/* Merge 06, 07 -> 08 */}
                 <div className={styles.connMerge} aria-hidden="true">
                   <div className={`${styles.connMergeLeft} ${isLit(n06, n08) ? styles.connLit : ''}`} />
                   <div className={`${styles.connMergeRight} ${isLit(n07, n08) ? styles.connLit : ''}`} />
                   <div className={`${styles.connMergeBar} ${isLit(n06, n08) || isLit(n07, n08) ? styles.connLit : ''}`} />
                   <div className={`${styles.connMergeStem} ${n08 && unlockedSet.has(n08.id) ? styles.connLit : ''}`} />
                 </div>
-
-                {/* Tier 5: ★ 奥義 (08) */}
                 <div className={styles.tierSingle}>{renderNodeCard(n08)}</div>
               </div>
 
@@ -470,7 +606,7 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
                 <div className={styles.crossSection}>
                   <div className={styles.sectionHeading}>
                     <span>他系統との交差スキル（{relatedCrossNodes.length}件）</span>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#9ba8c4' }}>
                       接続先を取ると解放可能
                     </span>
                   </div>
@@ -490,34 +626,6 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             </div>
           )}
         </div>
-      ) : (
-        <div className={styles.canvasWrap}>
-          <SkillTreeCanvas
-            ref={canvasRef}
-            nodes={filteredMapNodes.length ? filteredMapNodes : nodes}
-            edges={edges}
-            groupsMeta={groupsMeta}
-            unlockedIds={unlockedSkills}
-            selectedId={selectedId}
-            activeGroup={activeGroup}
-            onSelectNode={setSelectedId}
-          />
-
-          <div
-            className={`${styles.zoomControls} ${selectedNode ? styles.zoomControlsRaised : ''}`}
-            aria-label="ズーム操作"
-          >
-            <RoundButton onClick={() => canvasRef.current?.zoomBy(1.25)} aria-label="拡大">
-              <span style={{ fontWeight: 900, fontSize: 18 }}>＋</span>
-            </RoundButton>
-            <RoundButton onClick={() => canvasRef.current?.zoomBy(0.8)} aria-label="縮小">
-              <span style={{ fontWeight: 900, fontSize: 18 }}>－</span>
-            </RoundButton>
-            <RoundButton onClick={() => canvasRef.current?.resetView()} aria-label="全体表示">
-              <span style={{ fontWeight: 900, fontSize: 11 }}>全体</span>
-            </RoundButton>
-          </div>
-        </div>
       )}
 
       <AnimatePresence>
@@ -527,95 +635,96 @@ export function SkillTreeScreen({ onBack }: { onBack: () => void }) {
             initial={{ y: 24, opacity: 0, scale: 0.98 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 20, opacity: 0, scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            transition={{ type: 'spring', stiffness: 440, damping: 32 }}
             className={styles.detailSheetWrap}
           >
-            <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  paddingBottom: 6,
-                  borderBottom: '1.5px dashed #c9a25e',
-                }}
-              >
-                <strong style={{ fontSize: 16, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <div className={styles.poeCard} role="dialog" aria-label={selectedNode.name}>
+              <div className={styles.poeCardHead}>
+                <strong className={styles.poeCardTitle}>
                   <span
                     className={styles.groupDot}
-                    style={{ background: groupColor(selectedNode.group) }}
+                    style={{ background: groupColor(selectedNode.group), width: 11, height: 11 }}
                     aria-hidden="true"
                   />
                   <span>{selectedNode.name}</span>
-                  <small style={{ color: 'var(--cf-ink-muted)', fontSize: 11 }}>{selectedNode.id}</small>
                 </strong>
-                <RoundButton onClick={() => setSelectedId(null)} aria-label="閉じる">
-                  <PaintedIcon name="close" size={16} />
-                </RoundButton>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <span
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    border: '1.5px solid #4a2e1a',
-                    background: isSelectedUnlocked
-                      ? 'linear-gradient(180deg, #5b8ef2 0%, #24499e 100%)'
-                      : isSelectedUnlockable
-                        ? 'linear-gradient(180deg, #58c47a 0%, #2f855a 100%)'
-                        : 'linear-gradient(180deg, #fffef8 0%, #ead6a4 100%)',
-                    color: isSelectedUnlocked || isSelectedUnlockable ? '#fffaf0' : '#4a2e1a',
-                    fontSize: 10,
-                    fontWeight: 900,
-                  }}
+                <button
+                  type="button"
+                  className={styles.poeCloseBtn}
+                  onClick={() => setSelectedId(null)}
+                  aria-label="閉じる"
                 >
-                  {isSelectedUnlocked ? '取得済み' : isSelectedUnlockable ? 'いま取得可能' : '未到達'}
+                  ×
+                </button>
+              </div>
+              <div className={styles.poeMetaRow}>
+                <span
+                  className={[
+                    styles.nodeStatePill,
+                    isSelectedUnlocked
+                      ? styles.pillUnlocked
+                      : isSelectedUnlockable
+                        ? styles.pillUnlockable
+                        : styles.pillLocked,
+                  ].join(' ')}
+                >
+                  {isSelectedUnlocked ? '取得済み' : isSelectedUnlockable ? 'いま取得可能' : `最短 ${selectedUnlockPath.length}pt で到達`}
                 </span>
                 <span
+                  className={styles.nodeStatePill}
                   style={{
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    border: '1.5px solid #4a2e1a',
                     background:
                       selectedNode.kind === 'ultimate'
-                        ? 'linear-gradient(180deg, #ffe37a 0%, #f5b726 100%)'
+                        ? 'linear-gradient(180deg, #ffe785 0%, #d99b26 100%)'
                         : groupColor(selectedNode.group),
-                    color: selectedNode.kind === 'ultimate' ? '#4a2e1a' : '#fffaf0',
-                    fontSize: 10,
-                    fontWeight: 900,
+                    color: selectedNode.kind === 'ultimate' ? '#1c1104' : '#fffaf0',
                   }}
                 >
                   {selectedNode.kind === 'ultimate'
-                    ? `${groupLabel(selectedNode.group)}・奥義`
+                    ? `★ ${groupLabel(selectedNode.group)}・奥義`
                     : selectedNode.kind === 'cross'
                       ? '交差スキル'
                       : `${groupLabel(selectedNode.group)}系統`}
                 </span>
               </div>
-              <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--cf-ink)', lineHeight: 1.5 }}>
+              <p className={styles.poeDesc}>
                 {selectedNode.desc || `${groupLabel(selectedNode.group)}系統のスキル`}
               </p>
-              {selectedNode.kind === 'cross' && Array.isArray(selectedNode.ends) && (
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)' }}>
-                  接続元：{selectedNode.ends.map((id) => nodeById.get(id)?.name || id).join(' / ')}
+
+              {!isSelectedUnlocked && selectedUnlockPath.length > 1 && (
+                <div className={styles.poeRouteBox}>
+                  最短経路（{selectedUnlockPath.length}pt）：
+                  {selectedUnlockPath.map((id) => nodeById.get(id)?.name || id).join(' → ')}
                 </div>
               )}
+
               {selectedNode.id !== 'START' && (
                 <GameButton
                   size="sm"
                   fullWidth
                   variant={isSelectedUnlocked ? 'danger-ruby' : 'primary-gold'}
-                  disabled={!isSelectedUnlocked && isMaxed}
-                  onClick={() => toggleSkillNode(selectedNode.id)}
+                  disabled={
+                    !isSelectedUnlocked &&
+                    (selectedUnlockPath.length === 0 || selectedUnlockPath.length > remainingPt)
+                  }
+                  onClick={() => {
+                    if (isSelectedUnlocked) {
+                      toggleSkillNode(selectedNode.id);
+                    } else if (selectedUnlockPath.length > 0 && selectedUnlockPath.length <= remainingPt) {
+                      handleUnlockPath(selectedUnlockPath);
+                    }
+                  }}
                 >
                   {isSelectedUnlocked
                     ? 'このスキルを解除する'
-                    : isMaxed
-                      ? `上限（${budget}pt）に達しています`
-                      : 'このスキルを取得する（1pt）'}
+                    : selectedUnlockPath.length > remainingPt
+                      ? `ポイント不足（必要 ${selectedUnlockPath.length}pt / 残り ${remainingPt}pt）`
+                      : selectedUnlockPath.length > 1
+                        ? `この経路を一括取得する（${selectedUnlockPath.length}pt）`
+                        : 'このスキルを取得する（1pt）'}
                 </GameButton>
               )}
-            </ParchmentSheet>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
