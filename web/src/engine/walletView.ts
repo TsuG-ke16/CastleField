@@ -26,7 +26,7 @@ export interface GachaHistoryEntry {
 
 export interface GachaHistoryGroup {
   group: number;
-  /** 「1回」「10連」「10連（一部）」。2〜9連の札は出さない */
+  /** 「1回」「10連」「10連（一部）」のどれか。サーバーは1回か10連しか作らないので、大きさが2以上のまとまりは10連として扱う（2〜9連の札は出さない） */
   label: string;
   /** 30件で切れて、10連の一部しか入っていない */
   partial: boolean;
