@@ -110,10 +110,10 @@ export function App() {
     init();
   }, [init]);
 
-  // お財布をサーバーで持っているなら、起動したときに読み直し、端末の今の装備もサーバーに送る
+  // お財布をサーバーで持っているなら、起動したときに読み直し、装備もサーバーのものを使う（サーバーが正）
   useEffect(() => {
     if (loading) return;
-    void refreshWallet().then(() => useAppStore.getState().syncEquipmentToServer());
+    void refreshWallet().then(() => useAppStore.getState().loadEquipmentFromServer());
   }, [loading, refreshWallet]);
 
   // お財布の知らせ（失敗の理由・上限）は少し出して消す

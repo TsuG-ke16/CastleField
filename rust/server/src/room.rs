@@ -183,6 +183,8 @@ pub struct Room {
     pub left: std::collections::BTreeSet<String>,
     /// 席ごとの、最後に文字のチャットを送った時刻（つづけて送れるのは 0.6 秒ごと）
     pub last_chat_at: HashMap<String, i64>,
+    /// 最新の席の装備（seatCosmetics の seats）。試合が始まるたびに置き換え、接続のたびに送る
+    pub cosmetics: Option<serde_json::Value>,
 }
 
 impl Room {
@@ -207,6 +209,7 @@ impl Room {
             last_seen_at: 0,
             left: std::collections::BTreeSet::new(),
             last_chat_at: HashMap::new(),
+            cosmetics: None,
         }
     }
 
@@ -278,6 +281,19 @@ impl Room {
             let evs = self.game.drain_events();
             self.push_events(evs);
         }
+    }
+
+    /// 最新の seatCosmetics を、つなぐ席に送る形にしたもの（seq は今の値のまま。リングには入れない）
+    pub fn cosmetics_msg(&self) -> Option<SequencedMsg> {
+        let seats = self.cosmetics.clone()?;
+        Some(SequencedMsg {
+            seq: self.seq,
+            kind: "event".into(),
+            event: Some(json!({ "type": "seatCosmetics", "seats": seats })),
+            state: None,
+            playable: None,
+            upgrades: None,
+        })
     }
 
     /// その席向けの今の盤面（手札の各カードを今出せるかも添える）

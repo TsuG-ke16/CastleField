@@ -627,17 +627,19 @@ export function BattleScreen() {
     );
   }, [pMe?.castleHp, pMe?.castleMaxHp, gameState?.monsters?.length, gameState?.time]);
 
+  // 自分の見た目も、席の色（p1 青・p2 橙）の filter にそろえる（CPU 対戦・同じ端末では自分は p1 のまま）
+  const mySkinSide: 'blue' | 'orange' = activeSide === 'p2' ? 'orange' : 'blue';
   const myCastleFilter = useMemo(
-    () => getSkinFilter(data, selectedCastleSkin, 'blue'),
-    [data, selectedCastleSkin]
+    () => getSkinFilter(data, selectedCastleSkin, mySkinSide),
+    [data, selectedCastleSkin, mySkinSide]
   );
   const mySoldierFilter = useMemo(
-    () => getSkinFilter(data, selectedSoldierSkin, 'blue'),
-    [data, selectedSoldierSkin]
+    () => getSkinFilter(data, selectedSoldierSkin, mySkinSide),
+    [data, selectedSoldierSkin, mySkinSide]
   );
   const myBackFilter = useMemo(
-    () => getSkinFilter(data, selectedBackSkin, 'blue'),
-    [data, selectedBackSkin]
+    () => getSkinFilter(data, selectedBackSkin, mySkinSide),
+    [data, selectedBackSkin, mySkinSide]
   );
 
   // 相手側（城・兵士）は、サーバーから来た相手の席の装備で描く。来ない・端末に無い品は既定の見た目
