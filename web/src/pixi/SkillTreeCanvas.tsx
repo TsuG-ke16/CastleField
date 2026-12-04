@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Application, Container, Graphics } from 'pixi.js';
+import { Application, Container, Graphics, Text } from 'pixi.js';
 
 export interface SkillTreeCanvasHandle {
   zoomBy: (factor: number) => void;
@@ -15,18 +15,31 @@ interface SkillNode {
   y: number;
 }
 
+interface SkillGroupMeta {
+  name: string;
+  color?: string;
+}
+
 interface SkillTreeCanvasProps {
   nodes: SkillNode[];
   edges: Array<[string, string]>;
+  groupsMeta?: Record<string, SkillGroupMeta>;
   unlockedIds: string[];
   selectedId: string | null;
   activeGroup?: string | null;
   onSelectNode: (nodeId: string) => void;
 }
 
+function parseHexColor(hex?: string, fallback = 0x8a6d43): number {
+  if (!hex) return fallback;
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return Number.parseInt(clean, 16);
+}
+
 export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvasProps>(
   function SkillTreeCanvas(
-    { nodes, edges, unlockedIds, selectedId, activeGroup = null, onSelectNode },
+    { nodes, edges, groupsMeta = {}, unlockedIds, selectedId, activeGroup = null, onSelectNode },
     ref
   ) {
     const hostRef = useRef<HTMLDivElement>(null);
@@ -35,8 +48,8 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
       zoomBy: () => {},
       resetView: () => {},
     });
-    const propsRef = useRef({ nodes, edges, unlockedIds, selectedId, activeGroup, onSelectNode });
-    propsRef.current = { nodes, edges, unlockedIds, selectedId, activeGroup, onSelectNode };
+    const propsRef = useRef({ nodes, edges, groupsMeta, unlockedIds, selectedId, activeGroup, onSelectNode });
+    propsRef.current = { nodes, edges, groupsMeta, unlockedIds, selectedId, activeGroup, onSelectNode };
 
     useImperativeHandle(ref, () => ({
       zoomBy: (factor: number) => controlsRef.current.zoomBy(factor),
@@ -107,7 +120,8 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
         const edgeLayer = new Graphics();
         const pulseLayer = new Graphics();
         const nodeLayer = new Container();
-        world.addChild(bgLayer, edgeLayer, pulseLayer, nodeLayer);
+        const labelLayer = new Container();
+        world.addChild(bgLayer, edgeLayer, pulseLayer, nodeLayer, labelLayer);
 
         for (const mult of [0.16, 0.3, 0.44, 0.56]) {
           bgLayer.circle(cx, cy, span * mult).stroke({ width: 2, color: 0xb8924f, alpha: 0.22 });
@@ -144,6 +158,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
           const {
             nodes: ns,
             edges: es,
+            groupsMeta: gMeta,
             unlockedIds: unl,
             selectedId: sel,
             activeGroup: grp,
@@ -163,6 +178,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             const a = byId.get(aId);
             const b = byId.get(bId);
             if (!a || !b) continue;
+            const isCrossEdge = a.kind === 'cross' || b.kind === 'cross';
             const dimmed =
               grp &&
               a.group !== grp &&
@@ -172,89 +188,163 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
             const bothUnlocked = unlockedSet.has(aId) && unlockedSet.has(bId);
             const oneUnlocked =
               unlockedSet.has(aId) || unlockedSet.has(bId) || aId === 'START' || bId === 'START';
+            const groupColor = parseHexColor(
+              gMeta[b.group]?.color || gMeta[a.group]?.color,
+              0xd99b38
+            );
             const mx = (a.x + b.x) * 0.5;
-            const my = (a.y + b.y) * 0.5 - 12;
+            const my = (a.y + b.y) * 0.5 - 10;
             if (bothUnlocked && !dimmed) {
               edgeLayer.moveTo(a.x, a.y);
               edgeLayer.quadraticCurveTo(mx, my, b.x, b.y);
-              edgeLayer.stroke({ width: 9, color: 0xffe37a, alpha: 0.32 });
+              edgeLayer.stroke({ width: 9, color: 0xffe37a, alpha: 0.36 });
             }
             edgeLayer.moveTo(a.x, a.y);
             edgeLayer.quadraticCurveTo(mx, my, b.x, b.y);
             edgeLayer.stroke({
-              width: bothUnlocked ? 4.5 : oneUnlocked ? 3.5 : 2,
-              color: bothUnlocked ? 0x3465cc : oneUnlocked ? 0xd99b38 : 0xc6ad82,
-              alpha: dimmed ? 0.14 : bothUnlocked ? 0.95 : oneUnlocked ? 0.8 : 0.5,
+              width: bothUnlocked ? 4.5 : oneUnlocked ? 3 : isCrossEdge ? 1.5 : 2,
+              color: bothUnlocked ? 0x3465cc : oneUnlocked ? groupColor : groupColor,
+              alpha: dimmed
+                ? 0.08
+                : bothUnlocked
+                  ? 0.95
+                  : isCrossEdge
+                    ? oneUnlocked
+                      ? 0.45
+                      : 0.14
+                    : oneUnlocked
+                      ? 0.78
+                      : 0.34,
             });
           }
 
           nodeLayer.removeChildren();
+          labelLayer.removeChildren();
+
+          // 各系統の奥義（最外周ノード）の近くに系統名のラベルを配置して視認性を確保
+          const labeledGroups = new Set<string>();
           for (const n of ns) {
             const isStart = n.id === 'START';
             const isUltimate = n.kind === 'ultimate' || n.kind === '奥義';
+            const isCross = n.kind === 'cross';
             const isUnlocked = isStart || unlockedSet.has(n.id);
             const isUnlockable = !isUnlocked && unlockableSet.has(n.id);
             const isSelected = n.id === sel;
             const isDimmed = Boolean(grp && !isStart && n.group !== grp);
-            const r = isStart ? 26 : isUltimate ? 20 : 13;
+            const r = isStart ? 26 : isUltimate ? 20 : isCross ? 11 : 13;
+            const gColor = parseHexColor(gMeta[n.group]?.color, 0x8a6d43);
 
             const g = new Graphics();
-            g.circle(0, 3, r).fill({ color: 0x4a2e1a, alpha: isDimmed ? 0.08 : 0.24 });
+            const drawShape = (radius: number, offsetY = 0) => {
+              if (isUltimate) {
+                const pts: number[] = [];
+                for (let k = 0; k < 6; k++) {
+                  const ang = (Math.PI / 3) * k - Math.PI / 2;
+                  pts.push(Math.cos(ang) * radius, Math.sin(ang) * radius + offsetY);
+                }
+                g.poly(pts, true);
+              } else if (isCross) {
+                g.poly([0, -radius + offsetY, radius, offsetY, 0, radius + offsetY, -radius, offsetY], true);
+              } else {
+                g.circle(0, offsetY, radius);
+              }
+            };
+
+            drawShape(r, 3);
+            g.fill({ color: 0x4a2e1a, alpha: isDimmed ? 0.06 : 0.24 });
+
             if (isStart || isUltimate || isSelected) {
-              g.circle(0, 0, r + 6);
-              g.fill({ color: isSelected ? 0x3465cc : 0xffe37a, alpha: isDimmed ? 0.12 : 0.36 });
+              drawShape(r + 6);
+              g.fill({ color: isSelected ? 0x3465cc : 0xffe37a, alpha: isDimmed ? 0.1 : 0.38 });
             } else if (isUnlockable) {
-              g.circle(0, 0, r + 5);
-              g.fill({ color: 0x58c47a, alpha: isDimmed ? 0.1 : 0.28 });
+              drawShape(r + 5);
+              g.fill({ color: 0x58c47a, alpha: isDimmed ? 0.08 : 0.3 });
             }
-            g.circle(0, 0, r);
+
+            drawShape(r);
             g.fill({
               color: isStart
                 ? 0x3465cc
                 : isUnlocked
-                  ? 0x5b8df0
+                  ? 0x4a7de0
                   : isUltimate
                     ? 0xffc64d
                     : isUnlockable
                       ? 0xfff3c4
                       : 0xfff8e6,
-              alpha: isDimmed ? 0.28 : 1,
+              alpha: isDimmed ? 0.24 : 1,
             });
             g.stroke({
               width: isSelected ? 4 : isUnlockable ? 3 : 2.5,
-              color: isSelected ? 0xffb833 : isUnlockable ? 0x3b8c52 : 0x4a2e1a,
-              alpha: isDimmed ? 0.3 : 1,
+              color: isSelected ? 0xffb833 : isUnlockable ? 0x2f855a : isStart ? 0x4a2e1a : gColor,
+              alpha: isDimmed ? 0.25 : 1,
             });
+
             if (isStart || isUltimate || isUnlocked) {
-              g.circle(0, 0, Math.max(4, r - 3)).stroke({
+              g.circle(0, 0, Math.max(4, r - 4)).stroke({
                 width: 1.5,
                 color: 0xffe37a,
-                alpha: isDimmed ? 0.18 : 0.7,
+                alpha: isDimmed ? 0.15 : 0.72,
               });
             }
             if (isStart || isUltimate) {
-              const s = r * 0.46;
+              const s = r * 0.44;
               const si = s * 0.34;
               g.poly(
                 [0, -s, si, -si, s, 0, si, si, 0, s, -si, si, -s, 0, -si, -si],
                 true
-              ).fill({ color: isStart ? 0xffe88a : 0xfffdf0, alpha: isDimmed ? 0.22 : 0.92 });
+              ).fill({ color: isStart ? 0xffe88a : 0xfffdf0, alpha: isDimmed ? 0.2 : 0.94 });
             }
-            g.circle(-r * 0.28, -r * 0.28, r * 0.26).fill({
-              color: 0xffffff,
-              alpha: isDimmed ? 0.12 : 0.48,
-            });
             g.position.set(n.x, n.y);
             g.eventMode = 'static';
             g.cursor = 'pointer';
             g.on('pointerover', () => {
-              g.scale.set(1.16);
+              g.scale.set(1.18);
             });
             g.on('pointerout', () => {
               g.scale.set(1);
             });
             g.on('pointertap', () => propsRef.current.onSelectNode(n.id));
             nodeLayer.addChild(g);
+
+            // 奥義ノードの外側に系統名バッジを表示
+            if (isUltimate && n.group && !labeledGroups.has(n.group) && gMeta[n.group]?.name) {
+              labeledGroups.add(n.group);
+              const dist = Math.hypot(n.x - cx, n.y - cy) || 1;
+              const ux = (n.x - cx) / dist;
+              const uy = (n.y - cy) / dist;
+              const label = new Text({
+                text: gMeta[n.group].name,
+                style: {
+                  fontFamily: 'M PLUS Rounded 1c, Hiragino Maru Gothic ProN, sans-serif',
+                  fontSize: 22,
+                  fontWeight: '900',
+                  fill: isDimmed ? 0x9b8260 : 0x3a2210,
+                  stroke: { color: 0xfff8e6, width: 5 },
+                },
+              });
+              label.anchor.set(0.5);
+              label.position.set(n.x + ux * 46, n.y + uy * 46);
+              label.alpha = isDimmed ? 0.35 : 0.96;
+              labelLayer.addChild(label);
+            }
+
+            // 選択中のノードにはスキル名ラベルを直上に表示
+            if (isSelected) {
+              const selLabel = new Text({
+                text: n.name,
+                style: {
+                  fontFamily: 'M PLUS Rounded 1c, Hiragino Maru Gothic ProN, sans-serif',
+                  fontSize: 18,
+                  fontWeight: '900',
+                  fill: 0x1a377d,
+                  stroke: { color: 0xfffdf6, width: 5 },
+                },
+              });
+              selLabel.anchor.set(0.5, 1);
+              selLabel.position.set(n.x, n.y - r - 10);
+              labelLayer.addChild(selLabel);
+            }
           }
         };
 
@@ -379,7 +469,7 @@ export const SkillTreeCanvas = forwardRef<SkillTreeCanvasHandle, SkillTreeCanvas
 
     useEffect(() => {
       redrawRef.current();
-    }, [nodes, edges, unlockedIds, selectedId, activeGroup]);
+    }, [nodes, edges, groupsMeta, unlockedIds, selectedId, activeGroup]);
 
     return (
       <div
