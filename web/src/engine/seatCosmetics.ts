@@ -12,7 +12,6 @@ export type SeatCosmeticsMap = Partial<Record<SeatId, CosmeticsBySlot>>;
 export interface BoardSkinFilters {
   castleFilter?: string;
   soldierFilter?: string;
-  backFilter?: string;
 }
 
 /** サーバーのイベントが seatCosmetics なら席ごとの装備を返す。違う・壊れているなら null */
@@ -60,7 +59,7 @@ export function cosmeticsToBoardFilters(
     const f = item.filters?.[side];
     return typeof f === 'string' && f.trim() ? f : undefined;
   };
-  return { castleFilter: pick('castle'), soldierFilter: pick('unit'), backFilter: pick('cardBack') };
+  return { castleFilter: pick('castle'), soldierFilter: pick('unit') };
 }
 
 export interface LocalEquipment {
@@ -73,13 +72,42 @@ export interface LocalEquipment {
 /** 画面の装備の種類 → サーバーの枠 */
 export const EQUIP_KIND_TO_SLOT = { castle: 'castle', soldier: 'unit', back: 'cardBack', frame: 'iconFrame' } as const;
 
-/** 端末の今の装備を、サーバーに送る (枠, 品) の並びにする（品が無い枠は送らない） */
-export function localEquipmentToServerSlots(eq: LocalEquipment): Array<{ slot: string; itemId: string }> {
-  const pairs: Array<[string, string | null | undefined]> = [
-    [EQUIP_KIND_TO_SLOT.castle, eq.selectedCastleSkin],
-    [EQUIP_KIND_TO_SLOT.soldier, eq.selectedSoldierSkin],
-    [EQUIP_KIND_TO_SLOT.back, eq.selectedBackSkin],
-    [EQUIP_KIND_TO_SLOT.frame, eq.selectedIconFrame],
+/** 端末の既定の見た目（shop.json に無い品）。サーバーの装備に無い枠は、これに戻す */
+export const DEFAULT_LOCAL_EQUIPMENT = {
+  selectedCastleSkin: 'castle-blue',
+  selectedSoldierSkin: 'infantry-blue',
+  selectedBackSkin: 'card-back',
+  selectedIconFrame: null as string | null,
+};
+
+/** 枠に付けられる、shop.json の品ならその id。既定の品（shop.json に無い・枠ちがい）は null（= サーバーでは外す） */
+export function serverItemFor(data: LoadedGameData | null, slot: string, itemId: string | null | undefined): string | null {
+  if (!itemId) return null;
+  const item = getShopItemMap(data)[itemId];
+  return item && item.slot === slot ? itemId : null;
+}
+
+/** 端末の今の装備を、サーバーに送る (枠, 品) の並びにする。既定の品は itemId:null（外す）。フレームは付けているときだけ */
+export function localEquipmentToServerSlots(
+  eq: LocalEquipment,
+  data: LoadedGameData | null
+): Array<{ slot: string; itemId: string | null }> {
+  const out: Array<{ slot: string; itemId: string | null }> = [
+    { slot: EQUIP_KIND_TO_SLOT.castle, itemId: serverItemFor(data, 'castle', eq.selectedCastleSkin) },
+    { slot: EQUIP_KIND_TO_SLOT.soldier, itemId: serverItemFor(data, 'unit', eq.selectedSoldierSkin) },
+    { slot: EQUIP_KIND_TO_SLOT.back, itemId: serverItemFor(data, 'cardBack', eq.selectedBackSkin) },
   ];
-  return pairs.filter((p): p is [string, string] => typeof p[1] === 'string' && p[1].length > 0).map(([slot, itemId]) => ({ slot, itemId }));
+  if (eq.selectedIconFrame) out.push({ slot: EQUIP_KIND_TO_SLOT.frame, itemId: serverItemFor(data, 'iconFrame', eq.selectedIconFrame) });
+  return out;
+}
+
+/** サーバーの装備（枠 → 品）を端末の装備にする。サーバーに無い枠・端末の shop.json に無い品は既定 */
+export function serverEquippedToLocal(data: LoadedGameData | null, equipped: CosmeticsBySlot | null | undefined) {
+  const e = equipped ?? {};
+  return {
+    selectedCastleSkin: serverItemFor(data, 'castle', e.castle) ?? DEFAULT_LOCAL_EQUIPMENT.selectedCastleSkin,
+    selectedSoldierSkin: serverItemFor(data, 'unit', e.unit) ?? DEFAULT_LOCAL_EQUIPMENT.selectedSoldierSkin,
+    selectedBackSkin: serverItemFor(data, 'cardBack', e.cardBack) ?? DEFAULT_LOCAL_EQUIPMENT.selectedBackSkin,
+    selectedIconFrame: serverItemFor(data, 'iconFrame', e.iconFrame),
+  };
 }

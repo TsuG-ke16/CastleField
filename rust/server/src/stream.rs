@@ -150,7 +150,7 @@ async fn handle_ws(
     last_seq: u64,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 ) {
-    let (missed, snapshot_msg, mut rx) = {
+    let (missed, snapshot_msg, cosmetics_msg, mut rx) = {
         let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         let oldest_seq = room.ring.front().map(|m| m.seq).unwrap_or(room.seq + 1);
         let missed: Vec<SequencedMsg> = if last_seq > 0 && last_seq + 1 >= oldest_seq {
@@ -163,26 +163,8 @@ async fn handle_ws(
             Vec::new()
         };
         let snap = room.state_msg(&seat_id);
-        // 席の装備（seatCosmetics）は、試合が始まったときに1回だけ流れる。あとからつないだ席（2人目・ランクマッチ）にも
-        // 届くよう、取りこぼしの再送に入っていなければ、リングに残っている最後のものを足す
-        let mut missed = missed;
-        let latest_cosmetics = room
-            .ring
-            .iter()
-            .rev()
-            .find(|m| {
-                m.event
-                    .as_ref()
-                    .and_then(|e| e.get("type"))
-                    .and_then(|t| t.as_str())
-                    == Some("seatCosmetics")
-            })
-            .cloned();
-        // 初めてつなぐとき（last_seq が 0）だけ。つなぎ直しは取りこぼしの再送で足りる（順番も崩さない）
-        if let (0, Some(c)) = (last_seq, latest_cosmetics) {
-            missed.insert(0, c);
-        }
-        (missed, snap, room.tx.subscribe())
+        let cosmetics = room.cosmetics_msg().and_then(|m| filter_msg_for(&m, &seat_id));
+        (missed, snap, cosmetics, room.tx.subscribe())
     };
     // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
     let conn_msg = {
@@ -211,7 +193,9 @@ async fn handle_ws(
             return;
         }
     }
-    for m in [&snapshot_msg, &conn_msg] {
+    // 席の装備（seatCosmetics）は試合の始まりに1回しか流れないので、接続のたびに盤面のあとに最新を送る
+    // （盤面より前は「取りこぼしの再送」で、seq の順番どおりに届く決まりなので混ぜない）
+    for m in [Some(&snapshot_msg), cosmetics_msg.as_ref(), Some(&conn_msg)].into_iter().flatten() {
         let txt = serde_json::to_string(m).unwrap_or_default();
         if socket.send(Message::Text(txt.into())).await.is_err() {
             return;
@@ -243,12 +227,22 @@ async fn handle_ws(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let snap = {
+                        let (snap, cos) = {
                             let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
-                            room.state_msg(&seat_id)
+                            (
+                                room.state_msg(&seat_id),
+                                room.cosmetics_msg().and_then(|m| filter_msg_for(&m, &seat_id)),
+                            )
                         };
-                        let txt = serde_json::to_string(&snap).unwrap_or_default();
-                        if socket.send(Message::Text(txt.into())).await.is_err() {
+                        let mut failed = false;
+                        for m in std::iter::once(&snap).chain(cos.iter()) {
+                            let txt = serde_json::to_string(m).unwrap_or_default();
+                            if socket.send(Message::Text(txt.into())).await.is_err() {
+                                failed = true;
+                                break;
+                            }
+                        }
+                        if failed {
                             break;
                         }
                     }
