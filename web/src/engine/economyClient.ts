@@ -1,6 +1,7 @@
 // v2 のお財布をサーバーで持つときの通信（Rust サーバーの /api/economy/*）。
 // 本人確認はランクマッチと同じゲスト（rankedClient の ensureIdentity）。コインの増減はすべてサーバーが決める。
 import { ensureIdentity } from './rankedClient';
+import type { GachaHistoryEntry, LedgerEntry } from './walletView';
 
 export interface ServerWallet {
   coins: number;
@@ -13,7 +14,29 @@ export interface ServerWallet {
   claimedMissions: string[];
   migrated: boolean;
   matchRewardsLeft: number;
+  /** 出入りの記録（新しい順・30件。サーバーが返したときだけ） */
+  ledger?: LedgerEntry[];
 }
+
+export interface PeriodMission {
+  id: string;
+  name: string;
+  metric: string;
+  target: number;
+  coins: number;
+  progress: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export interface MissionPeriod {
+  key: string;
+  resetsAt: number;
+  missions: PeriodMission[];
+}
+
+export type PeriodMissionsResult = { ok: true; daily: MissionPeriod; weekly: MissionPeriod; season: MissionPeriod } | { ok: false; reason: string };
+
 
 export type WalletResult = ({ ok: true } & ServerWallet & { granted?: number; added?: string[] }) | { ok: false; reason: string };
 
@@ -59,4 +82,10 @@ export const economyApi = {
   ): Promise<{ ok: true; wallet: ServerWallet } | { ok: false; reason: string }> {
     return call(serverUrl, name, '/api/economy/buy', { itemId, usePoints });
   },
+  /** 期間つきのミッション（今日・今週・シーズン。進み具合はサーバーが数える） */
+  missions: (serverUrl: string | undefined, name: string) => call<PeriodMissionsResult>(serverUrl, name, '/api/missions'),
+  claimMission: (serverUrl: string | undefined, name: string, missionId: string) =>
+    call<{ ok: true; missionId: string; granted: number; coins: number } | { ok: false; reason: string }>(serverUrl, name, '/api/missions/claim', { missionId }),
+  gachaHistory: (serverUrl: string | undefined, name: string, limit = 30) =>
+    call<{ ok: true; history: GachaHistoryEntry[] } | { ok: false; reason: string }>(serverUrl, name, '/api/economy/gachaHistory', { limit }),
 };

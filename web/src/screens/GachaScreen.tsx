@@ -9,6 +9,7 @@ import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { displayRates, gachaPool as poolFromShop, parseGachaRules } from '../engine/gachaRules';
+import { ServerGachaHistory } from './menu/ServerGachaHistory';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
@@ -400,6 +401,8 @@ export function GachaScreen() {
                     すでに持っているスキンが出たときはポイントに変わります。
                   </div>
                 </div>
+              ) : walletMode === 'server' ? (
+                <ServerGachaHistory />
               ) : (
                 <div style={{ maxHeight: 240, overflowY: 'auto', fontSize: 13, fontWeight: 700 }}>
                   {gachaHistory.length === 0 ? 'まだ履歴がありません' : gachaHistory.map((h, i) => (
