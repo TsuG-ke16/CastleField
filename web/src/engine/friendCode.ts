@@ -9,9 +9,9 @@ export const FRIEND_LIMITS = {
   inviteTtlMs: 2 * 60_000,
 } as const;
 
-/** フレンドコードの入力を、サーバーの形（大文字・英数字だけ）にそろえる */
+/** フレンドコードの入力を、サーバーの形（大文字・英数字だけ）にそろえる（全角英数字も自動正規化） */
 export function normalizeFriendCode(input: string): string {
-  return input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return input.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 /** 10文字のコードを「ABCDE-FGH23」の形で見せる */
