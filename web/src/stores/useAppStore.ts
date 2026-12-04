@@ -7,6 +7,18 @@ import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
 import { transferApi } from '../engine/rankedClient';
+import {
+  DECK_PUSH_DELAY_MS,
+  classifyPutResult,
+  decideAfterGet,
+  fromCloudDecks,
+  parseCloudDeckSet,
+  planDeckSync,
+  toCloudDecks,
+  type CloudDeckSet,
+  type DeckSyncMeta,
+} from '../engine/deckSync';
+import { backupLocalDecks, deckApi, markDeckSyncDirty, readDeckSyncMeta, writeDeckSyncMeta } from '../engine/deckSyncClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
 export type WalletMode = 'local' | 'server';
@@ -94,6 +106,14 @@ export interface CustomDeckSlot {
   name: string;
   cards: Record<string, number>;
 }
+
+/** マイデッキとクラウドの同期のようす（お財布をサーバーに保存しているときだけ動く。デッキ画面に小さく出す） */
+export interface DeckSyncStatus {
+  status: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+  message: string | null;
+}
+
+export const DECK_CONFLICT_MESSAGE = 'ほかの端末で変わっていたので、サーバーのデッキを読み込みました（この端末の内容は控えに残しました）';
 
 export interface MatchHistoryEntry {
   id: string;
@@ -237,6 +257,9 @@ interface AppStoreState {
   walletMode: WalletMode;
   /** お財布の操作の結果の知らせ（失敗の理由・上限など）。画面が出して消す */
   walletMessage: string | null;
+  deckSync: DeckSyncStatus;
+  /** マイデッキをクラウドと合わせる。start＝起動・切りかえ（読む／初めてなら取り込む）、push＝変えたので送る */
+  syncDecks: (trigger?: 'start' | 'push') => Promise<void>;
   rankedTicket: RankedTicket | null;
   /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
   casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState } | null;
@@ -315,6 +338,13 @@ interface AppStoreState {
 }
 
 const initial = loadSaved();
+
+// クラウドのデッキの同期（ストアの外に持つ、その場かぎりの状態）
+let deckPushTimer: ReturnType<typeof setTimeout> | null = null;
+/** 端末でデッキを変えた回数。通信中に変わったら、その結果で端末を上書きしない */
+let deckEditSeq = 0;
+let deckSyncRunning = false;
+let deckSyncQueued: 'start' | 'push' | null = null;
 if (initial.muted) {
   soundManager.setMuted(true);
 }
@@ -326,6 +356,109 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   const savePatch = (patch: Partial<AppStoreState>) => {
     set(patch);
     persistState(get());
+  };
+
+  /** マイデッキを変えた：端末に保存し、サーバー保存なら 600ms まとめて送る（端末保存なら送らず、しるしだけ残す） */
+  const saveDecks = (patch: Partial<AppStoreState>) => {
+    savePatch(patch);
+    deckEditSeq += 1;
+    markDeckSyncDirty();
+    if (get().walletMode !== 'server') return;
+    if (deckPushTimer) clearTimeout(deckPushTimer);
+    deckPushTimer = setTimeout(() => {
+      deckPushTimer = null;
+      void get().syncDecks('push');
+    }, DECK_PUSH_DELAY_MS);
+    set({ deckSync: { status: 'saving', message: null } });
+  };
+
+  /** サーバーのデッキを端末に入れる（送るしるしは付けない） */
+  const applyCloudDecks = (cloud: CloudDeckSet) => {
+    const l = fromCloudDecks(cloud);
+    savePatch({ customDecks: l.slots, activeCustomSlot: l.active, customDeck: { ...(l.slots[l.active]?.cards || {}) } });
+  };
+
+  const deckFail = (reason: string) =>
+    set({ deckSync: { status: 'error', message: `保存できませんでした：${reason}` } });
+  const deckSaved = (message: string | null = null) => set({ deckSync: { status: 'saved', message } });
+  const reasonOf = (json: unknown) => {
+    const r = (json as { reason?: unknown } | null)?.reason;
+    return typeof r === 'string' && r ? r : 'サーバーの返事が読めませんでした';
+  };
+
+  /** 端末のデッキを取り込んでから、サーバーの内容を端末に入れる（上書きする前に控えをとる） */
+  const deckImport = async (userId: string, seq: number) => {
+    const { onlineServerUrl, playerName, customDecks, activeCustomSlot } = get();
+    backupLocalDecks(customDecks, activeCustomSlot, userId);
+    const c = toCloudDecks(customDecks, activeCustomSlot);
+    const r = await deckApi.import(onlineServerUrl, playerName, c.active, c.slots);
+    const cloud = parseCloudDeckSet(r.json);
+    if (!cloud) return deckFail(reasonOf(r.json));
+    // 通信中に変えていたら、上書きしない（すぐあとの送信で、取り込みからやり直す。何度送っても同じ）
+    if (deckEditSeq !== seq) return;
+    applyCloudDecks(cloud);
+    writeDeckSyncMeta({ userId, revision: cloud.revision, dirty: false });
+    const skipped = (r.json as { skipped?: unknown }).skipped;
+    deckSaved(
+      typeof skipped === 'number' && skipped > 0
+        ? `クラウドに保存済み（空き枠がなく入らなかったデッキ${skipped}個は、この端末の控えに残しました）`
+        : null
+    );
+  };
+
+  /** ほかの端末で変わっていた：端末の内容を控えにとって、サーバーの内容を入れる */
+  const deckTakeCloud = (userId: string, cloud: CloudDeckSet) => {
+    backupLocalDecks(get().customDecks, get().activeCustomSlot, userId);
+    applyCloudDecks(cloud);
+    writeDeckSyncMeta({ userId, revision: cloud.revision, dirty: false });
+    set({ deckSync: { status: 'conflict', message: DECK_CONFLICT_MESSAGE } });
+  };
+
+  const deckPut = async (userId: string, meta: DeckSyncMeta, seq: number) => {
+    const { onlineServerUrl, playerName, customDecks, activeCustomSlot } = get();
+    const c = toCloudDecks(customDecks, activeCustomSlot);
+    const r = await deckApi.put(onlineServerUrl, playerName, c.active, c.slots, meta.revision);
+    const out = classifyPutResult(r.status, r.json);
+    if (out.kind === 'rejected') return deckFail(out.reason); // 端末の内容はそのまま（未送信のしるしも残す）
+    if (out.kind === 'conflict') {
+      const g = await deckApi.get(onlineServerUrl, playerName);
+      const cloud = parseCloudDeckSet(g.json);
+      if (!cloud) return deckFail(reasonOf(g.json));
+      return deckTakeCloud(userId, cloud);
+    }
+    // 送っている間にまた変えていたら、未送信のしるしは残す（待っている送信がもう一度送る）
+    const edited = deckEditSeq !== seq;
+    writeDeckSyncMeta({ userId, revision: out.set.revision, dirty: edited });
+    if (!edited) deckSaved();
+  };
+
+  const runDeckSync = async (trigger: 'start' | 'push') => {
+    const { onlineServerUrl, playerName } = get();
+    const seq = deckEditSeq;
+    const userId = await deckApi.whoami(onlineServerUrl, playerName);
+    const meta = readDeckSyncMeta();
+    const plan = planDeckSync(meta, userId, trigger);
+    if (plan === 'import' || !meta) return deckImport(userId, seq);
+    if (plan === 'put') return deckPut(userId, meta, seq);
+    const r = await deckApi.get(onlineServerUrl, playerName);
+    const cloud = parseCloudDeckSet(r.json);
+    if (!cloud) return deckFail(reasonOf(r.json));
+    if (deckEditSeq !== seq) return; // 読んでいる間に変えた：待っている送信にまかせる
+    const now = readDeckSyncMeta() ?? meta;
+    switch (decideAfterGet(now, cloud.revision)) {
+      case 'none':
+        return deckSaved();
+      case 'apply':
+        applyCloudDecks(cloud);
+        writeDeckSyncMeta({ userId, revision: cloud.revision, dirty: false });
+        return deckSaved();
+      case 'conflict':
+        return deckTakeCloud(userId, cloud);
+      case 'push':
+        return deckPut(userId, now, seq);
+      case 'reimport':
+        return deckImport(userId, seq);
+    }
   };
 
   return {
@@ -384,6 +517,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     inBattle: false,
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
+    deckSync: { status: 'idle', message: null },
     rankedTicket: null,
     casualResume: null,
     rankedSummary: null,
@@ -489,7 +623,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       soundManager.play('tap');
       const idx = get().activeCustomSlot;
       const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: { ...src } } : s));
-      savePatch({ customDecks: nextSlots, customDeck: { ...src }, selectedDeckId: 'custom' });
+      saveDecks({ customDecks: nextSlots, customDeck: { ...src }, selectedDeckId: 'custom' });
     },
     updateCustomDeckCard: (cardKey, delta) => {
       const next = { ...get().customDeck };
@@ -500,7 +634,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       soundManager.play('tap');
       const idx = get().activeCustomSlot;
       const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: next } : s));
-      savePatch({ customDecks: nextSlots, customDeck: next, selectedDeckId: 'custom' });
+      saveDecks({ customDecks: nextSlots, customDeck: next, selectedDeckId: 'custom' });
     },
     resetCustomDeck: () => {
       const decks = get().data?.decks || {};
@@ -509,14 +643,15 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const base = decks[slotPresets[idx]]?.cards || decks['costBalance']?.cards || Object.values(decks)[0]?.cards || {};
       soundManager.play('tap');
       const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: { ...base } } : s));
-      savePatch({ customDecks: nextSlots, customDeck: { ...base }, selectedDeckId: 'custom' });
+      saveDecks({ customDecks: nextSlots, customDeck: { ...base }, selectedDeckId: 'custom' });
     },
     selectCustomSlot: (slot) => {
       const idx = Math.max(0, Math.min(3, slot));
       const slots = get().customDecks;
       const picked = slots[idx]?.cards || {};
       soundManager.play('tap');
-      savePatch({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
+      if (idx === get().activeCustomSlot) savePatch({ customDeck: { ...picked }, selectedDeckId: 'custom' });
+      else saveDecks({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
     },
     renameCustomDeck: (slot, name) => {
       const idx = Math.max(0, Math.min(3, slot));
@@ -524,7 +659,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const nextSlots = get().customDecks.map((s, i) =>
         i === idx ? { ...s, name: cleaned || `デッキ${idx + 1}` } : s
       );
-      savePatch({ customDecks: nextSlots });
+      saveDecks({ customDecks: nextSlots });
     },
     importCustomDeck: (cards, name) => {
       soundManager.play('tap');
@@ -534,7 +669,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const nextSlots = get().customDecks.map((s, i) =>
         i === idx ? { name: cleanedName || s.name || `デッキ${idx + 1}`, cards: nextCards } : s
       );
-      savePatch({ customDecks: nextSlots, customDeck: nextCards, selectedDeckId: 'custom' });
+      saveDecks({ customDecks: nextSlots, customDeck: nextCards, selectedDeckId: 'custom' });
     },
     setQuality: (quality) => {
       soundManager.play('tap');
@@ -763,6 +898,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!w.ok) return { ok: false, reason: w.reason };
         get().applyWallet(w);
         savePatch({ walletMode: 'server' });
+        void get().syncDecks('start');
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
@@ -776,6 +912,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!r.ok) return { ok: false, reason: r.reason || '引き継げませんでした' };
         savePatch({ walletMode: 'server', rankedSummary: null, ...(r.name ? { playerName: r.name } : {}) });
         await get().refreshWallet();
+        void get().syncDecks('start');
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
@@ -784,7 +921,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
-      savePatch({ walletMode: 'local' });
+      if (deckPushTimer) clearTimeout(deckPushTimer);
+      deckPushTimer = null;
+      savePatch({ walletMode: 'local', deckSync: { status: 'idle', message: null } });
     },
 
     refreshWallet: async () => {
@@ -847,5 +986,27 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     setWalletMessage: (walletMessage) => set({ walletMessage }),
+
+    syncDecks: async (trigger = 'start') => {
+      if (get().walletMode !== 'server') return; // 端末保存のときは通信しない
+      if (deckSyncRunning) {
+        // 動いている同期が終わったら、もう一度（start は push も含む：未送信があれば送る）
+        deckSyncQueued = deckSyncQueued === 'start' || trigger === 'start' ? 'start' : 'push';
+        return;
+      }
+      deckSyncRunning = true;
+      set({ deckSync: { status: 'saving', message: null } });
+      try {
+        await runDeckSync(trigger);
+      } catch (e) {
+        // つながらない：端末で続ける。次に変えたとき・次の起動でまた送る
+        deckFail(e instanceof Error ? `${e.message}（この端末には残っています）` : String(e));
+      } finally {
+        deckSyncRunning = false;
+        const q = deckSyncQueued;
+        deckSyncQueued = null;
+        if (q && !deckPushTimer) void get().syncDecks(q);
+      }
+    },
   };
 });

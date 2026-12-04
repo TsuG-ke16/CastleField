@@ -73,6 +73,7 @@ export function App() {
     data,
     onlineServerUrl,
     refreshWallet,
+    syncDecks,
     walletMessage,
     setWalletMessage,
     setPlayMode,
@@ -110,10 +111,12 @@ export function App() {
     init();
   }, [init]);
 
-  // お財布をサーバーで持っているなら、起動したときに読み直す
+  // お財布をサーバーで持っているなら、起動したときに読み直す（マイデッキもクラウドと合わせる。端末保存なら何もしない）
   useEffect(() => {
-    if (!loading) void refreshWallet();
-  }, [loading, refreshWallet]);
+    if (loading) return;
+    void refreshWallet();
+    void syncDecks('start');
+  }, [loading, refreshWallet, syncDecks]);
 
   // お財布の知らせ（失敗の理由・上限）は少し出して消す
   useEffect(() => {

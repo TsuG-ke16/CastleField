@@ -121,7 +121,7 @@
 - 仕様の URL は `GET /api/decks`・`PUT /api/decks`（クッキーのログイン向け）。Rust 版はほかの API と同じく POST で本文に userId・secret を送るので、`/api/decks/get`・`/api/decks/put` にした
 - アカウントの書き出しに入り（`decks: { モード: … }`）、削除で消える
 - ランクマッチ：それぞれのクラウドの使用中のデッキ（王国）が**コスト制の決まりに合えば**それを使い、合わなければ見本のデッキ（p1＝バランス・p2＝突撃。前からの動き）。決まりは JS の `checkCostDeck` と同じ（`decks::check_cost_deck`。data の JSON をそのまま読む。単体テストで JS と同じ文になることを確かめた。いくつも問題があるとき、最初に出る文はカードの並びで JS と違うことがある）
-- 画面（端末のデッキと合わせる・600ms まとめて送る・409 のとき端末の内容をとっておく）は UI 担当
+- 画面：お財布を「サーバーに保存する」にしているときだけ、マイデッキ（4枠）を王国のデッキとして合わせる（`web/src/engine/deckSync.ts`＝判断と形の変換、`deckSyncClient.ts`＝通信、`stores/useAppStore.ts` の `syncDecks`）。初めてのアカウントは `import`、起動時は `get`（サーバーが新しく、端末にも未送信の変更があれば競合）、変えたら 600ms まとめて `put`。競合のときは端末の内容を控えにとってサーバーの内容を読み込む。同期の記録は localStorage の `castlefield_v2_deck_sync`（`{ userId, revision, dirty }`）、控えは `castlefield_v2_deck_backup_<13桁の時刻>`（`{ at, userId, active, slots }`。最新3つ。戻す画面はまだない）。テスト：`web/tests/deck_sync.test.mjs`
 - テスト：`friends_tests.rs` の `cloud_decks_save_conflict_and_import`
 
 ## まだやっていないこと

@@ -59,7 +59,17 @@ export function DeckScreen() {
     resetCustomDeck,
     importCustomDeck,
     setTab,
+    walletMode,
+    deckSync,
   } = useAppStore();
+
+  // お財布をサーバーに保存しているときだけ、マイデッキのクラウド保存のようすを出す
+  const syncText =
+    walletMode !== 'server' || deckSync.status === 'idle'
+      ? null
+      : deckSync.status === 'saving'
+        ? 'クラウドに保存中…'
+        : deckSync.message ?? (deckSync.status === 'saved' ? 'クラウドに保存済み' : null);
 
   const [subMode, setSubMode] = useState<'deck' | 'catalog'>('deck');
   const [kindFilter, setKindFilter] = useState('all');
@@ -226,6 +236,17 @@ export function DeckScreen() {
               </GameButton>
             ))}
           </div>
+
+          {syncText && (
+            <div
+              className={styles.syncNote}
+              data-state={deckSync.status}
+              role="status"
+              aria-live="polite"
+            >
+              {syncText}
+            </div>
+          )}
 
           {isCustom && (
             <div className={styles.slotStrip} aria-label="マイデッキ枠">

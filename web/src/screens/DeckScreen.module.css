@@ -114,6 +114,30 @@
   gap: 5px;
 }
 
+/* マイデッキのクラウド保存のようす（サーバー保存のときだけ） */
+.syncNote {
+  flex-shrink: 0;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--cf-radius-sm);
+  background: rgba(255, 248, 228, 0.9);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--cf-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.syncNote[data-state='error'] {
+  color: var(--cf-ruby-lo);
+}
+
+.syncNote[data-state='conflict'] {
+  color: var(--cf-wood-lo);
+  background: rgba(255, 227, 122, 0.92);
+}
+
 .renameInput {
   width: 100%;
   padding: 5px 8px;
