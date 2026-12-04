@@ -8,19 +8,11 @@ import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
-import { displayRates, gachaPool as poolFromShop, parseGachaRules } from '../engine/gachaRules';
+import { displayRates, gachaPool as poolFromShop, parseGachaRules, RARITY_LABEL } from '../engine/gachaRules';
 import { ServerGachaHistory } from './menu/ServerGachaHistory';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
-
-const RARITY_LABEL: Record<string, string> = {
-  common: 'コモン',
-  uncommon: 'アンコモン',
-  rare: 'レア',
-  epic: 'エピック',
-  legendary: 'レジェンド',
-};
 
 const SHOWCASE_FILTERS: Array<{ id: 'all' | 'legendary' | 'epic' | 'rare' | 'uncommon'; label: string }> = [
   { id: 'all', label: 'すべて' },

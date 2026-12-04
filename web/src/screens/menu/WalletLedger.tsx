@@ -1,5 +1,5 @@
 // メニューの「お財布」節：サーバー保存のときの「出入りの記録」（開閉）。
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import { economyApi } from '../../engine/economyClient';
 import { currencyLabel, formatDateTime, formatDelta, ledgerReasonLabel, recentLedger, type LedgerEntry } from '../../engine/walletView';
@@ -13,23 +13,35 @@ export function WalletLedger() {
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<LedgerEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const toggle = async () => {
     if (open) {
       setOpen(false);
       return;
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setOpen(true);
     setBusy(true);
     setError(null);
     try {
       const w = await economyApi.wallet(onlineServerUrl, playerName);
+      if (!alive.current) return;
       if (w.ok) setRows(recentLedger(w.ledger, 30));
       else setError(w.reason);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (alive.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
     }
   };
 

@@ -35,6 +35,12 @@ export interface MissionPeriod {
   missions: PeriodMission[];
 }
 
+export interface PeriodMissionsView {
+  daily: MissionPeriod;
+  weekly: MissionPeriod;
+  season: MissionPeriod;
+}
+
 export type PeriodMissionsResult = { ok: true; daily: MissionPeriod; weekly: MissionPeriod; season: MissionPeriod } | { ok: false; reason: string };
 
 
@@ -46,11 +52,16 @@ function base(serverUrl?: string): string {
 
 async function call<T>(serverUrl: string | undefined, name: string, path: string, body: Record<string, unknown> = {}): Promise<T> {
   const id = await ensureIdentity(serverUrl, name);
-  const res = await fetch(`${base(serverUrl)}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ userId: id.userId, secret: id.secret, ...body }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base(serverUrl)}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userId: id.userId, secret: id.secret, ...body }),
+    });
+  } catch {
+    throw new Error('サーバーにつながりません');
+  }
   try {
     return (await res.json()) as T;
   } catch {
@@ -85,7 +96,7 @@ export const economyApi = {
   /** 期間つきのミッション（今日・今週・シーズン。進み具合はサーバーが数える） */
   missions: (serverUrl: string | undefined, name: string) => call<PeriodMissionsResult>(serverUrl, name, '/api/missions'),
   claimMission: (serverUrl: string | undefined, name: string, missionId: string) =>
-    call<{ ok: true; missionId: string; granted: number; coins: number } | { ok: false; reason: string }>(serverUrl, name, '/api/missions/claim', { missionId }),
+    call<({ ok: true; missionId: string; granted: number; coins: number } & PeriodMissionsView) | { ok: false; reason: string }>(serverUrl, name, '/api/missions/claim', { missionId }),
   gachaHistory: (serverUrl: string | undefined, name: string, limit = 30) =>
     call<{ ok: true; history: GachaHistoryEntry[] } | { ok: false; reason: string }>(serverUrl, name, '/api/economy/gachaHistory', { limit }),
 };

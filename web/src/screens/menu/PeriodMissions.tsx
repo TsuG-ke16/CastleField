@@ -1,43 +1,38 @@
 // メニューの「ランキング・実績ミッション」にサーバー保存のときだけ足す、今日・今週・シーズンのミッション。
 // 進み具合はサーバーが数える（合言葉対戦とランクマッチだけ）。docs/v2-redesign/08-server-wallet.md「期間つきのミッション」
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { soundManager } from '../../audio/soundManager';
 import { useAppStore } from '../../stores/useAppStore';
-import { economyApi, type MissionPeriod, type PeriodMissionsResult } from '../../engine/economyClient';
-import { countClaimable, formatRemaining, progressPercent } from '../../engine/walletView';
+import { economyApi, type MissionPeriod } from '../../engine/economyClient';
+import { earliestReset, formatRemaining, progressPercent } from '../../engine/walletView';
 import { GameButton } from '../../components/ui/GameButton';
 import { PaintedIcon } from '../../components/ui/PaintedIcon';
 import { ParchmentSheet } from '../../components/ui/Surfaces';
 import styles from './PeriodMissions.module.css';
 
-type Loaded = Extract<PeriodMissionsResult, { ok: true }>;
-
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** メニューの行のバッジ用：受け取れる期間ミッションの数（サーバー保存のときに1回だけ読む。読めなければ 0） */
-export function usePeriodClaimableCount(): number {
+/**
+ * メニューを開いたときに、期間ミッションを store に読む（サーバー保存のときだけ）。
+ * いちばん早い切り替わりの時刻にも読み直す（バッジが古いままにならないように）。
+ */
+export function usePeriodMissionsOnOpen(): void {
   const walletMode = useAppStore((s) => s.walletMode);
-  const onlineServerUrl = useAppStore((s) => s.onlineServerUrl);
-  const playerName = useAppStore((s) => s.playerName);
-  const [count, setCount] = useState(0);
+  const loadPeriodMissions = useAppStore((s) => s.loadPeriodMissions);
+  const periodMissions = useAppStore((s) => s.periodMissions);
   useEffect(() => {
-    if (walletMode !== 'server') {
-      setCount(0);
-      return;
-    }
-    let alive = true;
-    economyApi
-      .missions(onlineServerUrl, playerName)
-      .then((r) => {
-        if (alive && r.ok) setCount(countClaimable([r.daily, r.weekly, r.season]));
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [walletMode, onlineServerUrl, playerName]);
-  return count;
+    if (walletMode === 'server') void loadPeriodMissions();
+  }, [walletMode, loadPeriodMissions]);
+  const next = periodMissions ? earliestReset([periodMissions.daily, periodMissions.weekly, periodMissions.season]) : null;
+  useEffect(() => {
+    if (walletMode !== 'server' || next === null) return;
+    // setTimeout の上限（約24.8日）を超える分は、上限で切って読み直す
+    const wait = Math.min(Math.max(next - Date.now(), 0) + 1500, 2_000_000_000);
+    const t = window.setTimeout(() => void loadPeriodMissions(), wait);
+    return () => window.clearTimeout(t);
+  }, [walletMode, next, loadPeriodMissions]);
 }
 
 const PERIODS: Array<{ key: 'daily' | 'weekly' | 'season'; title: string }> = [
@@ -49,49 +44,52 @@ const PERIODS: Array<{ key: 'daily' | 'weekly' | 'season'; title: string }> = [
 export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => void }) {
   const onlineServerUrl = useAppStore((s) => s.onlineServerUrl);
   const playerName = useAppStore((s) => s.playerName);
+  const data = useAppStore((s) => s.periodMissions);
+  const loadPeriodMissions = useAppStore((s) => s.loadPeriodMissions);
+  const setPeriodMissions = useAppStore((s) => s.setPeriodMissions);
+  const setServerCoins = useAppStore((s) => s.setServerCoins);
   const refreshWallet = useAppStore((s) => s.refreshWallet);
-  const [data, setData] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(async () => {
-    try {
-      const r = await economyApi.missions(onlineServerUrl, playerName);
-      if (r.ok) {
-        setData(r);
-        setError(null);
-        setNow(Date.now());
-      } else setError(r.reason);
-    } catch (e) {
-      setError(errText(e));
-    }
-  }, [onlineServerUrl, playerName]);
-
+  // 残り時間は1分ごとに進める
   useEffect(() => {
-    void load();
-  }, [load]);
+    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const reload = async () => {
+    setMessage(null);
+    const r = await loadPeriodMissions();
+    if (!r.ok && r.reason) setMessage(r.reason);
+  };
 
   const claim = async (id: string, name: string) => {
-    if (busyId) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyId(id);
     setMessage(null);
     try {
       const r = await economyApi.claimMission(onlineServerUrl, playerName, id);
       if (r.ok) {
-        const text = `「${name}」の報酬 +${r.granted.toLocaleString()} コインを受け取りました！`;
-        setMessage(text);
-        onClaimed?.(text);
-        await refreshWallet();
+        // 返事の中身（コインと新しい一覧）をそのまま使う。読み直しは失敗しても困らない補助
+        setPeriodMissions({ daily: r.daily, weekly: r.weekly, season: r.season });
+        setServerCoins(r.coins);
+        soundManager.play('coin');
+        onClaimed?.(`「${name}」の報酬 +${r.granted.toLocaleString()} コインを受け取りました！`);
+        void refreshWallet();
       } else {
         setMessage(r.reason);
+        void loadPeriodMissions();
       }
-      await load();
     } catch (e) {
       setMessage(errText(e));
     } finally {
+      busyRef.current = false;
       setBusyId(null);
+      setNow(Date.now());
     }
   };
 
@@ -105,10 +103,18 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
           {message}
         </div>
       )}
-      {error && !data && <div className={styles.msg}>{error}</div>}
+      {!data && (
+        <ParchmentSheet style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className={styles.note}>{message ? 'うまく読めませんでした' : '読んでいます…'}</div>
+          <GameButton size="sm" variant="normal-stone" onClick={() => void reload()}>
+            読み直す
+          </GameButton>
+        </ParchmentSheet>
+      )}
       {PERIODS.map(({ key, title }) => {
         const p: MissionPeriod | undefined = data?.[key];
         if (!p) return null;
+        const expired = now >= p.resetsAt;
         return (
           <div key={key} className={styles.group}>
             <div className={styles.groupHead}>
@@ -117,7 +123,7 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
             </div>
             {p.missions.map((m) => {
               const done = m.completed;
-              const claimable = done && !m.claimed;
+              const claimable = done && !m.claimed && !expired;
               return (
                 <ParchmentSheet
                   key={m.id}
@@ -144,7 +150,7 @@ export function PeriodMissions({ onClaimed }: { onClaimed?: (text: string) => vo
                       disabled={!claimable || busyId !== null}
                       onClick={() => void claim(m.id, m.name)}
                     >
-                      {m.claimed ? '受取済み' : done ? '報酬を受け取る' : '未達成'}
+                      {m.claimed ? '受取済み' : expired ? '期限切れ' : done ? '報酬を受け取る' : '未達成'}
                     </GameButton>
                   </div>
                 </ParchmentSheet>

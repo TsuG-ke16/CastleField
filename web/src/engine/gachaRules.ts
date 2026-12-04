@@ -3,6 +3,13 @@
 // ほかのファイルを import しない（node --test から直接読むため）。
 
 export const RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic', 'legendary'] as const;
+export const RARITY_LABEL: Record<string, string> = {
+  common: 'コモン',
+  uncommon: 'アンコモン',
+  rare: 'レア',
+  epic: 'エピック',
+  legendary: 'レジェンド',
+};
 export type GachaRarity = (typeof RARITY_ORDER)[number];
 
 export interface GachaRules {

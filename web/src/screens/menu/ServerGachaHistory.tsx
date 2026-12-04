@@ -2,10 +2,10 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import { economyApi } from '../../engine/economyClient';
+import { RARITY_LABEL } from '../../engine/gachaRules';
 import { formatDateTime, groupGachaHistory, type GachaHistoryGroup } from '../../engine/walletView';
 import styles from './PeriodMissions.module.css';
 
-const RARITY_LABEL: Record<string, string> = { common: 'コモン', uncommon: 'アンコモン', rare: 'レア', epic: 'エピック', legendary: 'レジェンド' };
 
 export function ServerGachaHistory() {
   const onlineServerUrl = useAppStore((s) => s.onlineServerUrl);

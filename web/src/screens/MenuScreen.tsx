@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { countClaimableMissions, useAppStore } from '../stores/useAppStore';
+import { countAllClaimable, useAppStore } from '../stores/useAppStore';
 import { runRustWasmBenchmark, type RustBenchmarkResult } from '../engine/wasmAdapter';
 import { getShopItemMap, getSkinFilter, getSkinPreviewImage } from '../engine/skinUtils';
 import { GameButton } from '../components/ui/GameButton';
@@ -9,7 +9,7 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
 import { FriendsPanel } from './FriendsPanel';
-import { PeriodMissions, usePeriodClaimableCount } from './menu/PeriodMissions';
+import { PeriodMissions, usePeriodMissionsOnOpen } from './menu/PeriodMissions';
 import { WalletLedger } from './menu/WalletLedger';
 import { CardGuideScreen } from './CardGuideScreen';
 import { Card3DModal } from '../scene3d/Card3DModal';
@@ -87,8 +87,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [benchError, setBenchError] = useState<string | null>(null);
 
   const shopMap = getShopItemMap(data);
-  const periodClaimable = usePeriodClaimableCount();
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions) + periodClaimable;
+  usePeriodMissionsOnOpen();
+  const claimableMissions = useAppStore(countAllClaimable);
 
   const skinDisplayName = (sid: string): string => {
     if (sid === 'castle-blue' || sid === 'castle_default') return '標準の城';

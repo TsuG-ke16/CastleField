@@ -5,7 +5,8 @@ import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } 
 import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
-import { economyApi, type ServerWallet } from '../engine/economyClient';
+import { economyApi, type PeriodMissionsView, type ServerWallet } from '../engine/economyClient';
+import { countClaimable } from '../engine/walletView';
 import { transferApi } from '../engine/rankedClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
@@ -64,6 +65,13 @@ export function computePlayerProgression(stats: PlayerStats): {
     currentLevelXp: xp % 100,
     nextLevelXp: 100,
   };
+}
+
+/** メニュー・ナビ・ホームのバッジ用：1回きり＋期間つき（サーバー保存のときだけ）の受取可の数 */
+export function countAllClaimable(s: Pick<AppStoreState, 'data' | 'stats' | 'ownedSkins' | 'unlockedSkills' | 'claimedMissions' | 'walletMode' | 'periodMissions'>): number {
+  const once = countClaimableMissions(s.data, s.stats, s.ownedSkins, s.unlockedSkills, s.claimedMissions);
+  const pm = s.walletMode === 'server' ? s.periodMissions : null;
+  return once + (pm ? countClaimable([pm.daily, pm.weekly, pm.season]) : 0);
 }
 
 export function countClaimableMissions(
@@ -307,6 +315,12 @@ interface AppStoreState {
   /** 引き継ぎコードで、この端末を別の端末のゲストにする（お財布はサーバーに切りかえる） */
   redeemTransferCode: (code: string) => Promise<{ ok: boolean; reason?: string }>;
   refreshWallet: () => Promise<void>;
+  /** 期間つきのミッション（サーバー保存のときだけ。メモリだけで、端末には残さない） */
+  periodMissions: PeriodMissionsView | null;
+  loadPeriodMissions: () => Promise<{ ok: boolean; reason?: string }>;
+  setPeriodMissions: (v: PeriodMissionsView | null) => void;
+  /** サーバーが返したコインの値をそのまま写す */
+  setServerCoins: (coins: number) => void;
   /** ガチャ（お財布の場所に合わせて、端末かサーバーで引く） */
   rollGacha: (count: 1 | 10) => Promise<GachaRecord[] | null>;
   /** 試合の報酬（ranked はサーバーが決着で渡すので、ここでは読み直すだけ） */
@@ -384,6 +398,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     inBattle: false,
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
+    periodMissions: null,
     rankedTicket: null,
     casualResume: null,
     rankedSummary: null,
@@ -785,6 +800,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
       savePatch({ walletMode: 'local' });
+      set({ periodMissions: null });
     },
 
     refreshWallet: async () => {
@@ -796,7 +812,25 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       } catch {
         // つながらないときは、写しのまま
       }
+      void get().loadPeriodMissions();
     },
+
+    loadPeriodMissions: async () => {
+      if (get().walletMode !== 'server') return { ok: false };
+      const { onlineServerUrl, playerName } = get();
+      try {
+        const r = await economyApi.missions(onlineServerUrl, playerName);
+        if (!r.ok) return { ok: false, reason: r.reason };
+        if (get().walletMode === 'server') set({ periodMissions: { daily: r.daily, weekly: r.weekly, season: r.season } });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+      }
+    },
+
+    setPeriodMissions: (periodMissions) => set({ periodMissions }),
+
+    setServerCoins: (coins) => savePatch({ coins }),
 
     rollGacha: async (count) => {
       if (get().walletMode !== 'server') return get().spendCoinsAndRollGacha(count);
