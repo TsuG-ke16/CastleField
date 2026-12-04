@@ -5,7 +5,8 @@ import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } 
 import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
-import { economyApi, type PeriodMissionsView, type ServerWallet } from '../engine/economyClient';
+import { economyApi, progressApi, type PeriodMissionsView, type ServerProgress, type ServerWallet } from '../engine/economyClient';
+import { DEFAULT_PROGRESSION, deviceXp, viewFromXp, type ProgressionView } from '../engine/progression';
 import { countClaimable } from '../engine/walletView';
 import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots, serverEquippedToLocal, serverItemFor } from '../engine/seatCosmetics';
 import { clearIdentity, transferApi } from '../engine/rankedClient';
@@ -41,31 +42,16 @@ export interface PlayerStats {
   cardsPlayed: number;
 }
 
-export function computePlayerProgression(stats: PlayerStats): {
-  xp: number;
-  level: number;
-  title: string;
-  currentLevelXp: number;
-  nextLevelXp: number;
-} {
-  const xp = stats.wins * 60 + stats.matchesPlayed * 25 + stats.cardsPlayed * 2 + stats.gachaRolls * 5;
-  const level = Math.min(20, 1 + Math.floor(xp / 100));
-  const titles = [
-    '見習い兵',
-    '王国の騎士',
-    '近衛隊長',
-    '城塞将軍',
-    '王国英雄',
-    '伝説の覇者',
-  ];
-  const titleIdx = Math.min(titles.length - 1, Math.floor((level - 1) / 3));
-  return {
-    xp,
-    level,
-    title: titles[titleIdx],
-    currentLevelXp: xp % 100,
-    nextLevelXp: 100,
-  };
+/**
+ * 画面に出すプレイヤーレベル。サーバー保存の人はサーバーの値（/api/progress）、
+ * 端末保存の人（またはサーバーの値がまだ無いとき）は端末の戦績から同じ式（data/progression.json）で計算する
+ */
+export function resolveProgression(s: Pick<AppStoreState, 'data' | 'stats' | 'walletMode' | 'serverProgress'>): ProgressionView {
+  if (s.walletMode === 'server' && s.serverProgress) {
+    const p = s.serverProgress;
+    return { level: p.level, title: p.title, xp: p.xp, currentLevelXp: p.xpIntoLevel, nextLevelXp: p.xpForNext, maxed: p.maxed };
+  }
+  return viewFromXp(s.data?.progression ?? DEFAULT_PROGRESSION, deviceXp(s.data?.progression ?? DEFAULT_PROGRESSION, s.stats));
 }
 
 /** メニュー・ナビ・ホームのバッジ用：1回きり＋期間つき（サーバー保存のときだけ）の受取可の数 */
@@ -244,6 +230,8 @@ interface AppStoreState {
   claimedMissions: string[];
   inBattle: boolean;
   walletMode: WalletMode;
+  /** サーバー保存のとき：サーバーのレベル・経験値・称号・受け取れるレベル報酬（メモリだけ。端末には残さない） */
+  serverProgress: ServerProgress | null;
   /** お財布の操作の結果の知らせ（失敗の理由・上限など）。画面が出して消す */
   walletMessage: string | null;
   rankedTicket: RankedTicket | null;
@@ -322,6 +310,10 @@ interface AppStoreState {
   /** 引き継ぎコードで、この端末を別の端末のゲストにする（お財布はサーバーに切りかえる） */
   redeemTransferCode: (code: string) => Promise<{ ok: boolean; reason?: string }>;
   refreshWallet: () => Promise<void>;
+  /** サーバー保存のとき：サーバーのレベルを読み直す（起動時・試合のあと） */
+  refreshProgress: () => Promise<void>;
+  /** サーバー保存のとき：受け取れるレベル報酬を全部受け取る（コインはサーバーの値を写す） */
+  claimLevelRewards: () => Promise<{ ok: boolean; coinsGained?: number; reason?: string }>;
   /** 期間つきのミッション（サーバー保存のときだけ。メモリだけで、端末には残さない） */
   periodMissions: PeriodMissionsView | null;
   /** 読み込みの状態。error のときは periodMissionsError に理由 */
@@ -419,6 +411,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     inBattle: false,
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
+    serverProgress: null,
     periodMissions: null,
     periodMissionsStatus: 'idle',
     periodMissionsError: null,
@@ -856,13 +849,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
       savePatch({ walletMode: 'local' });
-      set({ periodMissions: null });
+      set({ periodMissions: null, serverProgress: null });
     },
 
     forgetServerAccount: () => {
       clearIdentity();
       savePatch({ walletMode: 'local', rankedSummary: null, friendRequestCount: 0 });
-      set({ periodMissions: null });
+      set({ periodMissions: null, serverProgress: null });
     },
 
     refreshWallet: async () => {
@@ -875,6 +868,39 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         // つながらないときは、写しのまま
       }
       void get().loadPeriodMissions();
+      void get().refreshProgress();
+    },
+
+    refreshProgress: async () => {
+      if (get().walletMode !== 'server') return;
+      const { onlineServerUrl, playerName } = get();
+      try {
+        const r = await progressApi.get(onlineServerUrl, playerName);
+        if (r.ok && get().walletMode === 'server') set({ serverProgress: r });
+      } catch {
+        // つながらないときは、前の値のまま
+      }
+    },
+
+    claimLevelRewards: async () => {
+      if (get().walletMode !== 'server') return { ok: false, reason: 'サーバー保存のときだけ受け取れます' };
+      const { onlineServerUrl, playerName } = get();
+      try {
+        const r = await progressApi.claim(onlineServerUrl, playerName);
+        if (!r.ok) {
+          set({ walletMessage: r.reason });
+          void get().refreshProgress();
+          return { ok: false, reason: r.reason };
+        }
+        soundManager.play('coin');
+        get().setServerCoins(r.coins);
+        set({ serverProgress: r });
+        return { ok: true, coinsGained: r.coinsGained };
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        set({ walletMessage: reason });
+        return { ok: false, reason };
+      }
     },
 
     loadPeriodMissions: async () => {
@@ -944,6 +970,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           }
           get().applyWallet(r);
           if (!r.granted) set({ walletMessage: '今日の対戦報酬は上限に達しました（ランクマッチの報酬は上限なし）' });
+          void get().refreshProgress();
         })
         .catch(() => set({ walletMessage: 'サーバーにつながらず、報酬を受け取れませんでした' }));
     },

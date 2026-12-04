@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
+import { xpFraction, xpLabel, type ProgressionView } from '../engine/progression';
 import type { RankedChange } from '../engine/rankedClient';
 import styles from './ResultOverlay.module.css';
 
@@ -70,13 +71,13 @@ interface ResultOverlayProps {
   rankedChange?: RankedChange | null;
   /** 獲得コイン（null は計算中）。省略すると勝ち150・負け40 */
   coinReward?: number | null;
-  progression?: {
-    level: number;
-    title: string;
-    xp: number;
-    currentLevelXp: number;
-    nextLevelXp: number;
-  };
+  progression?: ProgressionView;
+  /** 今回の経験値（null は計算中。省略すると出さない） */
+  xpGain?: number | null;
+  /** 経験値の行の下に出す一言（オンライン対戦以外はサーバーに経験値が入らない、など） */
+  xpNote?: string | null;
+  /** レベルが上がったときの新しいレベル */
+  leveledUpTo?: number | null;
   battleLog?: string[];
 }
 
@@ -147,13 +148,15 @@ export function ResultOverlay({
   rankedChange,
   coinReward,
   progression,
+  xpGain,
+  xpNote,
+  leveledUpTo,
   battleLog,
 }: ResultOverlayProps) {
   const [showLog, setShowLog] = useState(false);
   const resolvedCoin = coinReward === null ? null : (coinReward ?? (won ? 150 : 40));
-  const resolvedXp = won ? 85 : 25;
   const shownCoin = useCountUp(resolvedCoin, 720, 160);
-  const shownXp = useCountUp(resolvedXp, 640, 260);
+  const shownXp = useCountUp(xpGain ?? null, 640, 260);
 
   return (
     <div
@@ -237,10 +240,15 @@ export function ResultOverlay({
                 <PaintedIcon name="coin" size={14} />{shownCoin === null ? '…' : `+${shownCoin}`}
               </span>
             </div>
-            <div className={styles.summaryRow}>
-              <span>獲得経験値</span>
-              <span className={`tabular ${styles.xpAccent}`}>+{shownXp ?? resolvedXp} XP</span>
-            </div>
+            {xpGain !== undefined && (
+              <div className={styles.summaryRow}>
+                <span>獲得経験値</span>
+                <span className={`tabular ${styles.xpAccent}`}>{shownXp === null ? '…' : `+${shownXp} XP`}</span>
+              </div>
+            )}
+            {xpNote && (
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', textAlign: 'right' }}>{xpNote}</div>
+            )}
           </div>
 
           {progression && (
@@ -261,14 +269,17 @@ export function ResultOverlay({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span>Lv.{progression.level} {progression.title}</span>
                 <span className="tabular" style={{ fontSize: 11, color: 'var(--cf-ink-muted)' }}>
-                  XP {progression.currentLevelXp}/{progression.nextLevelXp}
+                  {xpLabel(progression)}
                 </span>
               </div>
+              {leveledUpTo != null && (
+                <strong style={{ fontSize: 13, color: '#b8860b' }}>レベルアップ！ Lv.{leveledUpTo} になりました</strong>
+              )}
               <div style={{ height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{
-                    width: `${Math.min(100, Math.round((progression.currentLevelXp / Math.max(1, progression.nextLevelXp)) * 100))}%`,
+                    width: `${Math.round(xpFraction(progression) * 100)}%`,
                   }}
                   transition={{ delay: 0.28, duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
                   style={{
