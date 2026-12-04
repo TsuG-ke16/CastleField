@@ -59,4 +59,7 @@ export const economyApi = {
   ): Promise<{ ok: true; wallet: ServerWallet } | { ok: false; reason: string }> {
     return call(serverUrl, name, '/api/economy/buy', { itemId, usePoints });
   },
+  /** 装備をサーバーにも伝える（持っていない品などは断られる。呼ぶ側は黙って無視してよい） */
+  equip: (serverUrl: string | undefined, name: string, slot: string, itemId: string | null) =>
+    call<{ ok: true; equipped: Record<string, string> } | { ok: false; reason: string }>(serverUrl, name, '/api/collection/equip', { slot, itemId }),
 };
