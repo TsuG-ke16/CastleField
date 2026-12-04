@@ -1,22 +1,26 @@
 import type { LoadedGameData, ShopItem } from './types';
 
+const shopMapCache = new WeakMap<LoadedGameData, Record<string, ShopItem>>();
+
 export function getShopItemMap(data: LoadedGameData | null): Record<string, ShopItem> {
   if (!data?.shop) return {};
+  const cached = shopMapCache.get(data);
+  if (cached) return cached;
   const raw = data.shop;
+  let out: Record<string, ShopItem>;
   if (Array.isArray(raw)) {
-    const out: Record<string, ShopItem> = {};
+    out = {};
     for (const it of raw) out[it.id] = it;
-    return out;
-  }
-  if (Array.isArray(raw.items)) {
-    const out: Record<string, ShopItem> = {};
+  } else if (Array.isArray(raw.items)) {
+    out = {};
     for (const it of raw.items) out[it.id] = it;
-    return out;
+  } else {
+    out = {};
+    for (const [id, v] of Object.entries(raw.items || {})) {
+      out[id] = { id, ...v };
+    }
   }
-  const out: Record<string, ShopItem> = {};
-  for (const [id, v] of Object.entries(raw.items || {})) {
-    out[id] = { id, ...v };
-  }
+  shopMapCache.set(data, out);
   return out;
 }
 
