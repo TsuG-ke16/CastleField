@@ -8,8 +8,16 @@ import {
   DEFAULT_PROGRESSION,
   deviceMatchXp,
   deviceXp,
+  LOADING_VIEW,
   levelInfo,
+  levelLabel,
+  localMatchXp,
   parseProgression,
+  resolveProgressionView,
+  resolveResultXp,
+  RESULT_NOTE_NOT_COUNTED,
+  RESULT_NOTE_ONLINE_ONLY,
+  RESULT_NOTE_UNKNOWN,
   rewardCoinsFor,
   titleFor,
   viewFromXp,
@@ -138,7 +146,103 @@ test('最大レベルが小さい設定でも止まる・称号は並べ替え�
 
 test('画面用の見た目：ゲージの割合と文言', () => {
   const v = viewFromXp(real, 90); // Lv2、30/80
-  assert.deepEqual(v, { level: 2, title: '見習い兵', xp: 90, currentLevelXp: 30, nextLevelXp: 80, maxed: false });
+  assert.deepEqual(v, { level: 2, title: '見習い兵', xp: 90, currentLevelXp: 30, nextLevelXp: 80, maxed: false, loading: false });
   assert.equal(xpFraction(v), 30 / 80);
   assert.equal(xpLabel(v), 'XP 30/80');
+});
+
+test('Rust と共有の見本（fixtures/progression_golden.json）：既定の設定と実データの両方', () => {
+  const golden = JSON.parse(readFileSync(join(root, 'web', 'tests', 'fixtures', 'progression_golden.json'), 'utf8'));
+  for (const [name, cfg] of [['default', parseProgression(undefined)], ['real', real]]) {
+    const g = golden[name];
+    assert.ok(g.expect.length > 100);
+    for (const r of g.expect) {
+      const lv = levelInfo(cfg, r.xp);
+      assert.deepEqual(
+        { xp: lv.xp, level: lv.level, xpIntoLevel: lv.xpIntoLevel, xpForNext: lv.xpForNext, maxed: lv.maxed, title: titleFor(cfg, lv.level) },
+        r,
+        `${name} xp=${r.xp}`
+      );
+    }
+    assert.equal(g.rewardCoins.length, cfg.maxLevel);
+    g.rewardCoins.forEach((c, i) => assert.equal(rewardCoinsFor(cfg, i + 1), c, `${name} Lv${i + 1}`));
+  }
+});
+
+const cached = { userId: 'u1', xp: 70, level: 2, xpIntoLevel: 10, xpForNext: 80, maxed: false, title: '見習い兵' };
+const stats = { matchesPlayed: 9, wins: 4 };
+
+test('resolveProgressionView：サーバー保存は保存しておいたサーバーの値。無い・userId が違うときは Lv.–（端末の値に落とさない）', () => {
+  const ok = resolveProgressionView(real, { walletMode: 'server', cached, userId: 'u1', stats });
+  assert.deepEqual(ok, { level: 2, title: '見習い兵', xp: 70, currentLevelXp: 10, nextLevelXp: 80, maxed: false, loading: false });
+  for (const o of [{ cached: null, userId: 'u1' }, { cached, userId: 'u2' }, { cached, userId: null }]) {
+    const v = resolveProgressionView(real, { walletMode: 'server', stats, ...o });
+    assert.deepEqual(v, LOADING_VIEW);
+    assert.equal(levelLabel(v), 'Lv.–');
+    assert.equal(xpFraction(v), 0);
+  }
+  assert.equal(levelLabel(ok), 'Lv.2 見習い兵');
+});
+
+test('resolveProgressionView：端末保存は端末の戦績から（サーバーの値があっても使わない）', () => {
+  const v = resolveProgressionView(real, { walletMode: 'local', cached, userId: 'u1', stats });
+  assert.equal(v.xp, 122); // 5×10 + 4×18
+  assert.equal(v.level, 2);
+  assert.equal(v.loading, false);
+});
+
+test('localMatchXp：記録する前の戦績からの増え方（レベルが上がる試合）', () => {
+  // 勝ち1回＝18xp、あと負け4回＝40 → 58xp。もう1敗で 68xp（Lv2）
+  const before = { matchesPlayed: 5, wins: 1 };
+  assert.deepEqual(localMatchXp(real, before, false), { gain: 10, levelBefore: 1, levelAfter: 2 });
+  assert.deepEqual(localMatchXp(real, { matchesPlayed: 0, wins: 0 }, true), { gain: 18, levelBefore: 1, levelAfter: 1 });
+});
+
+const base = { debug: false, walletMode: 'server', online: true, progressChange: null, waitOver: false, startXp: 50, currentServerXp: 50, local: null };
+
+test('結果画面の経験値：サーバー保存・オンライン・progressResult が来た', () => {
+  const r = resolveResultXp(real, { ...base, progressChange: { xpGained: 35, levelBefore: 1, levelAfter: 2 } });
+  assert.equal(r.gain, 35);
+  assert.equal(r.leveledUpTo, 2); // 50+35=85 → Lv2（レベルの行と同じ式）
+  assert.equal(r.viewXp, 85);
+  assert.equal(r.note, null);
+  // 読み直しが先に来ていたら、大きい方（サーバーの最新）を出す
+  assert.equal(resolveResultXp(real, { ...base, progressChange: { xpGained: 35, levelBefore: 1, levelAfter: 2 }, currentServerXp: 90 }).viewXp, 90);
+  // 開始時が分からないときは levelAfter
+  const u = resolveResultXp(real, { ...base, startXp: null, progressChange: { xpGained: 35, levelBefore: 1, levelAfter: 2 } });
+  assert.equal(u.leveledUpTo, 2);
+  assert.equal(u.viewXp, null);
+});
+
+test('結果画面の経験値：xpGained が 0 なら対象外の一言。上がらない試合はレベルアップなし', () => {
+  const r = resolveResultXp(real, { ...base, progressChange: { xpGained: 0, levelBefore: 1, levelAfter: 1 } });
+  assert.equal(r.gain, 0);
+  assert.equal(r.note, RESULT_NOTE_NOT_COUNTED);
+  assert.equal(r.leveledUpTo, null);
+  assert.equal(resolveResultXp(real, { ...base, progressChange: { xpGained: 5, levelBefore: 1, levelAfter: 1 } }).leveledUpTo, null);
+});
+
+test('結果画面の経験値：来ない間は計算中、待ち時間のあとは読み直した差。差が取れなければ「確認できませんでした」', () => {
+  assert.equal(resolveResultXp(real, base).gain, null);
+  const diff = resolveResultXp(real, { ...base, waitOver: true, currentServerXp: 70 });
+  assert.equal(diff.gain, 20);
+  assert.equal(diff.viewXp, 70);
+  assert.equal(resolveResultXp(real, { ...base, waitOver: true, currentServerXp: 50 }).note, RESULT_NOTE_NOT_COUNTED);
+  for (const o of [{ startXp: null }, { currentServerXp: null }]) {
+    const r = resolveResultXp(real, { ...base, waitOver: true, ...o });
+    assert.equal(r.unknown, true);
+    assert.equal(r.gain, undefined);
+    assert.equal(r.note, RESULT_NOTE_UNKNOWN);
+  }
+});
+
+test('結果画面の経験値：サーバー保存でオンライン以外／端末保存／デバッグ', () => {
+  const off = resolveResultXp(real, { ...base, online: false });
+  assert.equal(off.gain, undefined);
+  assert.equal(off.note, RESULT_NOTE_ONLINE_ONLY);
+  const loc = resolveResultXp(real, { ...base, walletMode: 'local', local: { gain: 18, levelBefore: 1, levelAfter: 2 } });
+  assert.equal(loc.gain, 18);
+  assert.equal(loc.leveledUpTo, 2);
+  assert.equal(resolveResultXp(real, { ...base, walletMode: 'local', local: null }).gain, undefined);
+  assert.equal(resolveResultXp(real, { ...base, debug: true }).gain, 0);
 });

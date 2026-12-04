@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { GameButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
-import { xpFraction, xpLabel, type ProgressionView } from '../engine/progression';
+import { levelLabel, xpFraction, xpLabel, type ProgressionView } from '../engine/progression';
 import type { RankedChange } from '../engine/rankedClient';
 import styles from './ResultOverlay.module.css';
 
@@ -76,6 +76,8 @@ interface ResultOverlayProps {
   xpGain?: number | null;
   /** 経験値の行の下に出す一言（オンライン対戦以外はサーバーに経験値が入らない、など） */
   xpNote?: string | null;
+  /** 経験値が確認できなかった（「—」を出す） */
+  xpUnknown?: boolean;
   /** レベルが上がったときの新しいレベル */
   leveledUpTo?: number | null;
   battleLog?: string[];
@@ -150,6 +152,7 @@ export function ResultOverlay({
   progression,
   xpGain,
   xpNote,
+  xpUnknown = false,
   leveledUpTo,
   battleLog,
 }: ResultOverlayProps) {
@@ -240,10 +243,10 @@ export function ResultOverlay({
                 <PaintedIcon name="coin" size={14} />{shownCoin === null ? '…' : `+${shownCoin}`}
               </span>
             </div>
-            {xpGain !== undefined && (
+            {(xpGain !== undefined || xpUnknown) && (
               <div className={styles.summaryRow}>
                 <span>獲得経験値</span>
-                <span className={`tabular ${styles.xpAccent}`}>{shownXp === null ? '…' : `+${shownXp} XP`}</span>
+                <span className={`tabular ${styles.xpAccent}`}>{xpUnknown ? '—' : shownXp === null ? '…' : `+${shownXp} XP`}</span>
               </div>
             )}
             {xpNote && (
@@ -267,7 +270,7 @@ export function ResultOverlay({
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Lv.{progression.level} {progression.title}</span>
+                <span>{levelLabel(progression)}</span>
                 <span className="tabular" style={{ fontSize: 11, color: 'var(--cf-ink-muted)' }}>
                   {xpLabel(progression)}
                 </span>

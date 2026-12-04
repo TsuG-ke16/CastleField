@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { countAllClaimable, resolveProgression, useAppStore } from '../../stores/useAppStore';
-import { xpFraction } from '../../engine/progression';
+import { levelLabel, xpFraction } from '../../engine/progression';
 import { FramedAvatar } from '../ui/FramedAvatar';
 import type { AppTab } from '../../engine/types';
 import { PaintedIcon, type PaintedIconName } from '../ui/PaintedIcon';
@@ -24,10 +24,10 @@ export function TopBar({
   onOpenProfile?: () => void;
 }) {
   const store = useAppStore();
-  const { coins, setTab, playerName, avatarCardType, selectedIconFrame, walletMode, serverProgress } = store;
+  const { coins, setTab, playerName, avatarCardType, selectedIconFrame, walletMode, levelRewards } = store;
   const prog = resolveProgression(store);
   const xpPct = Math.round(xpFraction(prog) * 100);
-  const rewardCount = walletMode === 'server' ? (serverProgress?.rewards.length ?? 0) : 0;
+  const rewardCount = walletMode === 'server' ? levelRewards.length : 0;
 
   const prevCoinsRef = useRef(coins);
   const [coinDelta, setCoinDelta] = useState<{ id: number; diff: number } | null>(null);
@@ -60,7 +60,7 @@ export function TopBar({
         </span>
         <div className={styles.playerMeta}>
           <span className={styles.playerName}>{playerName}</span>
-          <span className={styles.playerRank}>Lv.{prog.level} {prog.title}</span>
+          <span className={styles.playerRank}>{levelLabel(prog)}</span>
           <span className={styles.xpMiniTrack} aria-hidden="true">
             <span className={styles.xpMiniFill} style={{ width: `${xpPct}%` }} />
           </span>
