@@ -6,6 +6,7 @@ import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
+import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots } from '../engine/seatCosmetics';
 import { transferApi } from '../engine/rankedClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
@@ -294,6 +295,8 @@ interface AppStoreState {
   /** シーズン報酬などで受け取った品を所持品に入れる */
   grantOwnedItems: (itemIds: string[]) => void;
   equipSkin: (kind: 'castle' | 'soldier' | 'back' | 'frame', skinId: string | null) => void;
+  /** サーバー保存のとき、端末の今の装備をまとめてサーバーに送る（断られた品は黙って無視） */
+  syncEquipmentToServer: () => Promise<void>;
   toggleSkillNode: (nodeId: string) => void;
   resetSkills: () => void;
   grantRewardCoins: (amount: number) => void;
@@ -677,15 +680,38 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     equipSkin: (kind, skinId) => {
       soundManager.play('tap');
+      // サーバー保存のときは、対戦の相手にも見せるためサーバーにも送る（断られたら黙って無視）
+      const sendToServer = () => {
+        if (get().walletMode !== 'server') return;
+        const { onlineServerUrl, playerName } = get();
+        economyApi.equip(onlineServerUrl, playerName, EQUIP_KIND_TO_SLOT[kind], skinId).catch(() => undefined);
+      };
       if (kind === 'frame') {
         // 持っていないフレームは付けられない（null は外す）
-        if (skinId === null || get().ownedSkins.includes(skinId)) savePatch({ selectedIconFrame: skinId });
+        if (skinId === null || get().ownedSkins.includes(skinId)) {
+          savePatch({ selectedIconFrame: skinId });
+          sendToServer();
+        }
         return;
       }
       if (skinId === null) return;
       if (kind === 'castle') savePatch({ selectedCastleSkin: skinId });
       if (kind === 'soldier') savePatch({ selectedSoldierSkin: skinId });
       if (kind === 'back') savePatch({ selectedBackSkin: skinId });
+      sendToServer();
+    },
+
+    syncEquipmentToServer: async () => {
+      if (get().walletMode !== 'server') return;
+      const { onlineServerUrl, playerName } = get();
+      // 1枠ずつ順に送る。持っていない品などで断られても、ほかの枠は続ける
+      for (const { slot, itemId } of localEquipmentToServerSlots(get())) {
+        try {
+          await economyApi.equip(onlineServerUrl, playerName, slot, itemId);
+        } catch {
+          return; // つながらないときはあきらめる（次の起動でまた送る）
+        }
+      }
     },
 
     toggleSkillNode: (nodeId) => {
@@ -763,6 +789,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!w.ok) return { ok: false, reason: w.reason };
         get().applyWallet(w);
         savePatch({ walletMode: 'server' });
+        void get().syncEquipmentToServer();
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };

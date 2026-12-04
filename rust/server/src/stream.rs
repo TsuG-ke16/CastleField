@@ -163,6 +163,25 @@ async fn handle_ws(
             Vec::new()
         };
         let snap = room.state_msg(&seat_id);
+        // 席の装備（seatCosmetics）は、試合が始まったときに1回だけ流れる。あとからつないだ席（2人目・ランクマッチ）にも
+        // 届くよう、取りこぼしの再送に入っていなければ、リングに残っている最後のものを足す
+        let mut missed = missed;
+        let latest_cosmetics = room
+            .ring
+            .iter()
+            .rev()
+            .find(|m| {
+                m.event
+                    .as_ref()
+                    .and_then(|e| e.get("type"))
+                    .and_then(|t| t.as_str())
+                    == Some("seatCosmetics")
+            })
+            .cloned();
+        // 初めてつなぐとき（last_seq が 0）だけ。つなぎ直しは取りこぼしの再送で足りる（順番も崩さない）
+        if let (0, Some(c)) = (last_seq, latest_cosmetics) {
+            missed.insert(0, c);
+        }
         (missed, snap, room.tx.subscribe())
     };
     // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
