@@ -74,6 +74,8 @@ export function App() {
     onlineServerUrl,
     refreshWallet,
     syncDecks,
+    deckStorageChanged,
+    flushDecksOnHide,
     walletMessage,
     setWalletMessage,
     setPlayMode,
@@ -117,6 +119,18 @@ export function App() {
     void refreshWallet();
     void syncDecks('start');
   }, [loading, refreshWallet, syncDecks]);
+
+  // マイデッキ：ほかのタブが書いたら読み直す。ページを閉じるときは、待っている送信を送る
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => deckStorageChanged(e.key);
+    const onHide = () => flushDecksOnHide();
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pagehide', onHide);
+    };
+  }, [deckStorageChanged, flushDecksOnHide]);
 
   // お財布の知らせ（失敗の理由・上限）は少し出して消す
   useEffect(() => {

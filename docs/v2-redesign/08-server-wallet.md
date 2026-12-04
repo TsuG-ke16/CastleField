@@ -121,7 +121,13 @@
 - 仕様の URL は `GET /api/decks`・`PUT /api/decks`（クッキーのログイン向け）。Rust 版はほかの API と同じく POST で本文に userId・secret を送るので、`/api/decks/get`・`/api/decks/put` にした
 - アカウントの書き出しに入り（`decks: { モード: … }`）、削除で消える
 - ランクマッチ：それぞれのクラウドの使用中のデッキ（王国）が**コスト制の決まりに合えば**それを使い、合わなければ見本のデッキ（p1＝バランス・p2＝突撃。前からの動き）。決まりは JS の `checkCostDeck` と同じ（`decks::check_cost_deck`。data の JSON をそのまま読む。単体テストで JS と同じ文になることを確かめた。いくつも問題があるとき、最初に出る文はカードの並びで JS と違うことがある）
-- 画面：お財布を「サーバーに保存する」にしているときだけ、マイデッキ（4枠）を王国のデッキとして合わせる（`web/src/engine/deckSync.ts`＝判断と形の変換、`deckSyncClient.ts`＝通信、`stores/useAppStore.ts` の `syncDecks`）。初めてのアカウントは `import`、起動時は `get`（サーバーが新しく、端末にも未送信の変更があれば競合）、変えたら 600ms まとめて `put`。競合のときは端末の内容を控えにとってサーバーの内容を読み込む。同期の記録は localStorage の `castlefield_v2_deck_sync`（`{ userId, revision, dirty }`）、控えは `castlefield_v2_deck_backup_<13桁の時刻>`（`{ at, userId, active, slots }`。最新3つ。戻す画面はまだない）。テスト：`web/tests/deck_sync.test.mjs`
+- 画面：お財布を「サーバーに保存する」にしているときだけ、マイデッキ（4枠）を王国のデッキとして合わせる（`web/src/engine/deckSync.ts`＝判断と形の変換、`deckSyncRunner.ts`＝流れ、`deckSyncClient.ts`＝通信、`stores/useAppStore.ts`＝つなぎ）。
+  - 初めてのアカウントは `import`、起動時は `get`（サーバーが新しく、端末にも未送信の変更があれば競合）、変えたら 600ms まとめて `put`。`baseRevision` は「そのタブが最後に合わせた revision」（タブどうしで相手の変更を消さない。ほかのタブが書いたら storage イベントで読み直す。同期は navigator.locks で1つずつ）
+  - 送る形はサーバーの `clean_slots` と同じに直す（名前：制御文字→空白・前後の空白を取る・24文字。1〜99枚・合計300枚・知らないカードは送らない）。**見本のまま（名前もカードも見本と同じ）の枠と空の枠は null で送る**。サーバーの null の枠は、端末では見本になる
+  - 本人確認は保存済みのゲストだけ（同期のためにゲストを作らない）。1回の同期は最初の鍵を最後まで使い、アカウントが変わる・端末保存に戻すと結果を捨てる。引き継ぎ・登録を外すときは同期の記録を消す（控えは残す）
+  - 競合のときは端末の内容を控えにとってサーバーの内容を読み込む。返事が届かなかった自分の保存（サーバーの内容が端末と同じ・送ったものと同じ）は競合と言わない。ページを閉じるときは待っている送信を keepalive で送る
+  - localStorage：同期の記録 `castlefield_v2_deck_sync`（`{ userId, revision, dirty }`）。控えは端末を置き換える直前だけ（同じ内容・直前の控えと同じならとらない）、`castlefield_v2_deck_backup_<13桁の時刻>`（取り込み・読み込み）と `castlefield_v2_deck_conflict_<13桁の時刻>`（競合）に、それぞれ最新3つ。中身は `{ at, userId, active, slots }`。戻す画面はまだない
+  - テスト：`web/tests/deck_sync.test.mjs`（純粋な部品と、偽物のサーバー・localStorage での流れ）
 - テスト：`friends_tests.rs` の `cloud_decks_save_conflict_and_import`
 
 ## まだやっていないこと
