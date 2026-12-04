@@ -13,7 +13,7 @@ import { coinTossFirst } from '../engine/coinToss';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
-import { DEFAULT_PROGRESSION, deviceMatchXp, deviceXp, levelInfo } from '../engine/progression';
+import { DEFAULT_PROGRESSION, resolveResultXp, viewFromXp } from '../engine/progression';
 import { cosmeticsToBoardFilters, opponentCosmetics, type SeatCosmeticsMap } from '../engine/seatCosmetics';
 import type { CardDef, GameEvent, GameState, HandCard, PlayTarget, StampDef } from '../engine/types';
 import { soundManager } from '../audio/soundManager';
@@ -28,6 +28,9 @@ import { FramedAvatar } from '../components/ui/FramedAvatar';
 import { IDLE_CLAIM_MS, summarizeEvent, type MatchSummary } from './battle/battleHelpers';
 import { BattleMenuModal, HandoffCurtainModal, UpgradeShopModal, WaitingOpponentModal } from './battle/BattleModals';
 import styles from './BattleScreen.module.css';
+
+/** 決着してから、サーバーの経験値の知らせ（progressResult）を待つ時間 */
+const PROGRESS_WAIT_MS = 4000;
 
 export function BattleScreen() {
   const {
@@ -58,6 +61,8 @@ export function BattleScreen() {
     stats,
     walletMode,
     serverProgress,
+    lastLocalMatchXp,
+    refreshProgress,
     mulliganEnabled,
     reducedMotion,
     tutorialSeen,
@@ -72,7 +77,9 @@ export function BattleScreen() {
   const [rankedChange, setRankedChange] = useState<RankedChange | null>(null);
   /** オンライン対戦の決着でサーバーが知らせた、自分の経験値（progressResult）。届くまでは null */
   const [progressWaitOver, setProgressWaitOver] = useState(false);
-  const [progressChange, setProgressChange] = useState<{ xpGained: number; levelAfter: number; leveledUp: boolean } | null>(null);
+  const [progressChange, setProgressChange] = useState<{ xpGained: number; levelBefore: number; levelAfter: number } | null>(null);
+  /** 試合を始めたときのサーバーの経験値（4秒待っても progressResult が来ないとき、差から今回の経験値を出す） */
+  const startServerXpRef = useRef<number | null>(null);
   const [idleSince, setIdleSince] = useState(() => Date.now());
   const [idleNow, setIdleNow] = useState(() => Date.now());
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
@@ -174,6 +181,7 @@ export function BattleScreen() {
     let created: GameEngineAdapter | null = null;
     statsAccRef.current = { damageDealt: 0, cardsPlayed: 0, monstersDefeated: 0 };
     recordedMatchRef.current = false;
+    startServerXpRef.current = useAppStore.getState().walletMode === 'server' ? (useAppStore.getState().serverProgress?.xp ?? null) : null;
     setOnlineError(null);
     setOnlineStatus(null);
     setConfirmedSide('p1');
@@ -392,10 +400,10 @@ export function BattleScreen() {
             setRematchPending(false);
           }
         } else if (ev.type === 'progressResult') {
-          const changes = (ev.changes || {}) as Record<string, { xpGained?: number; levelAfter?: number; leveledUp?: boolean }>;
+          const changes = (ev.changes || {}) as Record<string, { xpGained?: number; levelBefore?: number; levelAfter?: number }>;
           const mine = changes[viewerSideRef.current];
           if (mine) {
-            setProgressChange({ xpGained: Number(mine.xpGained) || 0, levelAfter: Number(mine.levelAfter) || 1, leveledUp: Boolean(mine.leveledUp) });
+            setProgressChange({ xpGained: Number(mine.xpGained) || 0, levelBefore: Number(mine.levelBefore) || 1, levelAfter: Number(mine.levelAfter) || 1 });
             void useAppStore.getState().refreshProgress();
           }
         } else if (ev.type === 'rankedResult') {
@@ -490,7 +498,8 @@ export function BattleScreen() {
     recordMatchResult,
   ]);
 
-  // 経験値の知らせ（progressResult）は試合ごと。決着していない間は消す。決着して4秒たっても来ないとき（数えない試合）は0として出す
+  // 経験値の知らせ（progressResult）は試合ごと。決着していない間は消す。
+  // 決着して PROGRESS_WAIT_MS たっても来ないときは、サーバーのレベルを読み直して、試合の前との差を出す
   const isGameOver = gameState?.phase === 'gameOver';
   useEffect(() => {
     if (!isGameOver) {
@@ -498,9 +507,15 @@ export function BattleScreen() {
       setProgressWaitOver(false);
       return;
     }
-    const t = window.setTimeout(() => setProgressWaitOver(true), 4000);
-    return () => window.clearTimeout(t);
-  }, [isGameOver]);
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      void refreshProgress().then(() => !cancelled && setProgressWaitOver(true));
+    }, PROGRESS_WAIT_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [isGameOver, refreshProgress]);
 
   // 合言葉の部屋の「もう1回」：新しい試合の盤面が届いたら、同じ席につなぎ直して画面を作り直す
   useEffect(() => {
@@ -1066,23 +1081,20 @@ export function BattleScreen() {
       : 0;
 
 
-  // 結果画面のレベル：サーバー保存＋オンライン対戦はサーバーの progressResult、端末保存は端末の式（data/progression.json）
-  const progressionView = resolveProgression({ data, stats, walletMode, serverProgress });
+  // 結果画面のレベル・経験値：判断は engine/progression.ts の resolveResultXp（テストあり）
   const progressionCfg = data?.progression ?? DEFAULT_PROGRESSION;
-  const wonNow = gameState.phase === 'gameOver' && summary.winner === activeSide;
-  const xpResult: { gain: number | null | undefined; note: string | null; leveledUpTo: number | null } = (() => {
-    if (debugParams.debug) return { gain: 0, note: null, leveledUpTo: null };
-    if (walletMode === 'server') {
-      if (activeEngine !== 'online') return { gain: undefined, note: '経験値はオンライン対戦で入ります', leveledUpTo: null };
-      if (!progressChange) return { gain: progressWaitOver ? 0 : null, note: null, leveledUpTo: null };
-      return { gain: progressChange.xpGained, note: null, leveledUpTo: progressChange.leveledUp ? progressChange.levelAfter : null };
-    }
-    const gain = deviceMatchXp(progressionCfg, wonNow);
-    const xpNow = deviceXp(progressionCfg, stats);
-    const before = levelInfo(progressionCfg, xpNow - gain).level;
-    const after = levelInfo(progressionCfg, xpNow).level;
-    return { gain, note: null, leveledUpTo: after > before ? after : null };
-  })();
+  const baseView = resolveProgression({ data, stats, walletMode, serverProgress, onlineServerUrl });
+  const xpResult = resolveResultXp(progressionCfg, {
+    debug: debugParams.debug,
+    walletMode,
+    online: activeEngine === 'online',
+    progressChange,
+    waitOver: progressWaitOver,
+    startXp: startServerXpRef.current,
+    currentServerXp: serverProgress?.xp ?? null,
+    local: lastLocalMatchXp,
+  });
+  const progressionView = xpResult.viewXp !== null ? viewFromXp(progressionCfg, xpResult.viewXp) : baseView;
   return (
     <section className={styles.battleRoot} aria-label="バトル画面">
       <header className={styles.topHud}>
@@ -1902,6 +1914,7 @@ export function BattleScreen() {
           progression={progressionView}
           xpGain={xpResult.gain}
           xpNote={xpResult.note}
+          xpUnknown={xpResult.unknown}
           leveledUpTo={xpResult.leveledUpTo}
           battleLog={battleLog}
           onRematch={() => {

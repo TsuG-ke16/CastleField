@@ -1,0 +1,5015 @@
+{
+ "_comment": "JS（web/tests/progression.test.mjs）と Rust（rust/server/src/progress.rs の golden テスト）が同じ表を確かめる。default は progression.json が無いときの既定、real は data/progression.json",
+ "default": {
+  "expect": [
+   {
+    "xp": 0,
+    "level": 1,
+    "xpIntoLevel": 0,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1,
+    "level": 1,
+    "xpIntoLevel": 1,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 59,
+    "level": 1,
+    "xpIntoLevel": 59,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 60,
+    "level": 2,
+    "xpIntoLevel": 0,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 61,
+    "level": 2,
+    "xpIntoLevel": 1,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 139,
+    "level": 2,
+    "xpIntoLevel": 79,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 140,
+    "level": 3,
+    "xpIntoLevel": 0,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 141,
+    "level": 3,
+    "xpIntoLevel": 1,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 239,
+    "level": 3,
+    "xpIntoLevel": 99,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 240,
+    "level": 4,
+    "xpIntoLevel": 0,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 241,
+    "level": 4,
+    "xpIntoLevel": 1,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 359,
+    "level": 4,
+    "xpIntoLevel": 119,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 360,
+    "level": 5,
+    "xpIntoLevel": 0,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 361,
+    "level": 5,
+    "xpIntoLevel": 1,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 499,
+    "level": 5,
+    "xpIntoLevel": 139,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 500,
+    "level": 6,
+    "xpIntoLevel": 0,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 501,
+    "level": 6,
+    "xpIntoLevel": 1,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 659,
+    "level": 6,
+    "xpIntoLevel": 159,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 660,
+    "level": 7,
+    "xpIntoLevel": 0,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 661,
+    "level": 7,
+    "xpIntoLevel": 1,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 839,
+    "level": 7,
+    "xpIntoLevel": 179,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 840,
+    "level": 8,
+    "xpIntoLevel": 0,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 841,
+    "level": 8,
+    "xpIntoLevel": 1,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1039,
+    "level": 8,
+    "xpIntoLevel": 199,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1040,
+    "level": 9,
+    "xpIntoLevel": 0,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1041,
+    "level": 9,
+    "xpIntoLevel": 1,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1259,
+    "level": 9,
+    "xpIntoLevel": 219,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1260,
+    "level": 10,
+    "xpIntoLevel": 0,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1261,
+    "level": 10,
+    "xpIntoLevel": 1,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1499,
+    "level": 10,
+    "xpIntoLevel": 239,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1500,
+    "level": 11,
+    "xpIntoLevel": 0,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1501,
+    "level": 11,
+    "xpIntoLevel": 1,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1759,
+    "level": 11,
+    "xpIntoLevel": 259,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1760,
+    "level": 12,
+    "xpIntoLevel": 0,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1761,
+    "level": 12,
+    "xpIntoLevel": 1,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2039,
+    "level": 12,
+    "xpIntoLevel": 279,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2040,
+    "level": 13,
+    "xpIntoLevel": 0,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2041,
+    "level": 13,
+    "xpIntoLevel": 1,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2339,
+    "level": 13,
+    "xpIntoLevel": 299,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2340,
+    "level": 14,
+    "xpIntoLevel": 0,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2341,
+    "level": 14,
+    "xpIntoLevel": 1,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2659,
+    "level": 14,
+    "xpIntoLevel": 319,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2660,
+    "level": 15,
+    "xpIntoLevel": 0,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2661,
+    "level": 15,
+    "xpIntoLevel": 1,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 2999,
+    "level": 15,
+    "xpIntoLevel": 339,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3000,
+    "level": 16,
+    "xpIntoLevel": 0,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3001,
+    "level": 16,
+    "xpIntoLevel": 1,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3359,
+    "level": 16,
+    "xpIntoLevel": 359,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3360,
+    "level": 17,
+    "xpIntoLevel": 0,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3361,
+    "level": 17,
+    "xpIntoLevel": 1,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3739,
+    "level": 17,
+    "xpIntoLevel": 379,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3740,
+    "level": 18,
+    "xpIntoLevel": 0,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 3741,
+    "level": 18,
+    "xpIntoLevel": 1,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4139,
+    "level": 18,
+    "xpIntoLevel": 399,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4140,
+    "level": 19,
+    "xpIntoLevel": 0,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4141,
+    "level": 19,
+    "xpIntoLevel": 1,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4559,
+    "level": 19,
+    "xpIntoLevel": 419,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4560,
+    "level": 20,
+    "xpIntoLevel": 0,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4561,
+    "level": 20,
+    "xpIntoLevel": 1,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 4999,
+    "level": 20,
+    "xpIntoLevel": 439,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5000,
+    "level": 21,
+    "xpIntoLevel": 0,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5001,
+    "level": 21,
+    "xpIntoLevel": 1,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5459,
+    "level": 21,
+    "xpIntoLevel": 459,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5460,
+    "level": 22,
+    "xpIntoLevel": 0,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5461,
+    "level": 22,
+    "xpIntoLevel": 1,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5939,
+    "level": 22,
+    "xpIntoLevel": 479,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5940,
+    "level": 23,
+    "xpIntoLevel": 0,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 5941,
+    "level": 23,
+    "xpIntoLevel": 1,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6439,
+    "level": 23,
+    "xpIntoLevel": 499,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6440,
+    "level": 24,
+    "xpIntoLevel": 0,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6441,
+    "level": 24,
+    "xpIntoLevel": 1,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6959,
+    "level": 24,
+    "xpIntoLevel": 519,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6960,
+    "level": 25,
+    "xpIntoLevel": 0,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 6961,
+    "level": 25,
+    "xpIntoLevel": 1,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 7499,
+    "level": 25,
+    "xpIntoLevel": 539,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 7500,
+    "level": 26,
+    "xpIntoLevel": 0,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 7501,
+    "level": 26,
+    "xpIntoLevel": 1,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8059,
+    "level": 26,
+    "xpIntoLevel": 559,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8060,
+    "level": 27,
+    "xpIntoLevel": 0,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8061,
+    "level": 27,
+    "xpIntoLevel": 1,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8639,
+    "level": 27,
+    "xpIntoLevel": 579,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8640,
+    "level": 28,
+    "xpIntoLevel": 0,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 8641,
+    "level": 28,
+    "xpIntoLevel": 1,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9239,
+    "level": 28,
+    "xpIntoLevel": 599,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9240,
+    "level": 29,
+    "xpIntoLevel": 0,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9241,
+    "level": 29,
+    "xpIntoLevel": 1,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9859,
+    "level": 29,
+    "xpIntoLevel": 619,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9860,
+    "level": 30,
+    "xpIntoLevel": 0,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 9861,
+    "level": 30,
+    "xpIntoLevel": 1,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 10499,
+    "level": 30,
+    "xpIntoLevel": 639,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 10500,
+    "level": 31,
+    "xpIntoLevel": 0,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 10501,
+    "level": 31,
+    "xpIntoLevel": 1,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11159,
+    "level": 31,
+    "xpIntoLevel": 659,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11160,
+    "level": 32,
+    "xpIntoLevel": 0,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11161,
+    "level": 32,
+    "xpIntoLevel": 1,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11839,
+    "level": 32,
+    "xpIntoLevel": 679,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11840,
+    "level": 33,
+    "xpIntoLevel": 0,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 11841,
+    "level": 33,
+    "xpIntoLevel": 1,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 12539,
+    "level": 33,
+    "xpIntoLevel": 699,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 12540,
+    "level": 34,
+    "xpIntoLevel": 0,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 12541,
+    "level": 34,
+    "xpIntoLevel": 1,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 13259,
+    "level": 34,
+    "xpIntoLevel": 719,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 13260,
+    "level": 35,
+    "xpIntoLevel": 0,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 13261,
+    "level": 35,
+    "xpIntoLevel": 1,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 13999,
+    "level": 35,
+    "xpIntoLevel": 739,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 14000,
+    "level": 36,
+    "xpIntoLevel": 0,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 14001,
+    "level": 36,
+    "xpIntoLevel": 1,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 14759,
+    "level": 36,
+    "xpIntoLevel": 759,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 14760,
+    "level": 37,
+    "xpIntoLevel": 0,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 14761,
+    "level": 37,
+    "xpIntoLevel": 1,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 15539,
+    "level": 37,
+    "xpIntoLevel": 779,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 15540,
+    "level": 38,
+    "xpIntoLevel": 0,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 15541,
+    "level": 38,
+    "xpIntoLevel": 1,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 16339,
+    "level": 38,
+    "xpIntoLevel": 799,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 16340,
+    "level": 39,
+    "xpIntoLevel": 0,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 16341,
+    "level": 39,
+    "xpIntoLevel": 1,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 17159,
+    "level": 39,
+    "xpIntoLevel": 819,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 17160,
+    "level": 40,
+    "xpIntoLevel": 0,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 17161,
+    "level": 40,
+    "xpIntoLevel": 1,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 17999,
+    "level": 40,
+    "xpIntoLevel": 839,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 18000,
+    "level": 41,
+    "xpIntoLevel": 0,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 18001,
+    "level": 41,
+    "xpIntoLevel": 1,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 18859,
+    "level": 41,
+    "xpIntoLevel": 859,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 18860,
+    "level": 42,
+    "xpIntoLevel": 0,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 18861,
+    "level": 42,
+    "xpIntoLevel": 1,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 19739,
+    "level": 42,
+    "xpIntoLevel": 879,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 19740,
+    "level": 43,
+    "xpIntoLevel": 0,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 19741,
+    "level": 43,
+    "xpIntoLevel": 1,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 20639,
+    "level": 43,
+    "xpIntoLevel": 899,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 20640,
+    "level": 44,
+    "xpIntoLevel": 0,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 20641,
+    "level": 44,
+    "xpIntoLevel": 1,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 21559,
+    "level": 44,
+    "xpIntoLevel": 919,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 21560,
+    "level": 45,
+    "xpIntoLevel": 0,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 21561,
+    "level": 45,
+    "xpIntoLevel": 1,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 22499,
+    "level": 45,
+    "xpIntoLevel": 939,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 22500,
+    "level": 46,
+    "xpIntoLevel": 0,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 22501,
+    "level": 46,
+    "xpIntoLevel": 1,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 23459,
+    "level": 46,
+    "xpIntoLevel": 959,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 23460,
+    "level": 47,
+    "xpIntoLevel": 0,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 23461,
+    "level": 47,
+    "xpIntoLevel": 1,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 24439,
+    "level": 47,
+    "xpIntoLevel": 979,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 24440,
+    "level": 48,
+    "xpIntoLevel": 0,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 24441,
+    "level": 48,
+    "xpIntoLevel": 1,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 25439,
+    "level": 48,
+    "xpIntoLevel": 999,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 25440,
+    "level": 49,
+    "xpIntoLevel": 0,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 25441,
+    "level": 49,
+    "xpIntoLevel": 1,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 26459,
+    "level": 49,
+    "xpIntoLevel": 1019,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 26460,
+    "level": 50,
+    "xpIntoLevel": 0,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 26461,
+    "level": 50,
+    "xpIntoLevel": 1,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 27499,
+    "level": 50,
+    "xpIntoLevel": 1039,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 27500,
+    "level": 51,
+    "xpIntoLevel": 0,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 27501,
+    "level": 51,
+    "xpIntoLevel": 1,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 28559,
+    "level": 51,
+    "xpIntoLevel": 1059,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 28560,
+    "level": 52,
+    "xpIntoLevel": 0,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 28561,
+    "level": 52,
+    "xpIntoLevel": 1,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 29639,
+    "level": 52,
+    "xpIntoLevel": 1079,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 29640,
+    "level": 53,
+    "xpIntoLevel": 0,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 29641,
+    "level": 53,
+    "xpIntoLevel": 1,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 30739,
+    "level": 53,
+    "xpIntoLevel": 1099,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 30740,
+    "level": 54,
+    "xpIntoLevel": 0,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 30741,
+    "level": 54,
+    "xpIntoLevel": 1,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 31859,
+    "level": 54,
+    "xpIntoLevel": 1119,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 31860,
+    "level": 55,
+    "xpIntoLevel": 0,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 31861,
+    "level": 55,
+    "xpIntoLevel": 1,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 32999,
+    "level": 55,
+    "xpIntoLevel": 1139,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 33000,
+    "level": 56,
+    "xpIntoLevel": 0,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 33001,
+    "level": 56,
+    "xpIntoLevel": 1,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 34159,
+    "level": 56,
+    "xpIntoLevel": 1159,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 34160,
+    "level": 57,
+    "xpIntoLevel": 0,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 34161,
+    "level": 57,
+    "xpIntoLevel": 1,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 35339,
+    "level": 57,
+    "xpIntoLevel": 1179,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 35340,
+    "level": 58,
+    "xpIntoLevel": 0,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 35341,
+    "level": 58,
+    "xpIntoLevel": 1,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 36539,
+    "level": 58,
+    "xpIntoLevel": 1199,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 36540,
+    "level": 59,
+    "xpIntoLevel": 0,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 36541,
+    "level": 59,
+    "xpIntoLevel": 1,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 37759,
+    "level": 59,
+    "xpIntoLevel": 1219,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 37760,
+    "level": 60,
+    "xpIntoLevel": 0,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 37761,
+    "level": 60,
+    "xpIntoLevel": 1,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 38999,
+    "level": 60,
+    "xpIntoLevel": 1239,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 39000,
+    "level": 61,
+    "xpIntoLevel": 0,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 39001,
+    "level": 61,
+    "xpIntoLevel": 1,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 40259,
+    "level": 61,
+    "xpIntoLevel": 1259,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 40260,
+    "level": 62,
+    "xpIntoLevel": 0,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 40261,
+    "level": 62,
+    "xpIntoLevel": 1,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 41539,
+    "level": 62,
+    "xpIntoLevel": 1279,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 41540,
+    "level": 63,
+    "xpIntoLevel": 0,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 41541,
+    "level": 63,
+    "xpIntoLevel": 1,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 42839,
+    "level": 63,
+    "xpIntoLevel": 1299,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 42840,
+    "level": 64,
+    "xpIntoLevel": 0,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 42841,
+    "level": 64,
+    "xpIntoLevel": 1,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 44159,
+    "level": 64,
+    "xpIntoLevel": 1319,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 44160,
+    "level": 65,
+    "xpIntoLevel": 0,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 44161,
+    "level": 65,
+    "xpIntoLevel": 1,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 45499,
+    "level": 65,
+    "xpIntoLevel": 1339,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 45500,
+    "level": 66,
+    "xpIntoLevel": 0,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 45501,
+    "level": 66,
+    "xpIntoLevel": 1,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 46859,
+    "level": 66,
+    "xpIntoLevel": 1359,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 46860,
+    "level": 67,
+    "xpIntoLevel": 0,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 46861,
+    "level": 67,
+    "xpIntoLevel": 1,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 48239,
+    "level": 67,
+    "xpIntoLevel": 1379,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 48240,
+    "level": 68,
+    "xpIntoLevel": 0,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 48241,
+    "level": 68,
+    "xpIntoLevel": 1,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 49639,
+    "level": 68,
+    "xpIntoLevel": 1399,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 49640,
+    "level": 69,
+    "xpIntoLevel": 0,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 49641,
+    "level": 69,
+    "xpIntoLevel": 1,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 51059,
+    "level": 69,
+    "xpIntoLevel": 1419,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 51060,
+    "level": 70,
+    "xpIntoLevel": 0,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 51061,
+    "level": 70,
+    "xpIntoLevel": 1,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 52499,
+    "level": 70,
+    "xpIntoLevel": 1439,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 52500,
+    "level": 71,
+    "xpIntoLevel": 0,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 52501,
+    "level": 71,
+    "xpIntoLevel": 1,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 53959,
+    "level": 71,
+    "xpIntoLevel": 1459,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 53960,
+    "level": 72,
+    "xpIntoLevel": 0,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 53961,
+    "level": 72,
+    "xpIntoLevel": 1,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 55439,
+    "level": 72,
+    "xpIntoLevel": 1479,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 55440,
+    "level": 73,
+    "xpIntoLevel": 0,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 55441,
+    "level": 73,
+    "xpIntoLevel": 1,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 56939,
+    "level": 73,
+    "xpIntoLevel": 1499,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 56940,
+    "level": 74,
+    "xpIntoLevel": 0,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 56941,
+    "level": 74,
+    "xpIntoLevel": 1,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 58459,
+    "level": 74,
+    "xpIntoLevel": 1519,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 58460,
+    "level": 75,
+    "xpIntoLevel": 0,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 58461,
+    "level": 75,
+    "xpIntoLevel": 1,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 59999,
+    "level": 75,
+    "xpIntoLevel": 1539,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 60000,
+    "level": 76,
+    "xpIntoLevel": 0,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 60001,
+    "level": 76,
+    "xpIntoLevel": 1,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 61559,
+    "level": 76,
+    "xpIntoLevel": 1559,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 61560,
+    "level": 77,
+    "xpIntoLevel": 0,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 61561,
+    "level": 77,
+    "xpIntoLevel": 1,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 63139,
+    "level": 77,
+    "xpIntoLevel": 1579,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 63140,
+    "level": 78,
+    "xpIntoLevel": 0,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 63141,
+    "level": 78,
+    "xpIntoLevel": 1,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 64739,
+    "level": 78,
+    "xpIntoLevel": 1599,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 64740,
+    "level": 79,
+    "xpIntoLevel": 0,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 64741,
+    "level": 79,
+    "xpIntoLevel": 1,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 66359,
+    "level": 79,
+    "xpIntoLevel": 1619,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 66360,
+    "level": 80,
+    "xpIntoLevel": 0,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 66361,
+    "level": 80,
+    "xpIntoLevel": 1,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 67999,
+    "level": 80,
+    "xpIntoLevel": 1639,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 68000,
+    "level": 81,
+    "xpIntoLevel": 0,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 68001,
+    "level": 81,
+    "xpIntoLevel": 1,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 69659,
+    "level": 81,
+    "xpIntoLevel": 1659,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 69660,
+    "level": 82,
+    "xpIntoLevel": 0,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 69661,
+    "level": 82,
+    "xpIntoLevel": 1,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 71339,
+    "level": 82,
+    "xpIntoLevel": 1679,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 71340,
+    "level": 83,
+    "xpIntoLevel": 0,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 71341,
+    "level": 83,
+    "xpIntoLevel": 1,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 73039,
+    "level": 83,
+    "xpIntoLevel": 1699,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 73040,
+    "level": 84,
+    "xpIntoLevel": 0,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 73041,
+    "level": 84,
+    "xpIntoLevel": 1,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 74759,
+    "level": 84,
+    "xpIntoLevel": 1719,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 74760,
+    "level": 85,
+    "xpIntoLevel": 0,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 74761,
+    "level": 85,
+    "xpIntoLevel": 1,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 76499,
+    "level": 85,
+    "xpIntoLevel": 1739,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 76500,
+    "level": 86,
+    "xpIntoLevel": 0,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 76501,
+    "level": 86,
+    "xpIntoLevel": 1,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 78259,
+    "level": 86,
+    "xpIntoLevel": 1759,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 78260,
+    "level": 87,
+    "xpIntoLevel": 0,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 78261,
+    "level": 87,
+    "xpIntoLevel": 1,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 80039,
+    "level": 87,
+    "xpIntoLevel": 1779,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 80040,
+    "level": 88,
+    "xpIntoLevel": 0,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 80041,
+    "level": 88,
+    "xpIntoLevel": 1,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 81839,
+    "level": 88,
+    "xpIntoLevel": 1799,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 81840,
+    "level": 89,
+    "xpIntoLevel": 0,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 81841,
+    "level": 89,
+    "xpIntoLevel": 1,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 83659,
+    "level": 89,
+    "xpIntoLevel": 1819,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 83660,
+    "level": 90,
+    "xpIntoLevel": 0,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 83661,
+    "level": 90,
+    "xpIntoLevel": 1,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 85499,
+    "level": 90,
+    "xpIntoLevel": 1839,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 85500,
+    "level": 91,
+    "xpIntoLevel": 0,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 85501,
+    "level": 91,
+    "xpIntoLevel": 1,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 87359,
+    "level": 91,
+    "xpIntoLevel": 1859,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 87360,
+    "level": 92,
+    "xpIntoLevel": 0,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 87361,
+    "level": 92,
+    "xpIntoLevel": 1,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 89239,
+    "level": 92,
+    "xpIntoLevel": 1879,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 89240,
+    "level": 93,
+    "xpIntoLevel": 0,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 89241,
+    "level": 93,
+    "xpIntoLevel": 1,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 91139,
+    "level": 93,
+    "xpIntoLevel": 1899,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 91140,
+    "level": 94,
+    "xpIntoLevel": 0,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 91141,
+    "level": 94,
+    "xpIntoLevel": 1,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 93059,
+    "level": 94,
+    "xpIntoLevel": 1919,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 93060,
+    "level": 95,
+    "xpIntoLevel": 0,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 93061,
+    "level": 95,
+    "xpIntoLevel": 1,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 94999,
+    "level": 95,
+    "xpIntoLevel": 1939,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 95000,
+    "level": 96,
+    "xpIntoLevel": 0,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 95001,
+    "level": 96,
+    "xpIntoLevel": 1,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 96959,
+    "level": 96,
+    "xpIntoLevel": 1959,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 96960,
+    "level": 97,
+    "xpIntoLevel": 0,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 96961,
+    "level": 97,
+    "xpIntoLevel": 1,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 98939,
+    "level": 97,
+    "xpIntoLevel": 1979,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 98940,
+    "level": 98,
+    "xpIntoLevel": 0,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 98941,
+    "level": 98,
+    "xpIntoLevel": 1,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 100939,
+    "level": 98,
+    "xpIntoLevel": 1999,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 100940,
+    "level": 99,
+    "xpIntoLevel": 0,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 100941,
+    "level": 99,
+    "xpIntoLevel": 1,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 102959,
+    "level": 99,
+    "xpIntoLevel": 2019,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 102960,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 102961,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1000000,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "見習い兵"
+   }
+  ],
+  "rewardCoins": [
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20
+  ]
+ },
+ "real": {
+  "expect": [
+   {
+    "xp": 0,
+    "level": 1,
+    "xpIntoLevel": 0,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 1,
+    "level": 1,
+    "xpIntoLevel": 1,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 59,
+    "level": 1,
+    "xpIntoLevel": 59,
+    "xpForNext": 60,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 60,
+    "level": 2,
+    "xpIntoLevel": 0,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 61,
+    "level": 2,
+    "xpIntoLevel": 1,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 139,
+    "level": 2,
+    "xpIntoLevel": 79,
+    "xpForNext": 80,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 140,
+    "level": 3,
+    "xpIntoLevel": 0,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 141,
+    "level": 3,
+    "xpIntoLevel": 1,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 239,
+    "level": 3,
+    "xpIntoLevel": 99,
+    "xpForNext": 100,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 240,
+    "level": 4,
+    "xpIntoLevel": 0,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 241,
+    "level": 4,
+    "xpIntoLevel": 1,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 359,
+    "level": 4,
+    "xpIntoLevel": 119,
+    "xpForNext": 120,
+    "maxed": false,
+    "title": "見習い兵"
+   },
+   {
+    "xp": 360,
+    "level": 5,
+    "xpIntoLevel": 0,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 361,
+    "level": 5,
+    "xpIntoLevel": 1,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 499,
+    "level": 5,
+    "xpIntoLevel": 139,
+    "xpForNext": 140,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 500,
+    "level": 6,
+    "xpIntoLevel": 0,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 501,
+    "level": 6,
+    "xpIntoLevel": 1,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 659,
+    "level": 6,
+    "xpIntoLevel": 159,
+    "xpForNext": 160,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 660,
+    "level": 7,
+    "xpIntoLevel": 0,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 661,
+    "level": 7,
+    "xpIntoLevel": 1,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 839,
+    "level": 7,
+    "xpIntoLevel": 179,
+    "xpForNext": 180,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 840,
+    "level": 8,
+    "xpIntoLevel": 0,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 841,
+    "level": 8,
+    "xpIntoLevel": 1,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 1039,
+    "level": 8,
+    "xpIntoLevel": 199,
+    "xpForNext": 200,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 1040,
+    "level": 9,
+    "xpIntoLevel": 0,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 1041,
+    "level": 9,
+    "xpIntoLevel": 1,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 1259,
+    "level": 9,
+    "xpIntoLevel": 219,
+    "xpForNext": 220,
+    "maxed": false,
+    "title": "城の番人"
+   },
+   {
+    "xp": 1260,
+    "level": 10,
+    "xpIntoLevel": 0,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1261,
+    "level": 10,
+    "xpIntoLevel": 1,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1499,
+    "level": 10,
+    "xpIntoLevel": 239,
+    "xpForNext": 240,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1500,
+    "level": 11,
+    "xpIntoLevel": 0,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1501,
+    "level": 11,
+    "xpIntoLevel": 1,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1759,
+    "level": 11,
+    "xpIntoLevel": 259,
+    "xpForNext": 260,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1760,
+    "level": 12,
+    "xpIntoLevel": 0,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 1761,
+    "level": 12,
+    "xpIntoLevel": 1,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2039,
+    "level": 12,
+    "xpIntoLevel": 279,
+    "xpForNext": 280,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2040,
+    "level": 13,
+    "xpIntoLevel": 0,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2041,
+    "level": 13,
+    "xpIntoLevel": 1,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2339,
+    "level": 13,
+    "xpIntoLevel": 299,
+    "xpForNext": 300,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2340,
+    "level": 14,
+    "xpIntoLevel": 0,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2341,
+    "level": 14,
+    "xpIntoLevel": 1,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2659,
+    "level": 14,
+    "xpIntoLevel": 319,
+    "xpForNext": 320,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2660,
+    "level": 15,
+    "xpIntoLevel": 0,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2661,
+    "level": 15,
+    "xpIntoLevel": 1,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 2999,
+    "level": 15,
+    "xpIntoLevel": 339,
+    "xpForNext": 340,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3000,
+    "level": 16,
+    "xpIntoLevel": 0,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3001,
+    "level": 16,
+    "xpIntoLevel": 1,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3359,
+    "level": 16,
+    "xpIntoLevel": 359,
+    "xpForNext": 360,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3360,
+    "level": 17,
+    "xpIntoLevel": 0,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3361,
+    "level": 17,
+    "xpIntoLevel": 1,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3739,
+    "level": 17,
+    "xpIntoLevel": 379,
+    "xpForNext": 380,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3740,
+    "level": 18,
+    "xpIntoLevel": 0,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 3741,
+    "level": 18,
+    "xpIntoLevel": 1,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 4139,
+    "level": 18,
+    "xpIntoLevel": 399,
+    "xpForNext": 400,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 4140,
+    "level": 19,
+    "xpIntoLevel": 0,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 4141,
+    "level": 19,
+    "xpIntoLevel": 1,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 4559,
+    "level": 19,
+    "xpIntoLevel": 419,
+    "xpForNext": 420,
+    "maxed": false,
+    "title": "一人前の騎士"
+   },
+   {
+    "xp": 4560,
+    "level": 20,
+    "xpIntoLevel": 0,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 4561,
+    "level": 20,
+    "xpIntoLevel": 1,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 4999,
+    "level": 20,
+    "xpIntoLevel": 439,
+    "xpForNext": 440,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5000,
+    "level": 21,
+    "xpIntoLevel": 0,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5001,
+    "level": 21,
+    "xpIntoLevel": 1,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5459,
+    "level": 21,
+    "xpIntoLevel": 459,
+    "xpForNext": 460,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5460,
+    "level": 22,
+    "xpIntoLevel": 0,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5461,
+    "level": 22,
+    "xpIntoLevel": 1,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5939,
+    "level": 22,
+    "xpIntoLevel": 479,
+    "xpForNext": 480,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5940,
+    "level": 23,
+    "xpIntoLevel": 0,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 5941,
+    "level": 23,
+    "xpIntoLevel": 1,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6439,
+    "level": 23,
+    "xpIntoLevel": 499,
+    "xpForNext": 500,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6440,
+    "level": 24,
+    "xpIntoLevel": 0,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6441,
+    "level": 24,
+    "xpIntoLevel": 1,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6959,
+    "level": 24,
+    "xpIntoLevel": 519,
+    "xpForNext": 520,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6960,
+    "level": 25,
+    "xpIntoLevel": 0,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 6961,
+    "level": 25,
+    "xpIntoLevel": 1,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 7499,
+    "level": 25,
+    "xpIntoLevel": 539,
+    "xpForNext": 540,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 7500,
+    "level": 26,
+    "xpIntoLevel": 0,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 7501,
+    "level": 26,
+    "xpIntoLevel": 1,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8059,
+    "level": 26,
+    "xpIntoLevel": 559,
+    "xpForNext": 560,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8060,
+    "level": 27,
+    "xpIntoLevel": 0,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8061,
+    "level": 27,
+    "xpIntoLevel": 1,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8639,
+    "level": 27,
+    "xpIntoLevel": 579,
+    "xpForNext": 580,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8640,
+    "level": 28,
+    "xpIntoLevel": 0,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 8641,
+    "level": 28,
+    "xpIntoLevel": 1,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9239,
+    "level": 28,
+    "xpIntoLevel": 599,
+    "xpForNext": 600,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9240,
+    "level": 29,
+    "xpIntoLevel": 0,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9241,
+    "level": 29,
+    "xpIntoLevel": 1,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9859,
+    "level": 29,
+    "xpIntoLevel": 619,
+    "xpForNext": 620,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9860,
+    "level": 30,
+    "xpIntoLevel": 0,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 9861,
+    "level": 30,
+    "xpIntoLevel": 1,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 10499,
+    "level": 30,
+    "xpIntoLevel": 639,
+    "xpForNext": 640,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 10500,
+    "level": 31,
+    "xpIntoLevel": 0,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 10501,
+    "level": 31,
+    "xpIntoLevel": 1,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11159,
+    "level": 31,
+    "xpIntoLevel": 659,
+    "xpForNext": 660,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11160,
+    "level": 32,
+    "xpIntoLevel": 0,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11161,
+    "level": 32,
+    "xpIntoLevel": 1,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11839,
+    "level": 32,
+    "xpIntoLevel": 679,
+    "xpForNext": 680,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11840,
+    "level": 33,
+    "xpIntoLevel": 0,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 11841,
+    "level": 33,
+    "xpIntoLevel": 1,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 12539,
+    "level": 33,
+    "xpIntoLevel": 699,
+    "xpForNext": 700,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 12540,
+    "level": 34,
+    "xpIntoLevel": 0,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 12541,
+    "level": 34,
+    "xpIntoLevel": 1,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 13259,
+    "level": 34,
+    "xpIntoLevel": 719,
+    "xpForNext": 720,
+    "maxed": false,
+    "title": "戦場の名手"
+   },
+   {
+    "xp": 13260,
+    "level": 35,
+    "xpIntoLevel": 0,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 13261,
+    "level": 35,
+    "xpIntoLevel": 1,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 13999,
+    "level": 35,
+    "xpIntoLevel": 739,
+    "xpForNext": 740,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 14000,
+    "level": 36,
+    "xpIntoLevel": 0,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 14001,
+    "level": 36,
+    "xpIntoLevel": 1,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 14759,
+    "level": 36,
+    "xpIntoLevel": 759,
+    "xpForNext": 760,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 14760,
+    "level": 37,
+    "xpIntoLevel": 0,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 14761,
+    "level": 37,
+    "xpIntoLevel": 1,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 15539,
+    "level": 37,
+    "xpIntoLevel": 779,
+    "xpForNext": 780,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 15540,
+    "level": 38,
+    "xpIntoLevel": 0,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 15541,
+    "level": 38,
+    "xpIntoLevel": 1,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 16339,
+    "level": 38,
+    "xpIntoLevel": 799,
+    "xpForNext": 800,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 16340,
+    "level": 39,
+    "xpIntoLevel": 0,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 16341,
+    "level": 39,
+    "xpIntoLevel": 1,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 17159,
+    "level": 39,
+    "xpIntoLevel": 819,
+    "xpForNext": 820,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 17160,
+    "level": 40,
+    "xpIntoLevel": 0,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 17161,
+    "level": 40,
+    "xpIntoLevel": 1,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 17999,
+    "level": 40,
+    "xpIntoLevel": 839,
+    "xpForNext": 840,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 18000,
+    "level": 41,
+    "xpIntoLevel": 0,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 18001,
+    "level": 41,
+    "xpIntoLevel": 1,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 18859,
+    "level": 41,
+    "xpIntoLevel": 859,
+    "xpForNext": 860,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 18860,
+    "level": 42,
+    "xpIntoLevel": 0,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 18861,
+    "level": 42,
+    "xpIntoLevel": 1,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 19739,
+    "level": 42,
+    "xpIntoLevel": 879,
+    "xpForNext": 880,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 19740,
+    "level": 43,
+    "xpIntoLevel": 0,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 19741,
+    "level": 43,
+    "xpIntoLevel": 1,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 20639,
+    "level": 43,
+    "xpIntoLevel": 899,
+    "xpForNext": 900,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 20640,
+    "level": 44,
+    "xpIntoLevel": 0,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 20641,
+    "level": 44,
+    "xpIntoLevel": 1,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 21559,
+    "level": 44,
+    "xpIntoLevel": 919,
+    "xpForNext": 920,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 21560,
+    "level": 45,
+    "xpIntoLevel": 0,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 21561,
+    "level": 45,
+    "xpIntoLevel": 1,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 22499,
+    "level": 45,
+    "xpIntoLevel": 939,
+    "xpForNext": 940,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 22500,
+    "level": 46,
+    "xpIntoLevel": 0,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 22501,
+    "level": 46,
+    "xpIntoLevel": 1,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 23459,
+    "level": 46,
+    "xpIntoLevel": 959,
+    "xpForNext": 960,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 23460,
+    "level": 47,
+    "xpIntoLevel": 0,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 23461,
+    "level": 47,
+    "xpIntoLevel": 1,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 24439,
+    "level": 47,
+    "xpIntoLevel": 979,
+    "xpForNext": 980,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 24440,
+    "level": 48,
+    "xpIntoLevel": 0,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 24441,
+    "level": 48,
+    "xpIntoLevel": 1,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 25439,
+    "level": 48,
+    "xpIntoLevel": 999,
+    "xpForNext": 1000,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 25440,
+    "level": 49,
+    "xpIntoLevel": 0,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 25441,
+    "level": 49,
+    "xpIntoLevel": 1,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 26459,
+    "level": 49,
+    "xpIntoLevel": 1019,
+    "xpForNext": 1020,
+    "maxed": false,
+    "title": "城攻めの達人"
+   },
+   {
+    "xp": 26460,
+    "level": 50,
+    "xpIntoLevel": 0,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 26461,
+    "level": 50,
+    "xpIntoLevel": 1,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 27499,
+    "level": 50,
+    "xpIntoLevel": 1039,
+    "xpForNext": 1040,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 27500,
+    "level": 51,
+    "xpIntoLevel": 0,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 27501,
+    "level": 51,
+    "xpIntoLevel": 1,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 28559,
+    "level": 51,
+    "xpIntoLevel": 1059,
+    "xpForNext": 1060,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 28560,
+    "level": 52,
+    "xpIntoLevel": 0,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 28561,
+    "level": 52,
+    "xpIntoLevel": 1,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 29639,
+    "level": 52,
+    "xpIntoLevel": 1079,
+    "xpForNext": 1080,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 29640,
+    "level": 53,
+    "xpIntoLevel": 0,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 29641,
+    "level": 53,
+    "xpIntoLevel": 1,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 30739,
+    "level": 53,
+    "xpIntoLevel": 1099,
+    "xpForNext": 1100,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 30740,
+    "level": 54,
+    "xpIntoLevel": 0,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 30741,
+    "level": 54,
+    "xpIntoLevel": 1,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 31859,
+    "level": 54,
+    "xpIntoLevel": 1119,
+    "xpForNext": 1120,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 31860,
+    "level": 55,
+    "xpIntoLevel": 0,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 31861,
+    "level": 55,
+    "xpIntoLevel": 1,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 32999,
+    "level": 55,
+    "xpIntoLevel": 1139,
+    "xpForNext": 1140,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 33000,
+    "level": 56,
+    "xpIntoLevel": 0,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 33001,
+    "level": 56,
+    "xpIntoLevel": 1,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 34159,
+    "level": 56,
+    "xpIntoLevel": 1159,
+    "xpForNext": 1160,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 34160,
+    "level": 57,
+    "xpIntoLevel": 0,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 34161,
+    "level": 57,
+    "xpIntoLevel": 1,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 35339,
+    "level": 57,
+    "xpIntoLevel": 1179,
+    "xpForNext": 1180,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 35340,
+    "level": 58,
+    "xpIntoLevel": 0,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 35341,
+    "level": 58,
+    "xpIntoLevel": 1,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 36539,
+    "level": 58,
+    "xpIntoLevel": 1199,
+    "xpForNext": 1200,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 36540,
+    "level": 59,
+    "xpIntoLevel": 0,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 36541,
+    "level": 59,
+    "xpIntoLevel": 1,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 37759,
+    "level": 59,
+    "xpIntoLevel": 1219,
+    "xpForNext": 1220,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 37760,
+    "level": 60,
+    "xpIntoLevel": 0,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 37761,
+    "level": 60,
+    "xpIntoLevel": 1,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 38999,
+    "level": 60,
+    "xpIntoLevel": 1239,
+    "xpForNext": 1240,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 39000,
+    "level": 61,
+    "xpIntoLevel": 0,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 39001,
+    "level": 61,
+    "xpIntoLevel": 1,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 40259,
+    "level": 61,
+    "xpIntoLevel": 1259,
+    "xpForNext": 1260,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 40260,
+    "level": 62,
+    "xpIntoLevel": 0,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 40261,
+    "level": 62,
+    "xpIntoLevel": 1,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 41539,
+    "level": 62,
+    "xpIntoLevel": 1279,
+    "xpForNext": 1280,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 41540,
+    "level": 63,
+    "xpIntoLevel": 0,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 41541,
+    "level": 63,
+    "xpIntoLevel": 1,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 42839,
+    "level": 63,
+    "xpIntoLevel": 1299,
+    "xpForNext": 1300,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 42840,
+    "level": 64,
+    "xpIntoLevel": 0,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 42841,
+    "level": 64,
+    "xpIntoLevel": 1,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 44159,
+    "level": 64,
+    "xpIntoLevel": 1319,
+    "xpForNext": 1320,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 44160,
+    "level": 65,
+    "xpIntoLevel": 0,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 44161,
+    "level": 65,
+    "xpIntoLevel": 1,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 45499,
+    "level": 65,
+    "xpIntoLevel": 1339,
+    "xpForNext": 1340,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 45500,
+    "level": 66,
+    "xpIntoLevel": 0,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 45501,
+    "level": 66,
+    "xpIntoLevel": 1,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 46859,
+    "level": 66,
+    "xpIntoLevel": 1359,
+    "xpForNext": 1360,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 46860,
+    "level": 67,
+    "xpIntoLevel": 0,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 46861,
+    "level": 67,
+    "xpIntoLevel": 1,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 48239,
+    "level": 67,
+    "xpIntoLevel": 1379,
+    "xpForNext": 1380,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 48240,
+    "level": 68,
+    "xpIntoLevel": 0,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 48241,
+    "level": 68,
+    "xpIntoLevel": 1,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 49639,
+    "level": 68,
+    "xpIntoLevel": 1399,
+    "xpForNext": 1400,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 49640,
+    "level": 69,
+    "xpIntoLevel": 0,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 49641,
+    "level": 69,
+    "xpIntoLevel": 1,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 51059,
+    "level": 69,
+    "xpIntoLevel": 1419,
+    "xpForNext": 1420,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 51060,
+    "level": 70,
+    "xpIntoLevel": 0,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 51061,
+    "level": 70,
+    "xpIntoLevel": 1,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 52499,
+    "level": 70,
+    "xpIntoLevel": 1439,
+    "xpForNext": 1440,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 52500,
+    "level": 71,
+    "xpIntoLevel": 0,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 52501,
+    "level": 71,
+    "xpIntoLevel": 1,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 53959,
+    "level": 71,
+    "xpIntoLevel": 1459,
+    "xpForNext": 1460,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 53960,
+    "level": 72,
+    "xpIntoLevel": 0,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 53961,
+    "level": 72,
+    "xpIntoLevel": 1,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 55439,
+    "level": 72,
+    "xpIntoLevel": 1479,
+    "xpForNext": 1480,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 55440,
+    "level": 73,
+    "xpIntoLevel": 0,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 55441,
+    "level": 73,
+    "xpIntoLevel": 1,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 56939,
+    "level": 73,
+    "xpIntoLevel": 1499,
+    "xpForNext": 1500,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 56940,
+    "level": 74,
+    "xpIntoLevel": 0,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 56941,
+    "level": 74,
+    "xpIntoLevel": 1,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 58459,
+    "level": 74,
+    "xpIntoLevel": 1519,
+    "xpForNext": 1520,
+    "maxed": false,
+    "title": "軍師"
+   },
+   {
+    "xp": 58460,
+    "level": 75,
+    "xpIntoLevel": 0,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 58461,
+    "level": 75,
+    "xpIntoLevel": 1,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 59999,
+    "level": 75,
+    "xpIntoLevel": 1539,
+    "xpForNext": 1540,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 60000,
+    "level": 76,
+    "xpIntoLevel": 0,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 60001,
+    "level": 76,
+    "xpIntoLevel": 1,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 61559,
+    "level": 76,
+    "xpIntoLevel": 1559,
+    "xpForNext": 1560,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 61560,
+    "level": 77,
+    "xpIntoLevel": 0,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 61561,
+    "level": 77,
+    "xpIntoLevel": 1,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 63139,
+    "level": 77,
+    "xpIntoLevel": 1579,
+    "xpForNext": 1580,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 63140,
+    "level": 78,
+    "xpIntoLevel": 0,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 63141,
+    "level": 78,
+    "xpIntoLevel": 1,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 64739,
+    "level": 78,
+    "xpIntoLevel": 1599,
+    "xpForNext": 1600,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 64740,
+    "level": 79,
+    "xpIntoLevel": 0,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 64741,
+    "level": 79,
+    "xpIntoLevel": 1,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 66359,
+    "level": 79,
+    "xpIntoLevel": 1619,
+    "xpForNext": 1620,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 66360,
+    "level": 80,
+    "xpIntoLevel": 0,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 66361,
+    "level": 80,
+    "xpIntoLevel": 1,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 67999,
+    "level": 80,
+    "xpIntoLevel": 1639,
+    "xpForNext": 1640,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 68000,
+    "level": 81,
+    "xpIntoLevel": 0,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 68001,
+    "level": 81,
+    "xpIntoLevel": 1,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 69659,
+    "level": 81,
+    "xpIntoLevel": 1659,
+    "xpForNext": 1660,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 69660,
+    "level": 82,
+    "xpIntoLevel": 0,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 69661,
+    "level": 82,
+    "xpIntoLevel": 1,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 71339,
+    "level": 82,
+    "xpIntoLevel": 1679,
+    "xpForNext": 1680,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 71340,
+    "level": 83,
+    "xpIntoLevel": 0,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 71341,
+    "level": 83,
+    "xpIntoLevel": 1,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 73039,
+    "level": 83,
+    "xpIntoLevel": 1699,
+    "xpForNext": 1700,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 73040,
+    "level": 84,
+    "xpIntoLevel": 0,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 73041,
+    "level": 84,
+    "xpIntoLevel": 1,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 74759,
+    "level": 84,
+    "xpIntoLevel": 1719,
+    "xpForNext": 1720,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 74760,
+    "level": 85,
+    "xpIntoLevel": 0,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 74761,
+    "level": 85,
+    "xpIntoLevel": 1,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 76499,
+    "level": 85,
+    "xpIntoLevel": 1739,
+    "xpForNext": 1740,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 76500,
+    "level": 86,
+    "xpIntoLevel": 0,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 76501,
+    "level": 86,
+    "xpIntoLevel": 1,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 78259,
+    "level": 86,
+    "xpIntoLevel": 1759,
+    "xpForNext": 1760,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 78260,
+    "level": 87,
+    "xpIntoLevel": 0,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 78261,
+    "level": 87,
+    "xpIntoLevel": 1,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 80039,
+    "level": 87,
+    "xpIntoLevel": 1779,
+    "xpForNext": 1780,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 80040,
+    "level": 88,
+    "xpIntoLevel": 0,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 80041,
+    "level": 88,
+    "xpIntoLevel": 1,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 81839,
+    "level": 88,
+    "xpIntoLevel": 1799,
+    "xpForNext": 1800,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 81840,
+    "level": 89,
+    "xpIntoLevel": 0,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 81841,
+    "level": 89,
+    "xpIntoLevel": 1,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 83659,
+    "level": 89,
+    "xpIntoLevel": 1819,
+    "xpForNext": 1820,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 83660,
+    "level": 90,
+    "xpIntoLevel": 0,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 83661,
+    "level": 90,
+    "xpIntoLevel": 1,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 85499,
+    "level": 90,
+    "xpIntoLevel": 1839,
+    "xpForNext": 1840,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 85500,
+    "level": 91,
+    "xpIntoLevel": 0,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 85501,
+    "level": 91,
+    "xpIntoLevel": 1,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 87359,
+    "level": 91,
+    "xpIntoLevel": 1859,
+    "xpForNext": 1860,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 87360,
+    "level": 92,
+    "xpIntoLevel": 0,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 87361,
+    "level": 92,
+    "xpIntoLevel": 1,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 89239,
+    "level": 92,
+    "xpIntoLevel": 1879,
+    "xpForNext": 1880,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 89240,
+    "level": 93,
+    "xpIntoLevel": 0,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 89241,
+    "level": 93,
+    "xpIntoLevel": 1,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 91139,
+    "level": 93,
+    "xpIntoLevel": 1899,
+    "xpForNext": 1900,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 91140,
+    "level": 94,
+    "xpIntoLevel": 0,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 91141,
+    "level": 94,
+    "xpIntoLevel": 1,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 93059,
+    "level": 94,
+    "xpIntoLevel": 1919,
+    "xpForNext": 1920,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 93060,
+    "level": 95,
+    "xpIntoLevel": 0,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 93061,
+    "level": 95,
+    "xpIntoLevel": 1,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 94999,
+    "level": 95,
+    "xpIntoLevel": 1939,
+    "xpForNext": 1940,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 95000,
+    "level": 96,
+    "xpIntoLevel": 0,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 95001,
+    "level": 96,
+    "xpIntoLevel": 1,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 96959,
+    "level": 96,
+    "xpIntoLevel": 1959,
+    "xpForNext": 1960,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 96960,
+    "level": 97,
+    "xpIntoLevel": 0,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 96961,
+    "level": 97,
+    "xpIntoLevel": 1,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 98939,
+    "level": 97,
+    "xpIntoLevel": 1979,
+    "xpForNext": 1980,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 98940,
+    "level": 98,
+    "xpIntoLevel": 0,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 98941,
+    "level": 98,
+    "xpIntoLevel": 1,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 100939,
+    "level": 98,
+    "xpIntoLevel": 1999,
+    "xpForNext": 2000,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 100940,
+    "level": 99,
+    "xpIntoLevel": 0,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 100941,
+    "level": 99,
+    "xpIntoLevel": 1,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 102959,
+    "level": 99,
+    "xpIntoLevel": 2019,
+    "xpForNext": 2020,
+    "maxed": false,
+    "title": "王国の英雄"
+   },
+   {
+    "xp": 102960,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "伝説の城主"
+   },
+   {
+    "xp": 102961,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "伝説の城主"
+   },
+   {
+    "xp": 1000000,
+    "level": 100,
+    "xpIntoLevel": 0,
+    "xpForNext": 0,
+    "maxed": true,
+    "title": "伝説の城主"
+   }
+  ],
+  "rewardCoins": [
+   20,
+   20,
+   20,
+   20,
+   100,
+   20,
+   20,
+   20,
+   20,
+   200,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   400,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   600,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   1000,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   1500,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   3000
+  ]
+ }
+}

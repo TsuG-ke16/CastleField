@@ -126,9 +126,13 @@ export interface ServerProgress {
 
 export type ProgressResult = ({ ok: true } & ServerProgress & { claimed?: number[]; coinsGained?: number }) | { ok: false; reason: string };
 
+const NO_IDENTITY: ProgressResult = { ok: false, reason: 'ゲストの記録がありません' };
+
 export const progressApi = {
-  get: (serverUrl: string | undefined, name: string) => call<ProgressResult>(serverUrl, name, '/api/progress'),
+  /** ゲストの記録が無ければ送らない（equip・collection と同じ） */
+  get: async (serverUrl: string | undefined, name: string): Promise<ProgressResult> =>
+    loadIdentity(serverUrl) ? call<ProgressResult>(serverUrl, name, '/api/progress') : NO_IDENTITY,
   /** レベル報酬を受け取る（level を省略すると受け取れるものを全部） */
-  claim: (serverUrl: string | undefined, name: string, level?: number) =>
-    call<ProgressResult>(serverUrl, name, '/api/progress/claim', level === undefined ? {} : { level }),
+  claim: async (serverUrl: string | undefined, name: string, level?: number): Promise<ProgressResult> =>
+    loadIdentity(serverUrl) ? call<ProgressResult>(serverUrl, name, '/api/progress/claim', level === undefined ? {} : { level }) : NO_IDENTITY,
 };
