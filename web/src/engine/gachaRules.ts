@@ -18,6 +18,10 @@ export interface GachaRules {
   duplicatePoints: Record<string, number>;
   /** ポイントで景品を交換するときの値段（レアリティごと） */
   exchangeCost: Record<string, number>;
+  /** 景品にする品の世界（品の world がこれか "all" の品だけ）。undefined なら絞らない */
+  world?: string;
+  /** 値段のある品も景品にするか（false なら gacha: true の品だけ） */
+  includePriced: boolean;
 }
 
 export interface GachaPoolItem {
@@ -35,6 +39,8 @@ export const DEFAULT_GACHA_RULES: GachaRules = {
   tenGuarantee: 'rare',
   duplicatePoints: { common: 3, uncommon: 8, rare: 20, epic: 60, legendary: 150 },
   exchangeCost: { common: 20, uncommon: 50, rare: 120, epic: 350, legendary: 800 },
+  world: 'kingdom',
+  includePriced: true,
 };
 
 export function rarityRank(r: string | undefined): number {
@@ -51,6 +57,7 @@ export function parseGachaRules(raw: unknown): GachaRules {
   const d = DEFAULT_GACHA_RULES;
   const root = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const banners = (root.banners && typeof root.banners === 'object' ? root.banners : {}) as Record<string, unknown>;
+  const hasBanner = !!banners.standard && typeof banners.standard === 'object';
   const b = (banners.standard && typeof banners.standard === 'object' ? banners.standard : {}) as Record<string, unknown>;
   const cost = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : fallback);
 
@@ -91,11 +98,27 @@ export function parseGachaRules(raw: unknown): GachaRules {
   const epicAt = typeof pity.epicAt === 'number' && Number.isInteger(pity.epicAt) && pity.epicAt >= 0 ? pity.epicAt : d.epicAt;
   const tg = typeof pity.tenGuaranteeRarity === 'string' && isRarity(pity.tenGuaranteeRarity) ? pity.tenGuaranteeRarity : d.tenGuarantee;
 
-  return { costSingle: cost(b.costSingle, d.costSingle), costTen: cost(b.costTen, d.costTen), rates, epicAt, tenGuarantee: tg, duplicatePoints, exchangeCost };
+  // バナーがあるときは、書いていなければ world は絞らない・includePriced は false（サーバーの parse_gacha_config と同じ）。バナー自体がないときだけ既定値
+  const world = hasBanner ? (typeof b.world === 'string' ? b.world : undefined) : d.world;
+  const includePriced = hasBanner ? b.includePriced === true : d.includePriced;
+
+  return {
+    costSingle: cost(b.costSingle, d.costSingle),
+    costTen: cost(b.costTen, d.costTen),
+    rates,
+    epicAt,
+    tenGuarantee: tg,
+    duplicatePoints,
+    exchangeCost,
+    world,
+    includePriced,
+  };
 }
 
-/** ガチャの景品：ショップの全品から、ランク報酬（シーズン報酬だけでもらえる品）を除いたもの */
-export function gachaPool(shop: unknown): GachaPoolItem[] {
+/** ガチャの景品（サーバーの gacha::gacha_pool と同じ決まり）：ランク報酬でない品のうち、
+ *  gacha: true の品か、バナーの includePriced なら値段のある品も。そのうち world がバナーの world か "all" の品だけ
+ *  （バナーに world がなければ絞らない。品に world がなければ、バナーに world があるとき除く） */
+export function gachaPool(shop: unknown, rules: GachaRules = DEFAULT_GACHA_RULES): GachaPoolItem[] {
   const s = shop as { items?: unknown } | unknown[] | null | undefined;
   let items: Array<Record<string, unknown>> = [];
   if (Array.isArray(s)) items = s as Array<Record<string, unknown>>;
@@ -105,6 +128,8 @@ export function gachaPool(shop: unknown): GachaPoolItem[] {
   }
   return items
     .filter((x) => x.rankReward === undefined || x.rankReward === null)
+    .filter((x) => x.gacha === true || rules.includePriced)
+    .filter((x) => rules.world === undefined || x.world === rules.world || x.world === 'all')
     .map((x) => ({
       id: String(x.id),
       name: typeof x.name === 'string' ? x.name : String(x.id),

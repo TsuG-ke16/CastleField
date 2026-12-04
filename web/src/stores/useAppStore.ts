@@ -7,7 +7,7 @@ import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
 import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots } from '../engine/seatCosmetics';
-import { transferApi } from '../engine/rankedClient';
+import { clearIdentity, transferApi } from '../engine/rankedClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
 export type WalletMode = 'local' | 'server';
@@ -307,6 +307,8 @@ interface AppStoreState {
   /** お財布をサーバーに切りかえる（端末の所持品を1回だけ移す。コインは移らない） */
   enableServerWallet: () => Promise<{ ok: boolean; reason?: string }>;
   disableServerWallet: () => void;
+  /** サーバーのアカウントを消した（または使えなくなった）あとの後始末。端末の写し（コイン・スキン）は残す */
+  forgetServerAccount: () => void;
   /** 引き継ぎコードで、この端末を別の端末のゲストにする（お財布はサーバーに切りかえる） */
   redeemTransferCode: (code: string) => Promise<{ ok: boolean; reason?: string }>;
   refreshWallet: () => Promise<void>;
@@ -610,7 +612,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const rules = parseGachaRules(data.gacha);
       const cost = count === 10 ? rules.costTen : rules.costSingle;
       if (coins < cost) return null;
-      const pool = gachaPool(data.shop);
+      const pool = gachaPool(data.shop, rules);
       if (pool.length === 0) return null;
 
       const rolled = rollMany(rules, pool, Math.random, pityCount, count);
@@ -812,6 +814,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
       savePatch({ walletMode: 'local' });
+    },
+
+    forgetServerAccount: () => {
+      clearIdentity();
+      savePatch({ walletMode: 'local', rankedSummary: null, friendRequestCount: 0 });
     },
 
     refreshWallet: async () => {
