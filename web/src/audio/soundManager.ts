@@ -112,6 +112,13 @@ class SoundManager {
       window.addEventListener('keydown', unlock, { passive: true });
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (this.ctx && this.ctx.state === 'running') {
+              this.ctx.suspend().catch(() => {});
+            }
+          } else if (!this.muted && this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
           this.syncBgmTimer();
         });
       }
@@ -172,11 +179,17 @@ class SoundManager {
   public setMuted(muted: boolean) {
     this.muted = muted;
     Howler.mute(muted);
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+    }
     this.syncBgmTimer();
   }
 
   public setBgmMuted(muted: boolean) {
     this.bgmMuted = muted;
+    if (!muted && !this.muted && this.bgmMode !== 'none') {
+      this.ensureContext();
+    }
     this.syncBgmTimer();
   }
 
