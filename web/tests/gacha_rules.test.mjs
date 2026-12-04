@@ -42,7 +42,7 @@ test('gacha.json を読む・おかしな値は既定値にする', () => {
   assert.deepEqual(r.exchangeCost, gachaJson.exchangeCost);
 
   assert.deepEqual(parseGachaRules(undefined), DEFAULT_GACHA_RULES);
-  const bad = parseGachaRules({ banners: { standard: { costSingle: 0, rates: { mythic: 5 }, pity: { epicAt: -1, tenGuaranteeRarity: 'x' } } } });
+  const bad = parseGachaRules({ banners: { standard: { costSingle: 0, world: 'kingdom', includePriced: true, rates: { mythic: 5 }, pity: { epicAt: -1, tenGuaranteeRarity: 'x' } } } });
   assert.deepEqual(bad, DEFAULT_GACHA_RULES);
 });
 
@@ -123,4 +123,39 @@ test('ショップの値段：コインは price（null は買えない）、ポ
   assert.equal(shopPrice(rank, rules, true), null);
   // 値段を書いていない品はサーバーと同じく300
   assert.equal(shopPrice({ rarity: 'common' }, rules, false), 300);
+});
+
+test('景品：includePriced false なら gacha:true の品だけ。world が違う品は出ず、"all" は出る。ランク報酬は出ない', () => {
+  const shop = {
+    items: {
+      a: { gacha: true, world: 'kingdom' },
+      b: { price: 100, world: 'kingdom' },
+      c: { gacha: true, world: 'japan' },
+      d: { gacha: true, world: 'all' },
+      e: { price: 100, world: 'all' },
+      f: { gacha: true, world: 'kingdom', rankReward: 'season1' },
+      g: { gacha: true },
+    },
+  };
+  const ids = (rules) => gachaPool(shop, rules).map((x) => x.id);
+  const base = { ...DEFAULT_GACHA_RULES, world: 'kingdom' };
+  assert.deepEqual(ids({ ...base, includePriced: false }), ['a', 'd']);
+  assert.deepEqual(ids({ ...base, includePriced: true }), ['a', 'b', 'd', 'e']);
+  // world を書かなければ絞らない（world のない品も入る。ランク報酬は常に除く）
+  assert.deepEqual(ids({ ...base, world: undefined, includePriced: false }), ['a', 'c', 'd', 'g']);
+  // バナーの読み取り：書いてあれば従い、書いていなければ サーバーと同じ（world は絞らない・includePriced は false）
+  const rules = parseGachaRules({ banners: { standard: { world: 'japan', includePriced: false } } });
+  assert.equal(rules.world, 'japan');
+  assert.equal(rules.includePriced, false);
+  assert.deepEqual(ids(rules), ['c', 'd']);
+  const bare = parseGachaRules({ banners: { standard: {} } });
+  assert.equal(bare.world, undefined);
+  assert.equal(bare.includePriced, false);
+});
+
+test('景品：実データでは、ランク報酬以外の全品が景品になる', () => {
+  const rules = parseGachaRules(gachaJson);
+  const pool = gachaPool(shopJson, rules);
+  const expected = Object.entries(shopJson.items).filter(([, v]) => v.rankReward == null).map(([id]) => id);
+  assert.deepEqual(pool.map((x) => x.id), expected);
 });
