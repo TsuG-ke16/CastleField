@@ -9,6 +9,7 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
 import { FriendsPanel } from './FriendsPanel';
+import { AccountPanel } from './menu/AccountPanel';
 import { CardGuideScreen } from './CardGuideScreen';
 import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './MenuScreen.module.css';
@@ -76,7 +77,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [transferCode, setTransferCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [transferNote, setTransferNote] = useState<string | null>(null);
-  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide' | 'friends' | 'catalog'>('main');
+  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide' | 'friends' | 'account' | 'catalog'>('main');
   const [skinFilter, setSkinFilter] = useState<'all' | 'castle' | 'soldier' | 'back' | 'frame'>('all');
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
   const [tutorialResetNote, setTutorialResetNote] = useState(false);
@@ -118,6 +119,10 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   if (subPage === 'friends') {
     return <FriendsPanel onBack={() => setSubPage('main')} />;
+  }
+
+  if (subPage === 'account') {
+    return <AccountPanel onBack={() => setSubPage('main')} onDeleted={() => setTransferCode(null)} />;
   }
 
   if (subPage === 'skins') {
@@ -777,6 +782,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       action: () => setSubPage('missions'),
     },
     { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', badge: friendRequestCount > 0 ? `申請 ${friendRequestCount}件` : undefined, action: () => setSubPage('friends') },
+    { label: 'アカウント', desc: 'プロフィール・公開設定・データの書き出し・アカウントの削除', icon: 'friend', action: () => setSubPage('account') },
     { label: '戦績・対戦履歴', desc: `直近のバトル結果とログを確認（${matchHistory.length}件）`, icon: 'mission', action: () => setSubPage('history') },
     { label: '図鑑', desc: 'カード・魔物のくわしい説明、ストーリー、排出率', icon: 'catalog', action: () => setSubPage('catalog') },
     { label: '遊び方ガイド', desc: '属性相性と城攻め・合成の基本ルール', icon: 'help', action: () => setSubPage('guide') },

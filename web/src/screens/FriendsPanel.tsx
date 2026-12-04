@@ -1,11 +1,12 @@
 // メニューの「フレンド」。サーバー側（docs/v2-redesign/09-friends.md）の API を画面にしたもの。
 // フレンドの一覧・申請・ブロックに加えて、オンライン状態（オンライン・対戦中）と、対戦の招待（招く／届いた招待は FriendInviteToast）がある。観戦はまだない。
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../stores/useAppStore';
 import { GameButton } from '../components/ui/GameButton';
 import { ParchmentSheet } from '../components/ui/Surfaces';
 import { FramedAvatar } from '../components/ui/FramedAvatar';
+import { ProfileSheet } from './menu/AccountPanel';
 import { rankedApi } from '../engine/rankedClient';
 import {
   FRIEND_LIMITS,
@@ -42,12 +43,15 @@ function Row({
   sub,
   presence,
   incoming,
+  onOpen,
   children,
 }: {
   who: Person;
   sub?: string;
   presence?: 'online' | 'in_match';
   incoming?: boolean;
+  /** 押すとプロフィールを開く（アイコンと名前） */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const { name } = who;
@@ -66,6 +70,23 @@ function Row({
 
   return (
     <div className={rowClass}>
+      <div
+        style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 140px', minWidth: 0, cursor: onOpen ? 'pointer' : undefined }}
+        {...(onOpen
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-label': `${name} さんのプロフィール`,
+              onClick: onOpen,
+              onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpen();
+                }
+              },
+            }
+          : {})}
+      >
       {who.avatar ? (
         <span style={{ padding: who.iconFrame ? 7 : 0, flexShrink: 0 }}>
           <FramedAvatar
@@ -96,7 +117,7 @@ function Row({
           {[...name][0] || '?'}
         </span>
       )}
-      <div style={{ flex: '1 1 110px', minWidth: 0 }}>
+      <div style={{ flex: '1 1 0', minWidth: 0 }}>
         {/* 名前は人が入れた文字列。React の文字として出す（HTML にしない） */}
         <div style={{ fontSize: 14, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {presence === 'in_match' ? (
@@ -117,6 +138,7 @@ function Row({
         ) : sub ? (
           <div style={{ ...mutedStyle, whiteSpace: 'nowrap' }}>{sub}</div>
         ) : null}
+      </div>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginLeft: 'auto' }}>{children}</div>
     </div>
@@ -149,6 +171,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FriendSearchResult[] | null>(null);
   // 解除・ブロックは2回押して確かめる（押しまちがいで消さないように）
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; action: 'remove' | 'block' } | null>(null);
 
   useEffect(() => {
@@ -488,6 +511,7 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
             <Row
               key={e.userId}
               who={e}
+              onOpen={() => setProfileId(e.userId)}
               sub={statusLabel(e.status) ?? (dateLabel(e.addedAt) && `${dateLabel(e.addedAt)} から`)}
               presence={e.status === 'online' || e.status === 'in_match' ? e.status : undefined}
             >
@@ -540,6 +564,8 @@ export function FriendsPanel({ onBack }: { onBack: () => void }) {
           </ParchmentSheet>
         </>
       )}
+
+      {profileId && <ProfileSheet targetId={profileId} onClose={() => setProfileId(null)} />}
 
       {settings && (
         <>

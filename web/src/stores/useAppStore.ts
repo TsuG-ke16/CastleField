@@ -6,7 +6,7 @@ import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
 import { economyApi, type ServerWallet } from '../engine/economyClient';
-import { transferApi } from '../engine/rankedClient';
+import { clearIdentity, transferApi } from '../engine/rankedClient';
 import {
   DECK_PUSH_DELAY_MS,
   classifyPutResult,
@@ -327,6 +327,8 @@ interface AppStoreState {
   /** お財布をサーバーに切りかえる（端末の所持品を1回だけ移す。コインは移らない） */
   enableServerWallet: () => Promise<{ ok: boolean; reason?: string }>;
   disableServerWallet: () => void;
+  /** サーバーのアカウントを消した（または使えなくなった）あとの後始末。端末の写し（コイン・スキン）は残す */
+  forgetServerAccount: () => void;
   /** 引き継ぎコードで、この端末を別の端末のゲストにする（お財布はサーバーに切りかえる） */
   redeemTransferCode: (code: string) => Promise<{ ok: boolean; reason?: string }>;
   refreshWallet: () => Promise<void>;
@@ -742,7 +744,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const rules = parseGachaRules(data.gacha);
       const cost = count === 10 ? rules.costTen : rules.costSingle;
       if (coins < cost) return null;
-      const pool = gachaPool(data.shop);
+      const pool = gachaPool(data.shop, rules);
       if (pool.length === 0) return null;
 
       const rolled = rollMany(rules, pool, Math.random, pityCount, count);
@@ -924,6 +926,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (deckPushTimer) clearTimeout(deckPushTimer);
       deckPushTimer = null;
       savePatch({ walletMode: 'local', deckSync: { status: 'idle', message: null } });
+    },
+
+    forgetServerAccount: () => {
+      clearIdentity();
+      savePatch({ walletMode: 'local', rankedSummary: null, friendRequestCount: 0 });
     },
 
     refreshWallet: async () => {
