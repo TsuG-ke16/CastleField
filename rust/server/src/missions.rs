@@ -122,7 +122,7 @@ pub struct MissionProgress {
 }
 
 /// 1試合で席ごとに数えたもの（Room がイベントから数える）
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct MatchStats {
     pub fuses: u32,
     pub monsters: u32,

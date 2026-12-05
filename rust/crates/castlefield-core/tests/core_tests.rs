@@ -321,3 +321,61 @@ fn fast_simulation_completes_200_games_without_panics() {
     assert!(summary.p1_wins + summary.p2_wins > 180);
     assert!(summary.avg_turns > 3.0);
 }
+
+/// 操作の記録（action_log）：CPU どうしの試合を記録して、新しい Game に当て直すと、同じ盤面になる。
+/// 中から呼ばれた操作（play_card → defend など）は記録しない。JSON にしても同じ操作に戻る
+#[test]
+fn action_log_replays_to_the_same_board() {
+    use castlefield_core::action::LoggedAction;
+    for seed in [3u32, 11, 20261127] {
+        let mut cfg = load_real_config(seed);
+        cfg.rules.mulligan = true;
+        cfg.rules.deck_mode = "cost".into();
+        if let Some(setup) = cfg.setup.as_mut() {
+            setup.decks = Some(vec!["costBalance".into(), "costAssault".into()]);
+        }
+        let mut game = Game::new(cfg.clone()).unwrap();
+        game.enable_action_log();
+        let _ = game.start();
+        let mut rng = Mulberry32::new(seed ^ 777);
+        for pid in ["p1", "p2"] {
+            let ids = castlefield_core::ai::mulligan_choice(&game, pid);
+            let _ = game.mulligan(pid, &ids);
+        }
+        // 断られて盤面も変わらない操作（ok: false）・始まったあとの start は記録しない（記録が限りなく増えないように）
+        let n = game.take_action_log();
+        assert!(!game.play_card("no_such_card", None).ok);
+        assert!(!game.mulligan("p1", &[]).ok);
+        let _ = game.start();
+        assert!(game.take_action_log().is_empty());
+        assert!(game.action_log_intact());
+        let mut log_head = n;
+        let mut steps = 0;
+        while game.phase() != "gameOver" && steps < 400 {
+            let pid = game.acting_player_id().to_string();
+            run_cpu_turn(&mut game, &pid, CpuStrategy::Smart, &mut rng);
+            steps += 1;
+        }
+        log_head.extend(game.take_action_log());
+        let log = log_head;
+        assert!(log.len() > 10, "{}", log.len());
+        // 断られても盤面が変わった操作（手札が多すぎるときの end_turn は、捨てる場面に進む）は ok: false のまま残り、当て直しでも同じ結果になる
+        assert!(game.take_action_log().is_empty(), "出したら空になる");
+
+        let mut again = Game::new(cfg).unwrap();
+        for a in &log {
+            let back = LoggedAction::from_json_str(&a.to_json_string()).unwrap();
+            assert_eq!(&back, a);
+            assert_eq!(again.apply_action(&back.action), a.ok, "{a:?}");
+        }
+        for viewer in [None, Some("p1"), Some("p2")] {
+            assert_eq!(
+                game.get_state(viewer).to_json_string(),
+                again.get_state(viewer).to_json_string(),
+                "seed {seed}"
+            );
+        }
+        // 記録していない Game は、何も残さない
+        assert!(again.take_action_log().is_empty());
+    }
+}

@@ -9,6 +9,11 @@ impl Mulberry32 {
         Self { state: seed }
     }
 
+    /// 今の内部の値（`Mulberry32::new(state)` で同じ続きを作り直せる。サーバーが CPU の乱数を保存するのに使う）
+    pub fn state(&self) -> u32 {
+        self.state
+    }
+
     pub fn next_u32(&mut self) -> u32 {
         self.state = self.state.wrapping_add(0x6D2B_79F5);
         let mut t = self.state ^ (self.state >> 15);
