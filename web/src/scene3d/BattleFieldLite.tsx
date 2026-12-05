@@ -71,7 +71,16 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
           style={{ pointerEvents: props.highlightEnemyCastle ? 'auto' : 'none' }}
           aria-label="相手の城"
         >
-          <img src={oppCastleImg} alt="相手の城" className={styles.castleImg} />
+          <img
+            src={oppCastleImg}
+            alt="相手の城"
+            className={styles.castleImg}
+            style={
+              props.oppCastleFilter
+                ? { filter: [props.oppCastleFilter, 'drop-shadow(0 6px 10px rgba(34, 20, 8, 0.45))'].join(' ') }
+                : undefined
+            }
+          />
           {props.highlightEnemyCastle && <span className={styles.targetHintPill}>攻撃！</span>}
         </button>
 
@@ -130,7 +139,7 @@ export function BattleFieldLite(props: BattleFieldSceneProps) {
                               src={cardTypeToImagePath(s.type)}
                               alt={s.name || s.type}
                               className={`${styles.unitImg} ${pid === 'p1' ? styles.unitImgP1 : styles.unitImgP2} ${isSolTarget ? styles.unitImgTarget : ''}`}
-                              style={{ filter: pid === mySide ? props.mySoldierFilter : undefined }}
+                              style={{ filter: pid === mySide ? props.mySoldierFilter : props.oppSoldierFilter }}
                             />
                             <span
                               className={`${styles.statPill} ${pid === 'p1' ? styles.statPillP1 : styles.statPillP2}`}

@@ -13,6 +13,7 @@ import { coinTossFirst } from '../engine/coinToss';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
+import { cosmeticsToBoardFilters, opponentCosmetics, type SeatCosmeticsMap } from '../engine/seatCosmetics';
 import type { CardDef, GameEvent, GameState, HandCard, PlayTarget, StampDef } from '../engine/types';
 import { soundManager } from '../audio/soundManager';
 import { BattleFxOverlay, type BattleFxHandle } from '../pixi/BattleFxOverlay';
@@ -88,6 +89,8 @@ export function BattleScreen() {
   /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
   const [rematchPending, setRematchPending] = useState(false);
   const [rematchVotes, setRematchVotes] = useState<string[]>([]);
+  // 試合が始まるたびにサーバーから来る、席ごとの装備（最後に来たものを使う。来ないときは null）
+  const [seatCosmetics, setSeatCosmetics] = useState<SeatCosmeticsMap | null>(null);
   /** 「もう1回」が断られた理由・相手が部屋を出たか */
   const [rematchError, setRematchError] = useState<string | null>(null);
   const [opponentLeft, setOpponentLeft] = useState(false);
@@ -159,6 +162,7 @@ export function BattleScreen() {
   useEffect(() => {
     if (!data) return;
     let cancelled = false;
+    setSeatCosmetics(null);
     let unsub: (() => void) | undefined;
     let unsubState: (() => void) | undefined;
     let created: GameEngineAdapter | null = null;
@@ -211,6 +215,7 @@ export function BattleScreen() {
             serverUrl: onlineServerUrl,
             onStatus: (st) => !cancelled && setOnlineStatus(st),
             onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
+            onSeatCosmetics: (seats) => !cancelled && setSeatCosmetics(seats),
           });
           adapter = online;
           online.setRejectHandler((reason) => !cancelled && showToast(reason));
@@ -235,6 +240,7 @@ export function BattleScreen() {
               onStatus: (st: OnlineConnStatus) => !cancelled && setOnlineStatus(st),
               onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
               onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
+              onSeatCosmetics: (seats: SeatCosmeticsMap) => !cancelled && setSeatCosmetics(seats),
             };
             const online = resume
               ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
@@ -621,18 +627,26 @@ export function BattleScreen() {
     );
   }, [pMe?.castleHp, pMe?.castleMaxHp, gameState?.monsters?.length, gameState?.time]);
 
+  // 自分の見た目も、席の色（p1 青・p2 橙）の filter にそろえる（CPU 対戦・同じ端末では自分は p1 のまま）
+  const mySkinSide: 'blue' | 'orange' = activeSide === 'p2' ? 'orange' : 'blue';
   const myCastleFilter = useMemo(
-    () => getSkinFilter(data, selectedCastleSkin, 'blue'),
-    [data, selectedCastleSkin]
+    () => getSkinFilter(data, selectedCastleSkin, mySkinSide),
+    [data, selectedCastleSkin, mySkinSide]
   );
   const mySoldierFilter = useMemo(
-    () => getSkinFilter(data, selectedSoldierSkin, 'blue'),
-    [data, selectedSoldierSkin]
+    () => getSkinFilter(data, selectedSoldierSkin, mySkinSide),
+    [data, selectedSoldierSkin, mySkinSide]
   );
   const myBackFilter = useMemo(
-    () => getSkinFilter(data, selectedBackSkin, 'blue'),
-    [data, selectedBackSkin]
+    () => getSkinFilter(data, selectedBackSkin, mySkinSide),
+    [data, selectedBackSkin, mySkinSide]
   );
+
+  // 相手側（城・兵士）は、サーバーから来た相手の席の装備で描く。来ない・端末に無い品は既定の見た目
+  const oppBoardFilters = useMemo(() => {
+    const oppSeat: 'p1' | 'p2' = activeSide === 'p2' ? 'p1' : 'p2';
+    return cosmeticsToBoardFilters(data, opponentCosmetics(seatCosmetics, activeSide), oppSeat);
+  }, [data, seatCosmetics, activeSide]);
 
   const highlightRoadIds = useMemo(
     () => targets.map((t) => t.roadId).filter((x): x is string => Boolean(x)),
@@ -1389,6 +1403,8 @@ export function BattleScreen() {
           viewerSide={activeSide}
           myCastleFilter={myCastleFilter}
           mySoldierFilter={mySoldierFilter}
+          oppCastleFilter={oppBoardFilters.castleFilter}
+          oppSoldierFilter={oppBoardFilters.soldierFilter}
           highlightRoadIds={highlightRoadIds}
           highlightSoldierIds={highlightSoldierIds}
           highlightMonsterIds={highlightMonsterIds}
