@@ -459,8 +459,7 @@ fn create_ranked_room(
     }
     let game = recipe.build(&state.base_config)?;
     let mut room = Room::new(game, n as u32);
-    room.key = room_key.clone();
-    room.recipe = Some(recipe);
+    room.start_saving(room_key.clone(), recipe);
     room.seats.insert("p1".into(), first.name.clone());
     room.seats.insert("p2".into(), second.name.clone());
     room.ranked = Some(crate::RankedMeta {
@@ -483,7 +482,7 @@ fn create_ranked_room(
         toks.insert(t1.clone(), (room_key.clone(), "p1".into()));
         toks.insert(t2.clone(), (room_key.clone(), "p2".into()));
     }
-    room.persist(state);
+    let _ = room.persist(state);
     state
         .rooms
         .write()
@@ -1029,7 +1028,7 @@ pub async fn api_ranked_claim_idle(
     crate::settle_ranked(&state, &mut room);
     crate::progress::record_match(&state, &mut room);
     room.push_sync();
-    room.persist(&state);
+    let _ = room.persist(&state);
     (
         StatusCode::OK,
         Json(json!({ "ok": r.ok, "state": state_to_value(&room.game.get_state(Some(&seat))) })),

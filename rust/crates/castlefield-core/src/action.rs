@@ -38,7 +38,8 @@ pub enum GameAction {
     },
 }
 
-/// 記録した1つの操作と、そのときの結果（ok）。当て直しで結果が変わったら、データが変わったと分かる
+/// 記録した1つの操作と、そのときの結果（ok）。断られて盤面も変わらなかった操作は記録しない。
+/// 当て直しで結果が変わったら、データが変わったと分かる
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoggedAction {
     pub action: GameAction,

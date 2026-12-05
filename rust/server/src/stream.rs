@@ -139,7 +139,7 @@ impl Drop for SeatGuard {
             room.seat_disconnected(&self.seat);
             room.seen((self.state.clock)());
             // 最後に人がいた時刻と seq を保存する（再起動のあとの後片付けの判定に使う）
-            room.persist(&self.state);
+            let _ = room.persist(&self.state);
         }
     }
 }
@@ -174,7 +174,7 @@ async fn handle_ws(
         let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         room.seat_connected(&seat_id);
         room.seen((state.clock)());
-        room.persist(&state);
+        let _ = room.persist(&state);
         SequencedMsg {
             seq: room.seq,
             kind: "event".into(),
