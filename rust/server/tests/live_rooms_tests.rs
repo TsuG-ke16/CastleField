@@ -139,6 +139,22 @@ async fn snapshot(e: &Env, tokens: &[&str]) -> Vec<Value> {
     out
 }
 
+/// 再起動の前とあとで、盤面・出せるカード・強化が同じ。seq は大きく進んでいる（戻らない。live.rs の RESTORE_SEQ_GAP）
+fn same_board(before: &[Value], after: &[Value]) {
+    assert_eq!(before.len(), after.len());
+    for (b, a) in before.iter().zip(after) {
+        for k in ["state", "playable", "upgrades"] {
+            assert_eq!(b[k], a[k], "{k}");
+        }
+        assert!(
+            a["seq"].as_u64().unwrap() >= b["seq"].as_u64().unwrap() + 10_000,
+            "{} → {}",
+            b["seq"],
+            a["seq"]
+        );
+    }
+}
+
 /// 人の席を1歩進める（マリガンはそのまま・防御は受ける・捨てる場面は先頭から捨てる・
 /// メインは出せるカードを1枚出す。1手番に2枚まで出したら、ターンを終える）。決着していれば false
 async fn step(e: &Env, seats: &BTreeMap<String, String>, plays: &mut u32) -> bool {
@@ -270,7 +286,7 @@ async fn passphrase_room_survives_restart_and_rewards_once() {
 
     e.restart();
     let after = snapshot(&e, &toks(&seats)).await;
-    assert_eq!(before, after, "盤面・出せるカード・強化・seq が同じ");
+    same_board(&before, &after);
 
     // 続けて操作できて、決着する
     let st = finish(&e, &seats).await;
@@ -312,7 +328,7 @@ async fn cpu_room_survives_restart_and_cpu_keeps_playing() {
 
     e.restart();
     let after = snapshot(&e, &[&t]).await;
-    assert_eq!(before, after);
+    same_board(&before, &after);
 
     // 人がターンを終えると、CPU が動いて、また人の番になる
     let mut turned = false;
@@ -381,7 +397,7 @@ async fn ranked_room_survives_restart_and_settles_once() {
 
     e.tick(5 * 60_000);
     e.restart();
-    assert_eq!(snapshot(&e, &toks(&seats)).await, before);
+    same_board(&before, &snapshot(&e, &toks(&seats)).await);
     // 待合室でも、同じ試合（同じ鍵）を聞き直せる（ページを読み直した人がつなぎ直す）
     let status_after = post(&e, "/api/ranked/status", &a).await;
     assert_eq!(status_after["state"], "matched", "{status_after}");
@@ -457,11 +473,8 @@ async fn rematch_survives_restart() {
     assert_eq!(before[0]["state"]["winner"], Value::Null);
 
     e.restart();
-    assert_eq!(
-        snapshot(&e, &toks(&seats)).await,
-        before,
-        "新しい試合の盤面"
-    );
+    // 新しい試合の盤面
+    same_board(&before, &snapshot(&e, &toks(&seats)).await);
     steps(&e, &seats, 4).await;
     finish(&e, &seats).await;
     // 新しい試合の経験値は入る（前の試合のぶんは二重にならない）
@@ -571,7 +584,7 @@ async fn broken_or_stale_rooms_are_dropped_others_restored() {
     });
 
     // 作り直した部屋は、同じ盤面で続けられる
-    assert_eq!(snapshot(&e, &toks(&good)).await, before);
+    same_board(&before, &snapshot(&e, &toks(&good)).await);
     steps(&e, &good, 4).await;
     // 捨てた部屋・全員が出た部屋の鍵は、もう使えない
     for s in [&bad_op, &bad_board, &bad_json, &bad_len, &huge_len, &gone] {
@@ -683,4 +696,61 @@ async fn ranked_restore_points_to_the_unfinished_match() {
     }
     let q = post(&e, "/api/ranked/queue", &a).await;
     assert_eq!(q["state"], "matched", "試合中なのに待ち行列に入らない");
+}
+
+/// getState は何も変えないので、操作に数えない（ランクマッチの放置の時計を戻さない）
+#[tokio::test]
+async fn get_state_does_not_reset_the_idle_clock() {
+    let e = env("idle");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let seats = match_ranked(&e, &a, &b).await;
+    steps(&e, &seats, 2).await;
+    let st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    assert_eq!(st["phase"], "main");
+    let cur = st["currentPlayer"].as_str().unwrap().to_string();
+    let other = seats.iter().find(|(s, _)| **s != cur).unwrap().1.clone();
+    // 手番の人が、操作せずに getState だけを送り続ける
+    for _ in 0..200 {
+        let _ = act(&e, &seats[&cur], "getState", json!([])).await;
+    }
+    let c = post(&e, "/api/ranked/claimIdle", &json!({ "token": other })).await;
+    assert_eq!(c["ok"], true, "{c}");
+}
+
+/// 決着していて反映の印がない部屋（印を保存できなかった・落ちた）は、作り直したときに反映する（次の操作を待たない）。そのあとは二重にしない
+#[tokio::test]
+async fn pending_rewards_are_applied_when_the_room_is_rebuilt() {
+    let mut e = env("pending");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let seats = join2(&e, "live-pending", &a, &b).await;
+    finish(&e, &seats).await;
+    let xa = xp_of(&e, &a).await;
+    assert!(xa > 0);
+    // 印だけが保存されていない状態にする
+    e.with_db_stopped(|db| {
+        let txn = db.begin_write().unwrap();
+        {
+            let mut rooms = txn.open_table(ROOMS).unwrap();
+            let meta = rooms
+                .get("live-pending")
+                .unwrap()
+                .unwrap()
+                .value()
+                .to_string();
+            let mut m: Value = serde_json::from_str(&meta).unwrap();
+            assert_eq!(m["progressRecorded"], true);
+            m["progressRecorded"] = json!(false);
+            rooms
+                .insert("live-pending", m.to_string().as_str())
+                .unwrap();
+        }
+        txn.commit().unwrap();
+    });
+    // 作り直したときに反映される（だれも操作していない）
+    assert_eq!(xp_of(&e, &a).await, xa * 2);
+    e.restart();
+    let _ = act(&e, &seats["p1"], "getState", json!([])).await;
+    assert_eq!(xp_of(&e, &a).await, xa * 2, "もう反映しない");
 }
