@@ -1,6 +1,8 @@
 import type { GameEngineAdapter } from './adapter';
 import { judgePlayable, readActionResult } from './onlineRules';
-import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type UpgradeAvailability } from './onlineClient';
+import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type StreamPacket, type UpgradeAvailability } from './onlineClient';
+import { loadOnlineRoom, markPacketProcessed } from './onlineResume';
+import { resumeLastSeq } from './resumeRules';
 import { parseSeatCosmetics, type SeatCosmeticsMap } from './seatCosmetics';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
@@ -16,6 +18,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   /** サーバーが送ってきた「今買える強化」 */
   private upgradeAvail: UpgradeAvailability | null = null;
   public readonly seatId: 'p1' | 'p2';
+  /** いま画面に配っている知らせの seq（イベントの listener が、記録の印に使う） */
+  public currentEventSeq: number | undefined;
 
   private constructor(
     private data: LoadedGameData,
@@ -129,35 +133,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     this.socket = new OnlineRoomSocket(
       this.token,
       (pkt) => {
-        if (pkt.state) {
-          this.setPlayable(pkt.playable, pkt.upgrades);
-          this.emitState(pkt.state);
-        }
-        if (pkt.event) {
-          // 接続の知らせはゲームのイベントではないので、ここで受け取って画面に伝える
-          const ev = pkt.event as { type?: string; playerId?: string; connected?: boolean; seats?: Record<string, boolean> };
-          const opp = this.seatId === 'p1' ? 'p2' : 'p1';
-          if (ev.type === 'seatConnection') {
-            if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
-            return;
-          }
-          if (ev.type === 'seatCosmetics') {
-            const seats = parseSeatCosmetics(pkt.event);
-            if (seats) this.onSeatCosmetics?.(seats);
-            return;
-          }
-          if (ev.type === 'rematchVotes') {
-            const votes = (pkt.event as { votes?: string[] }).votes;
-            this.onRematchVotes?.(Array.isArray(votes) ? votes : []);
-            return;
-          }
-          if (ev.type === 'seatConnections') {
-            // 相手がまだ入っていない（席がない）ときは、切れたとはみなさない
-            if (ev.seats && opp in ev.seats) this.onOpponentConnection?.(Boolean(ev.seats[opp]));
-            return;
-          }
-          for (const listener of this.listeners) listener(pkt.event);
-        }
+        this.handlePacket(pkt);
+        // 画面が処理し終えたあとで、seq を覚える（受け取った直後に読み直されても、処理していない知らせは送り直される）
+        this.currentEventSeq = undefined;
+        markPacketProcessed(this.token, pkt.seq, this.cachedState.phase);
       },
       (st) => {
         if (st === 'open' && this.cachedState.phase === 'ready') {
@@ -166,9 +145,43 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
           this.onStatus?.(st);
         }
       },
-      this.serverUrl
+      this.serverUrl,
+      resumeLastSeq(loadOnlineRoom(), this.token)
     );
     this.socket.connect();
+  }
+
+  private handlePacket(pkt: StreamPacket): void {
+    if (pkt.state) {
+      this.setPlayable(pkt.playable, pkt.upgrades);
+      this.emitState(pkt.state);
+    }
+    if (pkt.event) {
+      // 接続の知らせはゲームのイベントではないので、ここで受け取って画面に伝える
+      const ev = pkt.event as { type?: string; playerId?: string; connected?: boolean; seats?: Record<string, boolean> };
+      const opp = this.seatId === 'p1' ? 'p2' : 'p1';
+      if (ev.type === 'seatConnection') {
+        if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
+        return;
+      }
+      if (ev.type === 'seatCosmetics') {
+        const seats = parseSeatCosmetics(pkt.event);
+        if (seats) this.onSeatCosmetics?.(seats);
+        return;
+      }
+      if (ev.type === 'rematchVotes') {
+        const votes = (pkt.event as { votes?: string[] }).votes;
+        this.onRematchVotes?.(Array.isArray(votes) ? votes : []);
+        return;
+      }
+      if (ev.type === 'seatConnections') {
+        // 相手がまだ入っていない（席がない）ときは、切れたとはみなさない
+        if (ev.seats && opp in ev.seats) this.onOpponentConnection?.(Boolean(ev.seats[opp]));
+        return;
+      }
+      this.currentEventSeq = pkt.seq;
+      for (const listener of this.listeners) listener(pkt.event);
+    }
   }
 
   getState(_viewerId: string | null): GameState {

@@ -59,7 +59,7 @@ test('つなぎ直しの記録：通信の失敗では残し、はっきり断�
   assert.deepEqual(await judgeResume(async () => ({ ok: false, reason: '知らない鍵です', httpStatus: 403 })), { kind: 'gone' });
   assert.deepEqual(await judgeResume(async () => ({ ok: false, httpStatus: 404 })), { kind: 'gone' });
   // 試合が終わっている → 消す
-  assert.deepEqual(await judgeResume(async () => ({ result: { ok: true }, state: { phase: 'gameOver' }, httpStatus: 200 })), { kind: 'gone' });
+  assert.deepEqual(await judgeResume(async () => ({ result: { ok: true }, state: { phase: 'gameOver' }, httpStatus: 200 })), { kind: 'finished', state: { phase: 'gameOver' } });
 });
 
 test('マリガンの相手待ち：自分が pending から消えたら待ち。pending を送らないサーバーでは待ちにしない', () => {

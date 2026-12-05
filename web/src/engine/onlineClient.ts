@@ -101,7 +101,7 @@ export async function sendOnlineAction(
 export class OnlineRoomSocket {
   private ws: WebSocket | null = null;
   private closedByCaller = false;
-  private lastSeq = 0;
+  private lastSeq: number;
   private retryDelayMs = 500;
   private retryTimer: number | null = null;
 
@@ -109,8 +109,12 @@ export class OnlineRoomSocket {
     private token: string,
     private onPacket: (packet: StreamPacket) => void,
     private onStatus?: (status: 'connecting' | 'open' | 'reconnecting' | 'closed') => void,
-    private serverUrl?: string
-  ) {}
+    private serverUrl?: string,
+    /** 読み直したあとのつなぎ直しなら、画面が処理し終えた seq（そこから先の知らせを送り直してもらう） */
+    initialSeq = 0
+  ) {
+    this.lastSeq = initialSeq;
+  }
 
   connect(): void {
     this.closedByCaller = false;
