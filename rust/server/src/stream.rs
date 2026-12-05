@@ -118,8 +118,7 @@ pub(crate) async fn api_ws(
     else {
         return (StatusCode::NOT_FOUND, "room missing").into_response();
     };
-    let clock = state.clock.clone();
-    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq, clock))
+    ws.on_upgrade(move |socket| handle_ws(socket, room_arc, seat_id, q.last_seq, state))
 }
 
 /// その席向けの今の盤面
@@ -132,13 +131,15 @@ fn snapshot_for(room_arc: &Arc<Mutex<Room>>, seat_id: &str) -> SequencedMsg {
 struct SeatGuard {
     room: Arc<Mutex<Room>>,
     seat: String,
-    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    state: Arc<AppState>,
 }
 impl Drop for SeatGuard {
     fn drop(&mut self) {
         if let Ok(mut room) = self.room.lock() {
             room.seat_disconnected(&self.seat);
-            room.seen((self.clock)());
+            room.seen((self.state.clock)());
+            // 最後に人がいた時刻と seq を保存する（再起動のあとの後片付けの判定に使う）
+            room.persist(&self.state);
         }
     }
 }
@@ -148,7 +149,7 @@ async fn handle_ws(
     room_arc: Arc<Mutex<Room>>,
     seat_id: String,
     last_seq: u64,
-    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    state: Arc<AppState>,
 ) {
     let (missed, snapshot_msg, cosmetics_msg, mut rx) = {
         let room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,7 +173,8 @@ async fn handle_ws(
     let conn_msg = {
         let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         room.seat_connected(&seat_id);
-        room.seen(clock());
+        room.seen((state.clock)());
+        room.persist(&state);
         SequencedMsg {
             seq: room.seq,
             kind: "event".into(),
@@ -185,7 +187,7 @@ async fn handle_ws(
     let _guard = SeatGuard {
         room: room_arc.clone(),
         seat: seat_id.clone(),
-        clock,
+        state,
     };
 
     // 取りこぼしたイベントを送ってから、今の盤面を送る（つなぎ直したあとも盤面が必ずそろう）

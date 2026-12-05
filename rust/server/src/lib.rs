@@ -7,6 +7,7 @@ pub mod economy;
 pub mod friends;
 pub mod gacha;
 pub mod home;
+pub mod live;
 pub mod missions;
 pub mod profile;
 pub mod progress;
@@ -44,6 +45,7 @@ pub(crate) use economy::{load_profile, save_profile};
 pub use economy::{
     EconomyProfile, GachaLog, LedgerEntry, DEFAULT_SKINS, GACHA_HISTORY_MAX, LEDGER_MAX,
 };
+pub use live::{ExtraDeck, GameRecipe};
 pub(crate) use room::state_to_value;
 pub use room::{
     busy_users, filter_event_for, playable_for, settle_ranked, sweep_rooms, upgrades_for,
@@ -191,6 +193,12 @@ pub fn create_state_with_clock(
             let _ = write_txn
                 .open_table(ranked::TRANSFER_TABLE)
                 .map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(live::LIVE_ROOMS_TABLE)
+                .map_err(|e| e.to_string())?;
+            let _ = write_txn
+                .open_table(live::LIVE_OPS_TABLE)
+                .map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
     }
@@ -211,7 +219,7 @@ pub fn create_state_with_clock(
         .unwrap_or(Value::Null);
     let gacha_pool = gacha::gacha_pool(&gacha, &shop_items, &shop_json);
     let stamp_ids = load_stamp_ids(data_dir)?;
-    Ok(Arc::new(AppState {
+    let state = AppState {
         started_at: Instant::now(),
         base_config,
         shop_items,
@@ -239,7 +247,10 @@ pub fn create_state_with_clock(
         missions_cfg,
         deck_modes,
         cost_deck_data,
-    }))
+    };
+    // 再起動の前に試合中だった部屋を、保存した記録から作り直す（live.rs）
+    live::restore_rooms(&state);
+    Ok(Arc::new(state))
 }
 
 /// API の本文の上限（CLAUDE.md STEP 4「大きすぎる本文（16KB 超）は 413」）
