@@ -114,6 +114,30 @@
   gap: 5px;
 }
 
+/* マイデッキのクラウド保存のようす（サーバー保存のときだけ） */
+.syncNote {
+  flex-shrink: 0;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--cf-radius-sm);
+  background: rgba(255, 248, 228, 0.9);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--cf-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.syncNote[data-state='error'] {
+  color: var(--cf-ruby-lo);
+}
+
+.syncNote[data-state='conflict'] {
+  color: var(--cf-wood-lo);
+  background: rgba(255, 227, 122, 0.92);
+}
+
 .renameInput {
   width: 100%;
   padding: 5px 8px;
@@ -439,4 +463,73 @@
   .cardsCol {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+/* マイデッキの控え（戻す画面） */
+.backupSheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(78vh, 640px);
+}
+
+.backupList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.backupItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--cf-radius-sm);
+  background: rgba(255, 248, 228, 0.9);
+  border: 1.5px solid #c9a25e;
+}
+
+.backupHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.backupKind {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  background: var(--cf-stone);
+}
+
+.backupKind[data-kind='conflict'] {
+  background: rgba(255, 227, 122, 0.92);
+}
+
+.backupNames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cf-ink-muted);
+}
+
+.backupNames span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backupNames span[data-active='true'] {
+  color: var(--cf-ink);
 }
