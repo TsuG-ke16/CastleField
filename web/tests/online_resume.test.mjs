@@ -3,14 +3,224 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RESUME_FINISHED_WINDOW_MS,
-  applyProcessed,
+  SHARED_RECORD_LIMIT,
+  addSharedRecord,
+  applyPacket,
   applyRecorded,
   carryMarks,
+  decideRoomResume,
+  mergeSharedRecords,
   resumeLastSeq,
+  ringSeq,
   shouldRecordFromSnapshot,
   shouldRecordGameOverEvent,
   shouldResumeFinished,
+  stepPacket,
 } from '../src/engine/resumeRules.ts';
+
+// サーバー（rust/server/src/stream.rs・room.rs）が送るパケットの形
+const ev = (seq, type, extra = {}) => ({ kind: 'event', seq, event: { type, ...extra } });
+const st = (seq, phase) => ({ kind: 'state', seq, state: { phase, winner: phase === 'gameOver' ? 'p2' : undefined } });
+
+/** 1本の接続で、パケットを順番どおりに処理する（adapter の start と同じ：最初の盤面で「送り直しが済んだ」） */
+function runConnection(marks, token, packets, now, shared = []) {
+  let first = true;
+  const records = [];
+  const replays = [];
+  for (const p of packets) {
+    const merged = marks ? mergeSharedRecords(marks, shared) : marks;
+    const step = stepPacket(merged, token, p, { firstStateOfConnection: !!p.state && first, now });
+    if (p.state) first = false;
+    marks = step.marks;
+    if (step.record) {
+      records.push({ from: step.record, seq: marks.recordedOverSeq });
+      shared = addSharedRecord(shared, { token, seq: marks.recordedOverSeq, at: now });
+    }
+    if (step.replay) replays.push(p.seq);
+  }
+  return { marks, records, replays, shared };
+}
+
+/** つないだときにサーバーが送る順（stream.rs の handle_ws）：取りこぼし（リングにあれば）→ 盤面 → seatCosmetics → seatConnections */
+function serverReplay(ring, lastSeq, roomSeq, phase) {
+  const oldest = ring.length ? ring[0].seq : roomSeq + 1;
+  const missed = lastSeq > 0 && lastSeq + 1 >= oldest ? ring.filter((m) => m.seq > lastSeq) : [];
+  return [...missed, st(roomSeq, phase), ev(roomSeq, 'seatCosmetics', { seats: {} }), ev(roomSeq, 'seatConnections', { seats: { p1: true, p2: true } })];
+}
+
+// 試合の終わりごろのリング（36〜39 は試合中、40 で城が落ち、41 gameOver、42 progressResult）
+const RING = [ev(36, 'turnStarted'), ev(37, 'cardPlayed'), ev(38, 'soldierDeployed'), ev(39, 'turnStarted'), ev(40, 'castleDamaged'), ev(41, 'gameOver', { winner: 'p2' }), ev(42, 'progressResult', { changes: {} })];
+const T0 = 1_000_000;
+
+test('リングに入る知らせだけが seq を進める（盤面・seatCosmetics・seatConnections は今の seq を借りるので進めない）', () => {
+  assert.equal(ringSeq(ev(5, 'cardPlayed')), 5);
+  assert.equal(ringSeq(ev(6, 'seatConnection', { connected: true })), 6);
+  assert.equal(ringSeq(ev(7, 'rankedResult')), 7);
+  assert.equal(ringSeq(st(9, 'main')), undefined);
+  assert.equal(ringSeq(ev(9, 'seatCosmetics')), undefined);
+  assert.equal(ringSeq(ev(9, 'seatConnections')), undefined);
+  assert.equal(ringSeq({ kind: 'event', event: { type: 'x' } }), undefined);
+  // 盤面が先の seq を持ってきても、まだ届いていない知らせ（48・49）を飛び越えない
+  let m = { token: 't', processedSeq: 47 };
+  m = applyPacket(m, st(50, 'main'));
+  m = applyPacket(m, ev(50, 'seatConnections'));
+  assert.equal(m.processedSeq, 47);
+  m = applyPacket(m, ev(48, 'cardPlayed'));
+  assert.equal(m.processedSeq, 48);
+  // seq は戻らない
+  assert.equal(applyPacket({ token: 't', processedSeq: 9 }, ev(3, 'cardPlayed')).processedSeq, 9);
+});
+
+test('inGame はサーバーの盤面の phase だけで決める。記録済みの決着より前の盤面・決着・待機では立てない', () => {
+  // 知らせのパケットでは立てない（知らせを処理している間の手元の盤面は、決着前の古いもののことがある）
+  assert.equal(applyPacket({ token: 't' }, ev(5, 'cardPlayed')).inGame, undefined);
+  assert.deepEqual(applyPacket({ token: 't' }, st(5, 'main')), { token: 't', inGame: true, inGameSeq: 5 });
+  assert.equal(applyPacket({ token: 't' }, st(0, 'mulligan')).inGame, true);
+  assert.equal(applyPacket({ token: 't' }, st(5, 'ready')).inGame, undefined);
+  assert.equal(applyPacket({ token: 't' }, st(5, 'gameOver')).inGame, undefined);
+  assert.equal(applyPacket({ token: 't', recordedOverSeq: 41, inGame: false }, st(41, 'main')).inGame, false);
+  assert.equal(applyPacket({ token: 't', recordedOverSeq: 41, inGame: false }, st(50, 'mulligan')).inGame, true);
+});
+
+test('H1：生の決着（gameOver → progressResult → 盤面）のあと inGame は残らず、結果画面で読み直しても二度記録しない', () => {
+  // 試合中に盤面を見ている
+  let { marks } = runConnection({ token: 't' }, 't', [st(35, 'main'), ...RING.slice(0, 5)], T0);
+  assert.equal(marks.inGame, true);
+  assert.equal(marks.processedSeq, 40);
+  // 決着：サーバーは gameOver の知らせ → progressResult → 盤面（sync）の順に送る
+  const live = runConnection(marks, 't', [RING[5], RING[6], st(42, 'gameOver')], T0);
+  assert.deepEqual(live.records, [{ from: 'event', seq: 41 }]);
+  // 修正前は、知らせの処理のたびに手元の古い phase（main）で inGame を立て直し、{ processedSeq:42, inGame:true, recordedOverSeq:41 } になっていた
+  assert.equal(live.marks.inGame, false);
+  assert.equal(live.marks.processedSeq, 42);
+  assert.equal(live.marks.recordedOverSeq, 41);
+  assert.equal(live.marks.overAt, T0);
+  assert.equal(shouldRecordFromSnapshot(live.marks, 't', 'gameOver'), false);
+});
+
+test('決着後 30 秒以内の読み直し：gameOver から送り直してもらい、結果画面の知らせは出し直すが、記録はしない', () => {
+  const marks = { token: 't', processedSeq: 42, recordedOverSeq: 41, inGame: false, overAt: T0 };
+  const now = T0 + 5000;
+  assert.equal(decideRoomResume('finished', marks, now), 'resume');
+  const lastSeq = resumeLastSeq(marks, 't', { phase: 'gameOver', now });
+  assert.equal(lastSeq, 40);
+  // つなぎ直すと、自分の接続の知らせ（seatConnection）がリングに入る
+  const ring = [...RING, ev(43, 'seatConnection', { playerId: 'p1', connected: true })];
+  const packets = serverReplay(ring, lastSeq, 43, 'gameOver');
+  assert.deepEqual(packets.slice(0, 3).map((p) => p.event.type), ['gameOver', 'progressResult', 'seatConnection']);
+  const r = runConnection(marks, 't', packets, now);
+  assert.deepEqual(r.records, []);
+  assert.deepEqual(r.replays, [41]);
+  assert.equal(r.marks.inGame, false);
+  assert.equal(r.marks.recordedOverSeq, 41);
+  assert.equal(r.marks.processedSeq, 43);
+  // 試合中の盤面からのつなぎ直しなら、さかのぼらない
+  assert.equal(resumeLastSeq(marks, 't', { phase: 'main', now }), 42);
+});
+
+test('決着後 30 秒たってからの読み直し：結果画面へはつながず、記録を消す（ホームへ）。さかのぼりもしない', () => {
+  const marks = { token: 't', processedSeq: 42, recordedOverSeq: 41, inGame: false, overAt: T0 };
+  const now = T0 + RESUME_FINISHED_WINDOW_MS;
+  assert.equal(decideRoomResume('finished', marks, now), 'clear');
+  assert.equal(resumeLastSeq(marks, 't', { phase: 'gameOver', now }), 42);
+});
+
+test('読み直しの間に決着した（リングにある）：送り直しの gameOver から 1 回だけ記録する', () => {
+  const marks = { token: 't', processedSeq: 39, inGame: true, inGameSeq: 38 };
+  const now = T0 + 2000;
+  assert.equal(decideRoomResume('finished', marks, now), 'resume');
+  const lastSeq = resumeLastSeq(marks, 't', { phase: 'gameOver', now });
+  assert.equal(lastSeq, 39);
+  const r = runConnection(marks, 't', serverReplay(RING, lastSeq, 42, 'gameOver'), now);
+  assert.deepEqual(r.records, [{ from: 'event', seq: 41 }]);
+  assert.equal(r.marks.inGame, false);
+  // もう一度読み直して送り直されても、記録しない
+  const again = runConnection(r.marks, 't', serverReplay(RING, resumeLastSeq(r.marks, 't', { phase: 'gameOver', now }), 42, 'gameOver'), now + 1000);
+  assert.deepEqual(again.records, []);
+  assert.deepEqual(again.replays, [41]);
+});
+
+test('リングからあふれた（盤面だけ届いた）：その接続の最初の盤面で、盤面の seq を印にして 1 回だけ記録する', () => {
+  const marks = { token: 't', processedSeq: 10, inGame: true, inGameSeq: 9 };
+  const ring = RING.map((m) => ({ ...m, seq: m.seq + 300 })); // 11 からあとは捨てられている
+  const now = T0 + 2000;
+  const r = runConnection(marks, 't', serverReplay(ring, resumeLastSeq(marks, 't', { phase: 'gameOver', now }), 342, 'gameOver'), now);
+  assert.deepEqual(r.records, [{ from: 'snapshot', seq: 342 }]);
+  assert.equal(r.marks.inGame, false);
+  // 盤面は processedSeq を進めない（つぎのつなぎ直しでも、取りこぼしを飛び越えない）
+  assert.equal(r.marks.processedSeq, 10);
+  // 読み直しても、もう記録しない
+  const again = runConnection(r.marks, 't', serverReplay(ring, resumeLastSeq(r.marks, 't', { phase: 'gameOver', now }), 342, 'gameOver'), now + 500);
+  assert.deepEqual(again.records, []);
+  // 生きている接続の 2 枚目以降の盤面では記録しない（送り直しが済む前に決めない）
+  const live = runConnection({ token: 't', inGame: true, inGameSeq: 5 }, 't', [st(5, 'main'), st(9, 'gameOver')], now);
+  assert.deepEqual(live.records, []);
+});
+
+test('もう1回：前の決着の印は残し、新しい試合の盤面で inGame が立ち、新しい gameOver は記録する', () => {
+  let marks = { token: 't', processedSeq: 42, recordedOverSeq: 41, inGame: false, overAt: T0 };
+  const rematch = [ev(43, 'rematchVotes', { votes: ['p1'] }), ev(44, 'rematchVotes', { votes: ['p1', 'p2'] }), ev(45, 'seatCosmetics', { seats: {} }), ev(46, 'gameStarted'), st(46, 'mulligan')];
+  let r = runConnection(marks, 't', rematch, T0 + 3000);
+  marks = r.marks;
+  assert.equal(marks.inGame, true);
+  assert.equal(marks.inGameSeq, 46);
+  assert.equal(marks.processedSeq, 46);
+  // 新しい試合の途中で読み直しても、前の gameOver まではさかのぼらない
+  assert.equal(resumeLastSeq(marks, 't', { phase: 'main', now: T0 + 4000 }), 46);
+  r = runConnection(marks, 't', [ev(90, 'gameOver', { winner: 'p1' }), st(90, 'gameOver')], T0 + 60000);
+  assert.deepEqual(r.records, [{ from: 'event', seq: 90 }]);
+  assert.equal(r.marks.inGame, false);
+});
+
+test('タブの複製：片方が記録した決着は、もう片方（同じ sessionStorage の写し）で記録しない', () => {
+  // 試合中に複製した（両方のタブが同じ印を持つ）
+  const copy = { token: 't', processedSeq: 40, inGame: true, inGameSeq: 38 };
+  const a = runConnection({ ...copy }, 't', [RING[5], RING[6], st(42, 'gameOver')], T0);
+  assert.deepEqual(a.records, [{ from: 'event', seq: 41 }]);
+  // B も同じ gameOver を受け取るが、localStorage の印で記録済みとわかる
+  const b = runConnection({ ...copy }, 't', [RING[5], RING[6], st(42, 'gameOver')], T0 + 10, a.shared);
+  assert.deepEqual(b.records, []);
+  assert.deepEqual(b.replays, [41]);
+  // B が読み直したとき（B の sessionStorage は inGame のまま）：記録済みとみなし、結果画面へつないで送り直しを受けるが、記録しない
+  const bSaved = mergeSharedRecords({ ...copy }, a.shared);
+  assert.equal(bSaved.inGame, false);
+  assert.equal(bSaved.recordedOverSeq, 41);
+  assert.equal(decideRoomResume('finished', bSaved, T0 + 1000), 'resume');
+  const lastSeq = resumeLastSeq(bSaved, 't', { phase: 'gameOver', now: T0 + 1000 });
+  const br = runConnection(bSaved, 't', serverReplay(RING, lastSeq, 42, 'gameOver'), T0 + 1000, a.shared);
+  assert.deepEqual(br.records, []);
+  // リングからあふれていても（盤面だけ）、記録しない
+  const bo = runConnection({ ...copy, processedSeq: 1 }, 't', [st(400, 'gameOver')], T0 + 1000, a.shared);
+  assert.deepEqual(bo.records, []);
+  // 記録より後の試合（もう1回）の inGame は下ろさない
+  assert.equal(mergeSharedRecords({ token: 't', inGame: true, inGameSeq: 50, recordedOverSeq: 20 }, a.shared).inGame, true);
+  // 別の部屋の印は関係ない
+  assert.deepEqual(mergeSharedRecords({ token: 'x', inGame: true, inGameSeq: 3 }, a.shared), { token: 'x', inGame: true, inGameSeq: 3 });
+});
+
+test('分け合う印：同じ部屋は大きい seq だけ残し、上限を超えたら古いものから捨てる。壊れた値は読まない', () => {
+  let list = addSharedRecord(null, { token: 'a', seq: 5, at: 1 });
+  list = addSharedRecord(list, { token: 'a', seq: 9, at: 2 });
+  list = addSharedRecord(list, { token: 'a', seq: 7, at: 3 });
+  assert.deepEqual(list, [{ token: 'a', seq: 9, at: 2 }]);
+  for (let i = 0; i < SHARED_RECORD_LIMIT + 3; i++) list = addSharedRecord(list, { token: `r${i}`, seq: 1, at: i });
+  assert.equal(list.length, SHARED_RECORD_LIMIT);
+  assert.equal(list.some((r) => r.token === 'a'), false);
+  assert.deepEqual(addSharedRecord('broken', { token: 'b', seq: 2, at: 0 }), [{ token: 'b', seq: 2, at: 0 }]);
+  assert.deepEqual(mergeSharedRecords({ token: 'b' }, [{ token: 'b', seq: 'x' }, null]), { token: 'b' });
+});
+
+test('起動したときの部屋の判断（findResumableRoom）：finished は未記録か記録直後だけつなぎ直す', () => {
+  const now = 100000;
+  assert.equal(decideRoomResume('alive', null, now), 'resume');
+  assert.equal(decideRoomResume('finished', { inGame: true }, now), 'resume');
+  assert.equal(decideRoomResume('finished', { inGame: false, overAt: now - 1000 }, now), 'resume');
+  assert.equal(decideRoomResume('finished', { inGame: false, overAt: now - RESUME_FINISHED_WINDOW_MS - 1 }, now), 'clear');
+  assert.equal(decideRoomResume('finished', { inGame: false }, now), 'clear');
+  assert.equal(decideRoomResume('gone', { inGame: true }, now), 'clear');
+  assert.equal(decideRoomResume('unknown', { inGame: true }, now), 'keep');
+  assert.equal(shouldResumeFinished(null, now), false);
+});
 
 test('どの seq でつなぐか：同じ部屋で処理し終えた seq があればそれ、なければ 0', () => {
   assert.equal(resumeLastSeq({ token: 't1', processedSeq: 42 }, 't1'), 42);
@@ -19,29 +229,15 @@ test('どの seq でつなぐか：同じ部屋で処理し終えた seq があ�
   assert.equal(resumeLastSeq(null, 't1'), 0);
   assert.equal(resumeLastSeq({ token: 't1', processedSeq: -3 }, 't1'), 0);
   assert.equal(resumeLastSeq({ token: 't1', processedSeq: NaN }, 't1'), 0);
-});
-
-test('処理し終えた seq は戻らない。試合中の盤面を見たら inGame が立つ（決着・待機では立たない）', () => {
-  let s = { token: 't' };
-  s = applyProcessed(s, 5, 'ready');
-  assert.deepEqual(s, { token: 't', processedSeq: 5 });
-  s = applyProcessed(s, 3, 'main');
-  assert.equal(s.processedSeq, 5);
-  assert.equal(s.inGame, true);
-  s = applyProcessed(s, 9, 'gameOver');
-  assert.equal(s.processedSeq, 9);
-  assert.equal(s.inGame, true);
-  // seq なし（盤面を覚えるだけ）
-  assert.equal(applyProcessed({ token: 't', processedSeq: 4 }, undefined, 'main').processedSeq, 4);
+  // 記録直後でも、試合中を見ている（もう1回の新しい試合）ならさかのぼらない
+  assert.equal(resumeLastSeq({ token: 't', processedSeq: 50, recordedOverSeq: 41, inGame: true, overAt: 0 }, 't', { phase: 'gameOver', now: 10 }), 50);
 });
 
 test('送り直された gameOver：記録済みの seq 以前は記録しない（二重記録しない）', () => {
   const saved = { token: 't', recordedOverSeq: 20 };
   assert.equal(shouldRecordGameOverEvent(saved, 't', 20), false);
   assert.equal(shouldRecordGameOverEvent(saved, 't', 12), false);
-  // もう1回のあとの新しい決着は記録する
   assert.equal(shouldRecordGameOverEvent(saved, 't', 55), true);
-  // 記録がない・別の部屋・seq なしは記録する
   assert.equal(shouldRecordGameOverEvent(null, 't', 20), true);
   assert.equal(shouldRecordGameOverEvent({ token: 'x', recordedOverSeq: 99 }, 't', 20), true);
   assert.equal(shouldRecordGameOverEvent(saved, 't', undefined), true);
@@ -51,31 +247,16 @@ test('記録の印：inGame を下ろし、seq と時刻を覚える（seq は�
   const s = applyRecorded({ token: 't', inGame: true, recordedOverSeq: 30 }, 20, 1000);
   assert.deepEqual(s, { token: 't', inGame: false, recordedOverSeq: 30, overAt: 1000 });
   assert.equal(applyRecorded({ token: 't', inGame: true }, 31, 5).recordedOverSeq, 31);
-  // 記録したあとは盤面だけの決着で記録し直さない
   assert.equal(shouldRecordFromSnapshot(s, 't', 'gameOver'), false);
-});
-
-test('盤面だけ届いた決着（リングからあふれた）：試合中を見たあとで、未記録のときだけ盤面から記録する', () => {
   assert.equal(shouldRecordFromSnapshot({ token: 't', inGame: true }, 't', 'gameOver'), true);
   assert.equal(shouldRecordFromSnapshot({ token: 't', inGame: true }, 't', 'main'), false);
-  assert.equal(shouldRecordFromSnapshot({ token: 't', inGame: false }, 't', 'gameOver'), false);
-  assert.equal(shouldRecordFromSnapshot({ token: 't' }, 't', 'gameOver'), false);
   assert.equal(shouldRecordFromSnapshot({ token: 'x', inGame: true }, 't', 'gameOver'), false);
   assert.equal(shouldRecordFromSnapshot(null, 't', 'gameOver'), false);
 });
 
-test('起動したとき決着済みでも結果画面へつなぐか：未記録、または記録した直後だけ', () => {
-  const now = 100000;
-  assert.equal(shouldResumeFinished({ inGame: true }, now), true);
-  assert.equal(shouldResumeFinished({ inGame: false, overAt: now - 1000 }, now), true);
-  assert.equal(shouldResumeFinished({ inGame: false, overAt: now - RESUME_FINISHED_WINDOW_MS - 1 }, now), false);
-  assert.equal(shouldResumeFinished({ inGame: false }, now), false);
-  assert.equal(shouldResumeFinished(null, now), false);
-});
-
 test('保存し直し：同じ部屋なら印を引き継ぎ、別の部屋なら捨てる', () => {
-  const prev = { token: 't', processedSeq: 7, recordedOverSeq: 3, inGame: false, overAt: 9 };
-  assert.deepEqual(carryMarks(prev, 't'), { processedSeq: 7, recordedOverSeq: 3, inGame: false, overAt: 9 });
+  const prev = { token: 't', processedSeq: 7, recordedOverSeq: 3, inGame: false, inGameSeq: 2, overAt: 9 };
+  assert.deepEqual(carryMarks(prev, 't'), { processedSeq: 7, recordedOverSeq: 3, inGame: false, inGameSeq: 2, overAt: 9 });
   assert.deepEqual(carryMarks(prev, 'other'), {});
   assert.deepEqual(carryMarks(null, 't'), {});
 });

@@ -5,9 +5,19 @@ import { sendOnlineAction } from './onlineClient';
 import type { GameState } from './types';
 import { judgeResume } from './onlineRules';
 import { loadIdentity, rankedApi, type RankedStatus } from './rankedClient';
-import { applyProcessed, applyRecorded, carryMarks, shouldResumeFinished, type ResumeMarks } from './resumeRules';
+import {
+  addSharedRecord,
+  carryMarks,
+  decideRoomResume,
+  mergeSharedRecords,
+  shouldResumeFinished,
+  type PacketStep,
+  type ResumeMarks,
+} from './resumeRules';
 
 const KEY = 'cf2_online_room';
+/** 記録した決着（部屋の鍵と seq）。タブを複製しても同じ決着を二度記録しないように、タブをまたいで分け合う */
+const SHARED_KEY = 'cf2_online_recorded';
 
 export interface SavedOnlineRoom {
   token: string;
@@ -21,6 +31,7 @@ export interface SavedOnlineRoom {
   processedSeq?: number;
   recordedOverSeq?: number;
   inGame?: boolean;
+  inGameSeq?: number;
   overAt?: number;
 }
 
@@ -44,14 +55,26 @@ function updateOnlineRoom(token: string, fn: (saved: SavedOnlineRoom) => SavedOn
   }
 }
 
-/** 画面がパケットを処理し終えた（受け取っただけではなく、記録・表示まで済んだ）ときに呼ぶ */
-export function markPacketProcessed(token: string, seq: number | undefined, phase: string | undefined): void {
-  updateOnlineRoom(token, (s) => applyProcessed(s, seq, phase));
+function loadShared(): unknown {
+  try {
+    const raw = localStorage.getItem(SHARED_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
 }
 
-/** 決着を端末の戦績に入れたときに呼ぶ */
-export function markMatchRecorded(token: string, seq: number | undefined): void {
-  updateOnlineRoom(token, (s) => applyRecorded(s, seq, Date.now()));
+/** 画面がパケットを処理し終えた（受け取っただけではなく、記録・表示まで済んだ）ときに、印を保存する（resumeRules.ts の stepPacket の結果） */
+export function storePacketStep(token: string, step: PacketStep<ResumeMarks>, now: number): void {
+  const { processedSeq, recordedOverSeq, inGame, inGameSeq, overAt } = step.marks;
+  updateOnlineRoom(token, (s) => ({ ...s, processedSeq, recordedOverSeq, inGame, inGameSeq, overAt }));
+  if (step.record && typeof recordedOverSeq === 'number') {
+    try {
+      localStorage.setItem(SHARED_KEY, JSON.stringify(addSharedRecord(loadShared(), { token, seq: recordedOverSeq, at: now })));
+    } catch {
+      // 保存できないときは、タブをまたいだ二重記録の防止をあきらめる（同じタブの印は sessionStorage にある）
+    }
+  }
 }
 
 export type { ResumeMarks };
@@ -70,7 +93,8 @@ export function loadOnlineRoom(): SavedOnlineRoom | null {
     if (!raw) return null;
     const v = JSON.parse(raw) as SavedOnlineRoom;
     if (!v?.token || (v.playerId !== 'p1' && v.playerId !== 'p2') || typeof v.passphrase !== 'string') return null;
-    return { ...v, serverUrl: v.serverUrl || '' };
+    // 別のタブ（複製したタブ）がもう記録した決着は、このタブでも記録済みとみなす
+    return mergeSharedRecords({ ...v, serverUrl: v.serverUrl || '' }, loadShared());
   } catch {
     return null;
   }
@@ -82,11 +106,11 @@ export async function findResumableRoom(serverUrl: string): Promise<(SavedOnline
   if (!saved || saved.serverUrl !== serverUrl || saved.ranked) return null;
   // 通信の失敗（回線の一時的な切れ・サーバーの不調）では記録を消さない。サーバーがはっきり断った（403 など）・試合が終わっているときだけ消す
   const v = await judgeResume<GameState>(() => sendOnlineAction(saved.token, 'getState', [], serverUrl || undefined));
-  if (v.kind === 'alive') return { ...saved, state: v.state };
-  // 決着済みでも、まだ戦績に入れていない（読み直しの間に決着した）・入れた直後なら、結果画面へつなぎ直す。
-  // 取りこぼした知らせは、saved.processedSeq から送り直してもらう
-  if (v.kind === 'finished' && shouldResumeFinished(saved, Date.now())) return { ...saved, state: v.state };
-  if (v.kind === 'gone' || v.kind === 'finished') clearOnlineRoom();
+  // 決着済みでも、まだ戦績に入れていない（読み直しの間に決着した）・入れた直後なら、結果画面へつなぎ直す（resumeRules.ts の decideRoomResume）。
+  // 取りこぼした知らせは、resumeLastSeq の seq から送り直してもらう
+  const action = decideRoomResume(v.kind, saved, Date.now());
+  if (action === 'resume' && (v.kind === 'alive' || v.kind === 'finished')) return { ...saved, state: v.state };
+  if (action === 'clear') clearOnlineRoom();
   return null;
 }
 

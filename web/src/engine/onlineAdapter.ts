@@ -1,8 +1,8 @@
 import type { GameEngineAdapter } from './adapter';
 import { judgePlayable, readActionResult } from './onlineRules';
 import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type StreamPacket, type UpgradeAvailability } from './onlineClient';
-import { loadOnlineRoom, markPacketProcessed } from './onlineResume';
-import { resumeLastSeq } from './resumeRules';
+import { loadOnlineRoom, storePacketStep } from './onlineResume';
+import { resumeLastSeq, stepPacket } from './resumeRules';
 import { parseSeatCosmetics, type SeatCosmeticsMap } from './seatCosmetics';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
@@ -18,8 +18,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   /** サーバーが送ってきた「今買える強化」 */
   private upgradeAvail: UpgradeAvailability | null = null;
   public readonly seatId: 'p1' | 'p2';
-  /** いま画面に配っている知らせの seq（イベントの listener が、記録の印に使う） */
-  public currentEventSeq: number | undefined;
+  /** いま画面に配っている gameOver を、端末の戦績に入れてよいか（false は送り直された記録済みの決着。結果画面だけ出す） */
+  public recordThisGameOver = true;
+  /** つなぎ始めてから、まだ盤面が届いていない（届いた最初の盤面で「送り直しが済んだ」とみなす） */
+  private awaitingResync = true;
 
   private constructor(
     private data: LoadedGameData,
@@ -30,7 +32,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     private onStatus?: (status: OnlineConnStatus) => void,
     private onOpponentConnection?: (connected: boolean) => void,
     private onRematchVotes?: (votes: string[]) => void,
-    private onSeatCosmetics?: (seats: SeatCosmeticsMap) => void
+    private onSeatCosmetics?: (seats: SeatCosmeticsMap) => void,
+    private onResynced?: (state: GameState, recordFromSnapshot: boolean) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -49,6 +52,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onRematchVotes?: (votes: string[]) => void;
       /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
       onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
+      /** つなぐたび、取りこぼしの送り直しのあとの最初の盤面を処理し終えたとき。recordFromSnapshot なら、その盤面から決着を記録する */
+      onResynced?: (state: GameState, recordFromSnapshot: boolean) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -68,7 +73,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onStatus,
       options.onOpponentConnection,
       options.onRematchVotes,
-      options.onSeatCosmetics
+      options.onSeatCosmetics,
+      options.onResynced
     );
     adapter.setPlayable(joined.playable, joined.upgrades);
     if (!joined.started && joined.state.phase === 'ready') {
@@ -90,6 +96,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onRematchVotes?: (votes: string[]) => void;
       /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
       onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
+      onResynced?: (state: GameState, recordFromSnapshot: boolean) => void;
     } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
@@ -102,7 +109,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onStatus,
       options.onOpponentConnection,
       options.onRematchVotes,
-      options.onSeatCosmetics
+      options.onSeatCosmetics,
+      options.onResynced
     );
   }
 
@@ -133,12 +141,22 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     this.socket = new OnlineRoomSocket(
       this.token,
       (pkt) => {
+        // 記録するか・印をどう変えるかは resumeRules.ts の stepPacket（テストあり）。サーバーは「取りこぼしの送り直し → 盤面」の順で送る
+        const first = !!pkt.state && this.awaitingResync;
+        const now = Date.now();
+        const step = stepPacket(loadOnlineRoom(), this.token, pkt, { firstStateOfConnection: first, now });
+        this.recordThisGameOver = step.record === 'event';
         this.handlePacket(pkt);
-        // 画面が処理し終えたあとで、seq を覚える（受け取った直後に読み直されても、処理していない知らせは送り直される）
-        this.currentEventSeq = undefined;
-        markPacketProcessed(this.token, pkt.seq, this.cachedState.phase);
+        this.recordThisGameOver = true;
+        if (first && pkt.state) {
+          this.awaitingResync = false;
+          this.onResynced?.(pkt.state, step.record === 'snapshot');
+        }
+        // 画面が処理し終えたあとで、印を覚える（受け取った直後に読み直されても、処理していない知らせは送り直される）
+        storePacketStep(this.token, step, now);
       },
       (st) => {
+        if (st === 'connecting' || st === 'reconnecting') this.awaitingResync = true;
         if (st === 'open' && this.cachedState.phase === 'ready') {
           this.onStatus?.('waiting');
         } else {
@@ -146,7 +164,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         }
       },
       this.serverUrl,
-      resumeLastSeq(loadOnlineRoom(), this.token)
+      resumeLastSeq(loadOnlineRoom(), this.token, { phase: this.cachedState.phase, now: Date.now() })
     );
     this.socket.connect();
   }
@@ -179,7 +197,6 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         if (ev.seats && opp in ev.seats) this.onOpponentConnection?.(Boolean(ev.seats[opp]));
         return;
       }
-      this.currentEventSeq = pkt.seq;
       for (const listener of this.listeners) listener(pkt.event);
     }
   }

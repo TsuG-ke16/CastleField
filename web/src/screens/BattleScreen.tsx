@@ -5,8 +5,7 @@ import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
 import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
-import { loadOnlineRoom, markMatchRecorded, markPacketProcessed, saveOnlineRoom } from '../engine/onlineResume';
-import { shouldRecordFromSnapshot, shouldRecordGameOverEvent } from '../engine/resumeRules';
+import { saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
 import { settleRematch, isWaitingMulligan } from '../engine/onlineRules';
 import { readDebugParams } from '../engine/debugMode';
@@ -72,6 +71,7 @@ export function BattleScreen() {
     exitBattle,
     reportMatchReward,
     recordMatchResult,
+    recallLocalMatchXp,
     rankedTicket,
     setRankedLobbyRequested,
   } = useAppStore();
@@ -172,57 +172,58 @@ export function BattleScreen() {
   };
 
   /** 決着を端末の戦績・履歴・報酬に入れて、結果画面の材料を作る。1試合に1回だけ（recordedMatchRef）。
-   *  gameOver の知らせからも、盤面だけ届いた決着（読み直しの間にサーバーのリングからあふれた）からも使う */
-  const finishMatch = (w: string, myS: 'p1' | 'p2', finalSt: GameState, eventSeq?: number) => {
+   *  gameOver の知らせからも、盤面だけ届いた決着（読み直しの間にサーバーのリングからあふれた）からも使う。
+   *  record が false（読み直しのあと送り直された、記録済みの決着）なら、戦績には入れず、結果画面の材料だけ作る */
+  const finishMatch = (w: string, myS: 'p1' | 'p2', finalSt: GameState, record: boolean) => {
     const won = w === myS;
-        summaryFilledRef.current = true;
-        if (!recordedMatchRef.current) {
-          recordedMatchRef.current = true;
-          // 記録した印を残す（読み直したあと送り直される同じ決着を、二度記録しないため）
-          const online = adapterRef.current;
-          if (online instanceof OnlineEngineAdapter) markMatchRecorded(online.roomToken, eventSeq);
-          if (debugParams.debug) {
-            // デバッグで動かした試合（城HP・手札・山札を変えている）は、戦績・履歴・報酬・ミッションに入れない
-            if (won) {
-              soundManager.play('victory');
-              fxRef.current?.burst('victory');
-            } else soundManager.play('defeat');
-          } else {
-            recordMatchResult(won, statsAccRef.current.cardsPlayed);
-            addMatchHistory({
-              id: `${Date.now()}`,
-              at: Date.now(),
-              mode,
-              playMode,
-              stage: finalSt.stage || selectedStageId,
-              won,
-              turns: finalSt.turn,
-              damageDealt: statsAccRef.current.damageDealt,
-              cardsPlayed: statsAccRef.current.cardsPlayed,
-              monstersDefeated: statsAccRef.current.monstersDefeated,
-              deckLabel:
-                selectedDeckId === 'custom'
-                  ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
-                  : data?.decks?.[selectedDeckId]?.name || selectedDeckId,
-              log: battleLogRef.current.slice(0, 15),
-            });
-            if (won) {
-              soundManager.play('victory');
-              fxRef.current?.burst('victory');
-              reportMatchReward(true, playMode === 'ranked');
-            } else {
-              soundManager.play('defeat');
-              reportMatchReward(false, playMode === 'ranked');
-            }
-          }
-        }
-        setSummary({
-          winner: w || null,
+    summaryFilledRef.current = true;
+    if (!record) {
+      // 端末保存の経験値の行（lastLocalMatchXp）は読み直しで消えるので、記録済みの戦績から出し直す
+      if (!debugParams.debug) recallLocalMatchXp(won);
+    } else if (!recordedMatchRef.current) {
+      recordedMatchRef.current = true;
+      if (debugParams.debug) {
+        // デバッグで動かした試合（城HP・手札・山札を変えている）は、戦績・履歴・報酬・ミッションに入れない
+        if (won) {
+          soundManager.play('victory');
+          fxRef.current?.burst('victory');
+        } else soundManager.play('defeat');
+      } else {
+        recordMatchResult(won, statsAccRef.current.cardsPlayed);
+        addMatchHistory({
+          id: `${Date.now()}`,
+          at: Date.now(),
+          mode,
+          playMode,
+          stage: finalSt.stage || selectedStageId,
+          won,
           turns: finalSt.turn,
           damageDealt: statsAccRef.current.damageDealt,
           cardsPlayed: statsAccRef.current.cardsPlayed,
           monstersDefeated: statsAccRef.current.monstersDefeated,
+          deckLabel:
+            selectedDeckId === 'custom'
+              ? customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`
+              : data?.decks?.[selectedDeckId]?.name || selectedDeckId,
+          log: battleLogRef.current.slice(0, 15),
         });
+        if (won) {
+          soundManager.play('victory');
+          fxRef.current?.burst('victory');
+          reportMatchReward(true, playMode === 'ranked');
+        } else {
+          soundManager.play('defeat');
+          reportMatchReward(false, playMode === 'ranked');
+        }
+      }
+    }
+    setSummary({
+      winner: w || null,
+      turns: finalSt.turn,
+      damageDealt: statsAccRef.current.damageDealt,
+      cardsPlayed: statsAccRef.current.cardsPlayed,
+      monstersDefeated: statsAccRef.current.monstersDefeated,
+    });
   };
   const finishMatchRef = useRef(finishMatch);
   finishMatchRef.current = finishMatch;
@@ -292,6 +293,7 @@ export function BattleScreen() {
             onStatus: (st) => !cancelled && setOnlineStatus(st),
             onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
             onSeatCosmetics: (seats) => !cancelled && setSeatCosmetics(seats),
+            onResynced: (st, fromSnapshot) => !cancelled && fromSnapshot && finishMatchRef.current(String(st.winner || ''), viewerSideRef.current, st, true),
           });
           adapter = online;
           online.setRejectHandler((reason) => !cancelled && showToast(reason));
@@ -299,7 +301,8 @@ export function BattleScreen() {
           seat = online.seatId;
           // 読み直したときに、同じタブならこの試合へつなぎ直せるように覚える
           saveOnlineRoom({ token: rankedTicket.token, playerId: online.seatId, passphrase: '', serverUrl: onlineServerUrl, ranked: true });
-          markPacketProcessed(rankedTicket.token, undefined, rankedTicket.state.phase);
+          // 決着済みの試合へつなぎ直したとき、端末に覚えたサーバーの経験値はもう今回の分を含むことがあるので、試合の前の値として使わない
+          if (rankedTicket.state.phase === 'gameOver') startServerXpRef.current = null;
           unsubState = online.onStateUpdate((nextSt) => {
             if (!cancelled) setGameState(nextSt);
           });
@@ -318,12 +321,14 @@ export function BattleScreen() {
               onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
               onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
               onSeatCosmetics: (seats: SeatCosmeticsMap) => !cancelled && setSeatCosmetics(seats),
+              onResynced: (st: GameState, fromSnapshot: boolean) =>
+                !cancelled && fromSnapshot && finishMatchRef.current(String(st.winner || ''), viewerSideRef.current, st, true),
             };
             const online = resume
               ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
               : await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), opts);
             saveOnlineRoom({ token: online.roomToken, playerId: online.seatId, passphrase: onlinePassphrase.trim(), serverUrl: onlineServerUrl });
-            markPacketProcessed(online.roomToken, undefined, online.getState(null).phase);
+            if (resume?.state.phase === 'gameOver') startServerXpRef.current = null;
             adapter = online;
             online.setRejectHandler((reason) => !cancelled && showToast(reason));
             resolvedMode = 'online';
@@ -475,12 +480,9 @@ export function BattleScreen() {
         } else if (ev.type === 'gameOver') {
           const w = String(ev.winner || '');
           const finalSt = adapter.getState(myS);
-          const online = adapter instanceof OnlineEngineAdapter ? adapter : null;
-          // 読み直しのあと送り直された決着で、すでに端末の戦績に入れた試合は、二重に入れない（画面だけ出す）
-          if (online && !shouldRecordGameOverEvent(loadOnlineRoom(), online.roomToken, online.currentEventSeq)) {
-            recordedMatchRef.current = true;
-          }
-          finishMatchRef.current(w, myS, finalSt, online?.currentEventSeq);
+          // 読み直しのあと送り直された決着で、すでに端末の戦績に入れた試合は、二重に入れない（画面だけ出す。判断は adapter の stepPacket）
+          const record = adapter instanceof OnlineEngineAdapter ? adapter.recordThisGameOver : true;
+          finishMatchRef.current(w, myS, finalSt, record);
         }
       });
 
@@ -563,18 +565,7 @@ export function BattleScreen() {
   // オンラインの試合が終わっても、部屋の記録はすぐには消さない（読み直しの間に届かなかった知らせを、つなぎ直しで受け取るため）。
   // 消すのは、ホームへ戻るとき（exitBattle・leave）と、つなぎ直しのとき決着済みで記録も済んでいたとき。
   // 読み直しの間に決着して、サーバーのリングから gameOver の知らせがあふれていた（盤面だけ届いた）ときは、
-  // 送り直しの知らせを待ったあとで、まだ記録していなければ盤面から勝敗を出して記録する
-  useEffect(() => {
-    const online = adapterRef.current;
-    if (!(online instanceof OnlineEngineAdapter) || !gameState || gameState.phase !== 'gameOver') return;
-    const t = window.setTimeout(() => {
-      if (recordedMatchRef.current) return;
-      if (!shouldRecordFromSnapshot(loadOnlineRoom(), online.roomToken, gameState.phase)) return;
-      const myS = viewerSideRef.current;
-      finishMatchRef.current(String(gameState.winner || ''), myS, gameState);
-    }, 1200);
-    return () => window.clearTimeout(t);
-  }, [gameState?.phase, onlineStatus]);
+  // 送り直しが済んだ時点（その接続で最初の盤面。adapter の onResynced）で、まだ記録していなければ盤面から記録する
 
   // ランクマッチ：相手が長く動かないとき、待っている側は勝ちを申し出られる（サーバーが時間を確かめる）
   useEffect(() => {
