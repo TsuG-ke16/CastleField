@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { computePlayerProgression, countClaimableMissions, useAppStore } from '../../stores/useAppStore';
+import { computePlayerProgression, countAllClaimable, useAppStore } from '../../stores/useAppStore';
 import { FramedAvatar } from '../ui/FramedAvatar';
 import type { AppTab } from '../../engine/types';
 import { PaintedIcon, type PaintedIconName } from '../ui/PaintedIcon';
@@ -103,8 +103,8 @@ export function TopBar({
 }
 
 export function BottomNav() {
-  const { tab, setTab, data, stats, ownedSkins, unlockedSkills, claimedMissions, friendRequestCount } = useAppStore();
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
+  const { tab, setTab, friendRequestCount } = useAppStore();
+  const claimableMissions = useAppStore(countAllClaimable);
 
   return (
     <nav className={styles.bottomDock} aria-label="メインナビゲーション">

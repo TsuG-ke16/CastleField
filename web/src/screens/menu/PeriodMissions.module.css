@@ -1,0 +1,24 @@
+.group { display: flex; flex-direction: column; gap: 8px; }
+.groupHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.groupTitle { font-size: 14px; font-weight: 900; color: #fffaf0; -webkit-text-stroke: 2.5px #4a2e1a; paint-order: stroke fill; }
+.remain { font-size: 11px; font-weight: 900; padding: 2px 8px; border-radius: 999px; background: rgba(255, 248, 228, 0.94); border: 1.5px solid var(--cf-ink); color: var(--cf-ink); }
+.card { display: flex; flex-direction: column; gap: 6px; }
+.cardClaimable { box-shadow: 0 0 0 2px #f2b728, 0 4px 12px rgba(242, 183, 40, 0.28); }
+.cardClaimed { opacity: 0.72; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.name { font-size: 13px; font-weight: 900; min-width: 0; overflow-wrap: anywhere; }
+.count { font-size: 12px; font-weight: 900; flex-shrink: 0; }
+.bar { height: 8px; border-radius: 999px; background: #e2cfa4; border: 1.5px solid #4a2e1a; box-shadow: inset 0 1px 2px rgba(74, 46, 26, 0.22); overflow: hidden; }
+.fill { height: 100%; background: linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.fillDone { background: linear-gradient(90deg, #62cc75 0%, #3a944b 100%); }
+.reward { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; }
+.note { font-size: 11px; font-weight: 700; color: var(--cf-ink-muted); line-height: 1.5; }
+.msg { font-size: 12px; font-weight: 800; }
+.ledgerList { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; }
+.ledgerRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 5px 0; border-bottom: 1px solid #d9c48a; font-size: 12px; font-weight: 700; }
+.sub { font-size: 10px; color: var(--cf-ink-muted); }
+.plus { color: #2f7d3f; font-weight: 900; text-align: right; }
+.minus { color: #b03a2e; font-weight: 900; text-align: right; }
+.histGroup { padding: 6px 0; border-bottom: 1px solid #d9c48a; display: flex; flex-direction: column; gap: 2px; }
+.histHead { display: flex; justify-content: space-between; font-size: 12px; font-weight: 900; }
+.histItem { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; }
