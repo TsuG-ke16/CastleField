@@ -1,0 +1,118 @@
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profileRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.name {
+  font-size: 17px;
+  font-weight: 900;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cf-ink-muted);
+  line-height: 1.5;
+}
+
+.statRow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stat {
+  flex: 1 1 80px;
+  text-align: center;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(74, 46, 26, 0.35);
+  background: rgba(255, 250, 240, 0.7);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.statValue {
+  display: block;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.privRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.privRow + .privRow {
+  border-top: 1px dashed rgba(196, 166, 108, 0.65);
+  padding-top: 8px;
+}
+
+.segment {
+  display: flex;
+  gap: 4px;
+}
+
+.segment > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.note {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.6;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 248, 228, 0.94);
+  border: 1.5px solid var(--cf-ink);
+}
+
+.danger {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.7;
+  padding-left: 1.2em;
+  margin: 0;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(30, 18, 8, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 80%;
+  overflow-y: auto;
+  padding: 14px 14px calc(18px + var(--cf-safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nameButton {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
