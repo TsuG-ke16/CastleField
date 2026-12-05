@@ -1,6 +1,6 @@
 // v2 のお財布をサーバーで持つときの通信（Rust サーバーの /api/economy/*）。
 // 本人確認はランクマッチと同じゲスト（rankedClient の ensureIdentity）。コインの増減はすべてサーバーが決める。
-import { ensureIdentity } from './rankedClient';
+import { ensureIdentity, loadIdentity } from './rankedClient';
 
 export interface ServerWallet {
   coins: number;
@@ -59,4 +59,14 @@ export const economyApi = {
   ): Promise<{ ok: true; wallet: ServerWallet } | { ok: false; reason: string }> {
     return call(serverUrl, name, '/api/economy/buy', { itemId, usePoints });
   },
+  /** 装備をサーバーにも伝える（持っていない品などは断られる。呼ぶ側は黙って無視してよい）。ゲストの記録が無ければ送らない */
+  equip: async (serverUrl: string | undefined, name: string, slot: string, itemId: string | null) =>
+    loadIdentity(serverUrl)
+      ? call<{ ok: true; equipped: Record<string, string> } | { ok: false; reason: string }>(serverUrl, name, '/api/collection/equip', { slot, itemId })
+      : ({ ok: false, reason: 'ゲストの記録がありません' } as const),
+  /** サーバーの所持品と装備（枠 → 品） */
+  collection: async (serverUrl: string | undefined, name: string) =>
+    loadIdentity(serverUrl)
+      ? call<{ ok: true; owned: string[]; equipped: Record<string, string> } | { ok: false; reason: string }>(serverUrl, name, '/api/collection')
+      : ({ ok: false, reason: 'ゲストの記録がありません' } as const),
 };
