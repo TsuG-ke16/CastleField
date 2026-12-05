@@ -129,7 +129,12 @@ async fn guest(s: &Server, name: &str) -> Value {
 
 /// 席の装備を、買って付ける（castle_crimson は 300 コイン）
 async fn equip_crimson(s: &Server, u: &Value) {
-    let b = post(s, "/api/economy/buy", json!({ "userId": u["userId"], "secret": u["secret"], "itemId": "castle_crimson" })).await;
+    let b = post(
+        s,
+        "/api/economy/buy",
+        json!({ "userId": u["userId"], "secret": u["secret"], "itemId": "castle_crimson" }),
+    )
+    .await;
     assert_eq!(b["ok"], true, "{b}");
     let r = post(s, "/api/collection/equip", json!({ "userId": u["userId"], "secret": u["secret"], "slot": "castle", "itemId": "castle_crimson" })).await;
     assert_eq!(r["ok"], true, "{r}");
@@ -144,14 +149,20 @@ async fn seat_cosmetics_reach_late_and_reconnecting_sockets() {
     let ja = post(&s, "/api/join", json!({ "passphrase": "cos-room", "name": "Alice", "userId": a["userId"], "secret": a["secret"] })).await;
     let jb = post(&s, "/api/join", json!({ "passphrase": "cos-room", "name": "Bob", "userId": b["userId"], "secret": b["secret"] })).await;
     assert_eq!(jb["started"], true);
-    let (ta, tb) = (ja["token"].as_str().unwrap().to_string(), jb["token"].as_str().unwrap().to_string());
+    let (ta, tb) = (
+        ja["token"].as_str().unwrap().to_string(),
+        jb["token"].as_str().unwrap().to_string(),
+    );
     let pa = ja["playerId"].as_str().unwrap().to_string();
 
     // 試合が始まったあとに lastSeq=0 でつないでも、両方の席に届く（Bob の装備は空）
     for t in [&ta, &tb] {
         let mut w = connect(&s, t, 0).await;
         let ev = read_until_event(&mut w, "seatCosmetics").await;
-        assert_eq!(ev["event"]["seats"][&pa]["castle"], "castle_crimson", "{ev}");
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
         assert_eq!(ev["event"]["seats"].as_object().unwrap().len(), 2, "{ev}");
     }
 
@@ -165,7 +176,10 @@ async fn seat_cosmetics_reach_late_and_reconnecting_sockets() {
     }
     let mut w = connect(&s, &tb, 0).await;
     let ev = read_until_event(&mut w, "seatCosmetics").await;
-    assert_eq!(ev["event"]["seats"][&pa]["castle"], "castle_crimson", "{ev}");
+    assert_eq!(
+        ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+        "{ev}"
+    );
     assert!(seq > 200, "リングを超えるまで進めた: {seq}");
 }
 
@@ -191,7 +205,10 @@ async fn seat_cosmetics_reach_both_ranked_seats() {
     for t in [sa["token"].as_str().unwrap(), qb["token"].as_str().unwrap()] {
         let mut w = connect(&s, t, 0).await;
         let ev = read_until_event(&mut w, "seatCosmetics").await;
-        assert_eq!(ev["event"]["seats"][&pa]["castle"], "castle_crimson", "{ev}");
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
     }
 }
 
@@ -490,7 +507,10 @@ async fn join_play_reconnect_finish_and_reward() {
     {
         let mut w = connect(&s, &tb, 0).await;
         let ev = read_until_event(&mut w, "seatCosmetics").await;
-        assert!(ev["event"]["seats"][&pa].as_object().unwrap().is_empty(), "{ev}");
+        assert!(
+            ev["event"]["seats"][&pa].as_object().unwrap().is_empty(),
+            "{ev}"
+        );
     }
     equip_crimson(&s, &a).await;
 
@@ -527,7 +547,10 @@ async fn join_play_reconnect_finish_and_reward() {
     {
         let mut w = connect(&s, &tb, 0).await;
         let ev = read_until_event(&mut w, "seatCosmetics").await;
-        assert_eq!(ev["event"]["seats"][&pa]["castle"], "castle_crimson", "{ev}");
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
     }
     for p in [&pa, &pb] {
         assert_eq!(

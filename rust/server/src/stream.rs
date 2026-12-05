@@ -163,7 +163,9 @@ async fn handle_ws(
             Vec::new()
         };
         let snap = room.state_msg(&seat_id);
-        let cosmetics = room.cosmetics_msg().and_then(|m| filter_msg_for(&m, &seat_id));
+        let cosmetics = room
+            .cosmetics_msg()
+            .and_then(|m| filter_msg_for(&m, &seat_id));
         (missed, snap, cosmetics, room.tx.subscribe())
     };
     // この席がつながったことを数え、ほかの席に知らせる。切れたら（どの抜け方でも）guard が数を戻す
@@ -195,7 +197,10 @@ async fn handle_ws(
     }
     // 席の装備（seatCosmetics）は試合の始まりに1回しか流れないので、接続のたびに盤面のあとに最新を送る
     // （盤面より前は「取りこぼしの再送」で、seq の順番どおりに届く決まりなので混ぜない）
-    for m in [Some(&snapshot_msg), cosmetics_msg.as_ref(), Some(&conn_msg)].into_iter().flatten() {
+    for m in [Some(&snapshot_msg), cosmetics_msg.as_ref(), Some(&conn_msg)]
+        .into_iter()
+        .flatten()
+    {
         let txt = serde_json::to_string(m).unwrap_or_default();
         if socket.send(Message::Text(txt.into())).await.is_err() {
             return;
