@@ -316,6 +316,8 @@ interface AppStoreState {
   resetSkills: () => void;
   grantRewardCoins: (amount: number) => void;
   recordMatchResult: (won: boolean, cardsPlayed: number) => void;
+  /** 記録済みの試合の経験値（lastLocalMatchXp）を、今の戦績から出し直す（読み直しのあと、記録済みの決着の結果画面を出すとき） */
+  recallLocalMatchXp: (won: boolean) => void;
   claimMissionReward: (missionId: string, rewardCoins: number) => boolean;
   /** サーバーのお財布をこの端末に写す */
   applyWallet: (w: ServerWallet) => void;
@@ -798,6 +800,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     grantRewardCoins: (amount) => {
       savePatch({ coins: get().coins + amount });
+    },
+
+    recallLocalMatchXp: (won) => {
+      // 今の戦績にはこの試合がもう入っているので、入れる前の戦績に戻してから、recordMatchResult と同じ式で出す
+      const st = get().stats;
+      const before = { matchesPlayed: Math.max(0, st.matchesPlayed - 1), wins: Math.max(0, st.wins - (won ? 1 : 0)) };
+      set({ lastLocalMatchXp: localMatchXp(get().data?.progression ?? DEFAULT_PROGRESSION, before, won) });
     },
 
     recordMatchResult: (won, cardsPlayed) => {

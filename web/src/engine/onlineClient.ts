@@ -1,5 +1,6 @@
 import type { ActionResult, GameEvent, GameState } from './types';
 import { loadIdentity } from './rankedClient';
+import { ringSeq } from './resumeRules';
 
 /** サーバーが state と一緒に送る、手札の各カードを今出せるか（rust/server の playable_for） */
 export interface PlayableEntry {
@@ -102,6 +103,8 @@ export class OnlineRoomSocket {
   private ws: WebSocket | null = null;
   private closedByCaller = false;
   private lastSeq: number;
+  /** 一度でもつながったか（読み直し直後の最初の接続は「つなぎ直し中」ではなく「接続中」と見せる） */
+  private openedOnce = false;
   private retryDelayMs = 500;
   private retryTimer: number | null = null;
 
@@ -133,11 +136,12 @@ export class OnlineRoomSocket {
 
   private openSocket(): void {
     if (this.closedByCaller) return;
-    this.onStatus?.(this.lastSeq > 0 ? 'reconnecting' : 'connecting');
+    this.onStatus?.(this.openedOnce ? 'reconnecting' : 'connecting');
     const ws = new WebSocket(this.buildWsUrl());
     this.ws = ws;
 
     ws.onopen = () => {
+      this.openedOnce = true;
       this.retryDelayMs = 500;
       this.onStatus?.('open');
     };
@@ -145,8 +149,10 @@ export class OnlineRoomSocket {
     ws.onmessage = (ev) => {
       try {
         const pkt = JSON.parse(String(ev.data)) as StreamPacket;
-        if (typeof pkt.seq === 'number' && pkt.seq > this.lastSeq) {
-          this.lastSeq = pkt.seq;
+        // lastSeq はリングに入る知らせだけで進める（盤面・接続の知らせは今の seq を借りるので、まだ届いていない知らせを飛び越えることがある）
+        const seq = ringSeq(pkt);
+        if (seq !== undefined && seq > this.lastSeq) {
+          this.lastSeq = seq;
         }
         this.onPacket(pkt);
       } catch {

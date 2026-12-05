@@ -1,36 +1,105 @@
 // 読み直し・開き直しのあとのつなぎ直しの判断（純粋な関数。画面にも通信にも触らない）。
 // 覚えておくもの（SavedOnlineRoom に足す）：
-//   processedSeq    画面が「処理し終えた」最後の seq（受け取っただけでは進めない）。つなぎ直すときの lastSeq に使う
-//   recordedOverSeq 端末の戦績に入れた gameOver の seq（同じ試合を二重に入れないための印）
-//   inGame          盤面で「試合中」を見たあと、まだ決着を記録していない（true）。盤面だけ届いた決着の記録もれを埋める
+//   processedSeq    画面が「処理し終えた」最後の知らせの seq（リングに入る知らせだけで進める）。つなぎ直すときの lastSeq に使う
+//   recordedOverSeq 端末の戦績に入れた決着の seq（gameOver の知らせの seq、盤面から記録したときはその盤面の seq）
+//   inGame          サーバーの盤面で「試合中」を見たあと、まだ決着を記録していない（true）。盤面だけ届いた決着の記録もれを埋める
+//   inGameSeq       inGame を立てた盤面の seq（別のタブが記録した決着より前の盤面か、あとの試合の盤面かを見分ける）
 //   overAt          決着を記録した時刻（その直後の読み直しで、結果画面・経験値の知らせを出し直せるように）
+//
+// サーバー（rust/server/src/stream.rs・room.rs）の決まり：
+//   - seq はリングに入る知らせ（push_event・push_raw）のたびに 1 ずつ増える
+//   - 盤面（kind:"state"）・接続のたびに送る seatCosmetics・seatConnections は、リングに入らず、今の seq を借りる
+//     （盤面は受け取った時点の部屋から作るので、まだ届いていない知らせより先の seq のことがある）
+//   - つないだときは「取りこぼした知らせ（lastSeq より後。リングにあれば）→ 盤面 → seatCosmetics → seatConnections」の順
 
 export interface ResumeMarks {
   token?: string;
   processedSeq?: number;
   recordedOverSeq?: number;
   inGame?: boolean;
+  inGameSeq?: number;
   overAt?: number;
 }
 
 /** 決着を記録したあと、読み直してもこの間は結果画面へつなぎ直す（経験値・ランクの知らせの取りこぼし防止） */
 export const RESUME_FINISHED_WINDOW_MS = 30000;
 
+/** サーバーから届くパケットのうち、判断に使うところ */
+export interface PacketLike {
+  kind?: string;
+  seq?: number;
+  event?: { type?: unknown } | null;
+  state?: { phase?: unknown } | null;
+}
+
+/** 別のタブ（タブの複製）とも分け合う「記録した決着」（localStorage） */
+export interface SharedRecord {
+  token: string;
+  seq: number;
+  at: number;
+}
+
+/** localStorage に残す「記録した決着」の数（古いものから捨てる） */
+export const SHARED_RECORD_LIMIT = 8;
+
 function validSeq(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0;
 }
 
-/** つなぎ直すときの lastSeq。同じ部屋（token）で処理し終えた seq があればそれ、なければ 0（盤面だけ） */
-export function resumeLastSeq(saved: ResumeMarks | null | undefined, token: string): number {
-  if (!saved || saved.token !== token || !validSeq(saved.processedSeq)) return 0;
-  return Math.floor(saved.processedSeq);
+/** リングに入らない（接続のたびに今の seq を借りて送られる）知らせ */
+const NOT_IN_RING = new Set(['seatCosmetics', 'seatConnections']);
+
+/** リングに入る知らせなら、その seq。盤面・接続のたびの知らせ・seq のないものは undefined（lastSeq を進めない） */
+export function ringSeq(pkt: PacketLike): number | undefined {
+  if (pkt.kind !== 'event' || !pkt.event || pkt.state) return undefined;
+  const type = typeof pkt.event.type === 'string' ? pkt.event.type : '';
+  if (NOT_IN_RING.has(type)) return undefined;
+  return validSeq(pkt.seq) ? Math.floor(pkt.seq) : undefined;
 }
 
-/** パケットを処理し終えたときの記録の更新。seq は戻さない。試合中の盤面を見たら inGame を立てる */
-export function applyProcessed<T extends ResumeMarks>(saved: T, seq: number | undefined, phase: string | undefined): T {
+function isPlayingPhase(phase: unknown): boolean {
+  return typeof phase === 'string' && phase !== '' && phase !== 'gameOver' && phase !== 'ready';
+}
+
+function isGameOverEvent(pkt: PacketLike): boolean {
+  return pkt.kind === 'event' && !!pkt.event && pkt.event.type === 'gameOver';
+}
+
+function withinWindow(overAt: unknown, now: number): boolean {
+  return typeof overAt === 'number' && now - overAt >= 0 && now - overAt < RESUME_FINISHED_WINDOW_MS;
+}
+
+/** つなぎ直すときの lastSeq。
+ *  ふつうは処理し終えた seq。決着を記録した直後（RESUME_FINISHED_WINDOW_MS 以内）に決着済みの盤面へつなぎ直すときは、
+ *  gameOver の知らせから送り直してもらう（結果画面の経験値・ランクの知らせを出し直す。記録は shouldRecordGameOverEvent が止める） */
+export function resumeLastSeq(
+  saved: ResumeMarks | null | undefined,
+  token: string,
+  ctx: { phase?: string; now: number } = { now: 0 }
+): number {
+  if (!saved || saved.token !== token) return 0;
+  const processed = validSeq(saved.processedSeq) ? Math.floor(saved.processedSeq) : 0;
+  if (ctx.phase === 'gameOver' && saved.inGame !== true && validSeq(saved.recordedOverSeq) && withinWindow(saved.overAt, ctx.now)) {
+    const back = Math.floor(saved.recordedOverSeq) - 1;
+    return processed > 0 ? Math.min(processed, back) : back;
+  }
+  return processed;
+}
+
+/** パケットを処理し終えたときの印の更新。
+ *  processedSeq はリングに入る知らせだけで進める（盤面などは、まだ届いていない知らせを飛び越えることがある）。
+ *  inGame はサーバーの盤面の phase だけで決める（知らせの処理中の盤面は古いことがある）。記録済みの決着より前の盤面では立てない */
+export function applyPacket<T extends ResumeMarks>(saved: T, pkt: PacketLike): T {
   const next = { ...saved };
-  if (validSeq(seq) && seq > (saved.processedSeq ?? 0)) next.processedSeq = seq;
-  if (phase && phase !== 'gameOver' && phase !== 'ready') next.inGame = true;
+  const seq = ringSeq(pkt);
+  if (seq !== undefined && seq > (saved.processedSeq ?? 0)) next.processedSeq = seq;
+  if (pkt.state && isPlayingPhase(pkt.state.phase)) {
+    const at = typeof pkt.seq === 'number' && Number.isFinite(pkt.seq) ? pkt.seq : 0;
+    if (saved.recordedOverSeq === undefined || at > saved.recordedOverSeq) {
+      next.inGame = true;
+      next.inGameSeq = at;
+    }
+  }
   return next;
 }
 
@@ -42,7 +111,7 @@ export function shouldRecordGameOverEvent(saved: ResumeMarks | null | undefined,
 
 /** 盤面だけ届いた（リングからあふれて gameOver の知らせが来なかった）決着を、盤面から記録してよいか。
  *  盤面が決着済みで、試合中を見たあと、まだ記録していないときだけ */
-export function shouldRecordFromSnapshot(saved: ResumeMarks | null | undefined, token: string, phase: string | undefined): boolean {
+export function shouldRecordFromSnapshot(saved: ResumeMarks | null | undefined, token: string, phase: unknown): boolean {
   return phase === 'gameOver' && !!saved && saved.token === token && saved.inGame === true;
 }
 
@@ -53,16 +122,92 @@ export function applyRecorded<T extends ResumeMarks>(saved: T, seq: number | und
   return next;
 }
 
+/** 1つのパケットを処理し終えたときの、印の変化と「決着を記録するか」。
+ *  record：'event' は gameOver の知らせから、'snapshot' はその接続で最初の盤面（送り直しが済んだ時点）から記録する。
+ *  replay：送り直された、記録済みの gameOver（結果画面は出すが、戦績には入れない） */
+export interface PacketStep<T extends ResumeMarks> {
+  marks: T;
+  record: 'event' | 'snapshot' | null;
+  replay: boolean;
+}
+
+export function stepPacket<T extends ResumeMarks>(
+  saved: T | null | undefined,
+  token: string,
+  pkt: PacketLike,
+  ctx: { firstStateOfConnection: boolean; now: number }
+): PacketStep<T> {
+  const base = saved && saved.token === token ? saved : null;
+  let marks = (base ?? { token }) as T;
+  let record: PacketStep<T>['record'] = null;
+  let replay = false;
+  if (isGameOverEvent(pkt)) {
+    if (shouldRecordGameOverEvent(base, token, pkt.seq)) {
+      record = 'event';
+      marks = applyRecorded(marks, pkt.seq, ctx.now);
+    } else {
+      replay = true;
+    }
+  }
+  marks = applyPacket(marks, pkt);
+  if (pkt.state && ctx.firstStateOfConnection && record === null && shouldRecordFromSnapshot(marks, token, pkt.state.phase)) {
+    record = 'snapshot';
+    marks = applyRecorded(marks, pkt.seq, ctx.now);
+  }
+  return { marks, record, replay };
+}
+
 /** 起動したとき、決着済みの盤面でも結果画面へつなぎ直すか（まだ記録していない、または記録した直後） */
 export function shouldResumeFinished(saved: ResumeMarks | null | undefined, now: number): boolean {
   if (!saved) return false;
   if (saved.inGame === true) return true;
-  return typeof saved.overAt === 'number' && now - saved.overAt >= 0 && now - saved.overAt < RESUME_FINISHED_WINDOW_MS;
+  return withinWindow(saved.overAt, now);
+}
+
+/** 起動したときの部屋の判断（findResumableRoom）。resume：つなぎ直す／clear：記録を消す／keep：消さずに今回はつながない */
+export function decideRoomResume(
+  verdict: 'alive' | 'finished' | 'gone' | 'unknown',
+  saved: ResumeMarks | null | undefined,
+  now: number
+): 'resume' | 'clear' | 'keep' {
+  if (verdict === 'alive') return 'resume';
+  if (verdict === 'finished') return shouldResumeFinished(saved, now) ? 'resume' : 'clear';
+  if (verdict === 'gone') return 'clear';
+  return 'keep';
 }
 
 /** 保存し直すとき（同じ部屋なら）引き継ぐ印。別の部屋なら捨てる */
 export function carryMarks(prev: ResumeMarks | null | undefined, token: string): ResumeMarks {
   if (!prev || prev.token !== token) return {};
-  const { processedSeq, recordedOverSeq, inGame, overAt } = prev;
-  return { processedSeq, recordedOverSeq, inGame, overAt };
+  const { processedSeq, recordedOverSeq, inGame, inGameSeq, overAt } = prev;
+  return { processedSeq, recordedOverSeq, inGame, inGameSeq, overAt };
+}
+
+function readShared(records: unknown): SharedRecord[] {
+  if (!Array.isArray(records)) return [];
+  return records.filter(
+    (r): r is SharedRecord =>
+      !!r && typeof r === 'object' && typeof (r as SharedRecord).token === 'string' && validSeq((r as SharedRecord).seq) && typeof (r as SharedRecord).at === 'number'
+  );
+}
+
+/** 別のタブが記録した決着（localStorage）を、このタブの印に合わせる。
+ *  その決着より前に立てた inGame は下ろす（同じ試合を二度記録しない）。あとの試合（もう1回）の inGame はそのまま */
+export function mergeSharedRecords<T extends ResumeMarks>(saved: T, records: unknown): T {
+  let best: SharedRecord | null = null;
+  for (const r of readShared(records)) {
+    if (r.token === saved.token && (!best || r.seq > best.seq)) best = r;
+  }
+  if (!best || best.seq <= (saved.recordedOverSeq ?? 0)) return saved;
+  const next = { ...saved, recordedOverSeq: best.seq, overAt: Math.max(saved.overAt ?? 0, best.at) };
+  if (next.inGame === true && !((saved.inGameSeq ?? -1) > best.seq)) next.inGame = false;
+  return next;
+}
+
+/** 記録した決着を、分け合う一覧に足す（同じ部屋の古い印は置き換え、多すぎたら古いものから捨てる） */
+export function addSharedRecord(records: unknown, rec: SharedRecord): SharedRecord[] {
+  const rest = readShared(records).filter((r) => r.token !== rec.token || r.seq > rec.seq);
+  const keepOld = rest.some((r) => r.token === rec.token);
+  const next = keepOld ? rest : [...rest, rec];
+  return next.slice(-SHARED_RECORD_LIMIT);
 }
