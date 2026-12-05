@@ -12,8 +12,10 @@ import {
   DECK_BACKUP_PREFIX,
   DECK_CARD_MAX,
   DECK_CONFLICT_BACKUP_PREFIX,
+  DECK_TAB_BACKUP_PREFIX,
   DECK_CONFLICT_MESSAGE,
   DECK_INFLIGHT_MESSAGE,
+  DECK_NO_BACKUP_MESSAGE,
   DECK_NAME_MAX,
   DECK_SLOT_COUNT,
   DECK_SLOT_PRESETS,
@@ -29,6 +31,7 @@ import {
   fromCloudDecks,
   hasAnyCards,
   hasUnsentChanges,
+  isPresetSlot,
   latestBackupKey,
   markPresetSlots,
   parseCloudDeckSet,
@@ -43,7 +46,7 @@ import {
   toCloudDecks,
   unknownCardIds,
 } from '../src/engine/deckSync.ts';
-import { createDeckSync, DECK_LINEAGE_KEY } from '../src/engine/deckSyncRunner.ts';
+import { createDeckSync, DECK_LINEAGE_KEY, lineageIncludes } from '../src/engine/deckSyncRunner.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CARDS = new Set(['infantry', 'knight', 'fireball', 'shield', 'heal', 'giant', 'hero', 'wall']);
@@ -605,7 +608,7 @@ test('PROBE C・C2（低2・中1）：引き継ぎのとき別のタブに送信
   await start(T1);
   await settle(T1, T2);
   assert.equal(server.deck('u2').slots[0].name, '新アカウントの大事なデッキ', '新しいアカウントのデッキは消えない');
-  const cb = backups(dev, DECK_CONFLICT_BACKUP_PREFIX);
+  const cb = backups(dev, DECK_TAB_BACKUP_PREFIX);
   assert.ok(cb.some((k) => JSON.parse(dev.map.get(k)).slots[0].name === '旧アカウントの編集'), 'タブ2 の編集は控えに');
   assert.equal(T2.status().message, DECK_TAB_MESSAGE);
   assert.equal(T2.status().status, 'conflict');
@@ -634,7 +637,9 @@ test('流れ：2つのタブ（H2）。読み直していない古いタブの p
   await settle(T1, T2);
   assert.equal(server.deck('u1').slots[0].name, 'タブ1', 'タブ1 の変更は消えない');
   assert.ok(
-    backups(dev, DECK_CONFLICT_BACKUP_PREFIX).some((k) => JSON.parse(dev.map.get(k)).slots[1].name === 'タブ2'),
+    backups(dev, DECK_TAB_BACKUP_PREFIX).some(
+      (k) => JSON.parse(dev.map.get(k)).slots[1].name === 'タブ2'
+    ),
     'タブ2 の内容は控えに'
   );
   assert.equal(T2.status().status, 'conflict');
@@ -716,11 +721,13 @@ test('流れ（中6）：取り込み中にアカウントが変わったら、�
   const before = structuredClone(A.local);
   const open = gate(server);
   const p = A.sync.sync('start');
-  A.identity = { userId: 'u2', secret: 's2' };
+  A.identity = null; // ほかのタブで「登録を外す」
   open();
   await p;
+  await settle(A);
   assert.deepEqual(A.local, before);
   assert.equal(meta(A.storage), null);
+  assert.equal(A.status().status, 'idle', '「保存中」のまま止めない（中1）');
 });
 
 test('流れ（中6・中1）：送信待ちのときにほかのタブが書いたら、すぐは読み直さず、あとで読み直す', async () => {
@@ -967,4 +974,208 @@ test('流れ：系譜・記録の知らせが、デッキ本体より先に届�
   const slots = server.deck('u1').slots;
   assert.equal(slots[0].name, 'タブ1で変えた');
   assert.equal(slots[1].name, 'タブ2の枠');
+});
+
+// ================================================================ 4回目のレビュー（高1・中1〜中4・低）
+
+test('見本の印（中2）：印は中身が今も見本のときだけ効く。起動の手入れで、合わなくなった印を外す', () => {
+  const stale = { name: 'デッキ2', cards: { knight: 5 }, preset: DECK_SLOT_PRESETS[1] }; // 前の版の画面が印を残したまま変えた
+  const renamed = { name: '騎士', cards: { ...PRESETS[1] }, preset: DECK_SLOT_PRESETS[1] };
+  assert.equal(isPresetSlot(stale, 1, PRESETS), false);
+  assert.equal(isPresetSlot(renamed, 1, PRESETS), false);
+  assert.equal(isPresetSlot({ name: 'デッキ2', cards: { ...PRESETS[1] }, preset: DECK_SLOT_PRESETS[1] }, 1, PRESETS), true);
+  assert.equal(isPresetSlot({ name: 'デッキ2', cards: { ...PRESETS[1] } }, 1, PRESETS), false, '印がなければ見本ではない');
+  const l = { active: 0, slots: [deck('A', { hero: 1 }), stale, renamed, presetLocal().slots[3]] };
+  assert.deepEqual(
+    toCloudDecks(l, RULES).slots,
+    [{ name: 'A', list: { hero: 1 } }, { name: 'デッキ2', list: { knight: 5 } }, { name: '騎士', list: PRESETS[1] }, null],
+    '印だけ残った枠はデッキとして送る'
+  );
+  const fixed = markPresetSlots(l.slots, PRESETS);
+  assert.deepEqual(fixed.map((x) => x.preset ?? null), [null, null, null, DECK_SLOT_PRESETS[3]]);
+  assert.equal(fixed[1].cards.knight, 5, '中身はそのまま');
+});
+
+test('系譜（中3）：タブごとの通し番号で比べる。押し出されたタブは、残っている番号より古ければ含むとみなす', () => {
+  assert.equal(lineageIncludes({ a: 3, b: 5 }, { a: 3 }), true);
+  assert.equal(lineageIncludes({ a: 3, b: 5 }, { a: 4 }), false, 'このタブの新しい書き込みが入っていない');
+  assert.equal(lineageIncludes({ b: 5 }, { a: 1 }), false, '表に空きがあるのにない＝含まない');
+  const full = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`t${i}`, 100 + i]));
+  assert.equal(lineageIncludes(full, { a: 50 }), true, '押し出された古い番号');
+  assert.equal(lineageIncludes(full, { a: 200 }), false);
+  assert.equal(lineageIncludes({}, {}), true);
+});
+
+test('流れ（高1）：ほかのタブが系譜の印なしで古いデッキを書いても（デッキ以外の保存）、新しい編集は消えない', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  const B = fakeTab(server, dev, { pushDelayMs: 30 });
+  await start(A);
+  await start(B);
+  await settle(A, B);
+  B.edit((l) => (l.slots[2] = deck('B', { wall: 1 }))); // B は送信待ち
+  await tick(2);
+  A.edit(edit0('A の編集')); // B は読み直しを後回し
+  await tick(1);
+  // B が古いメモリのデッキで本体を書く（系譜の印なし）
+  B.storage.setItem(SAVE_KEY, JSON.stringify(B.local));
+  await settle(A, B);
+  const names = server.deck('u1').slots.map((d) => d?.name ?? null);
+  assert.deepEqual(names, ['A の編集', null, 'B', null], 'どちらの編集も残る');
+  assert.equal(A.local.slots[0].name, 'A の編集');
+  assert.equal(B.local.slots[0].name, 'A の編集');
+  assert.equal(JSON.parse(dev.map.get(SAVE_KEY)).slots[0].name, 'A の編集', '端末の本体も新しい内容');
+});
+
+test('流れ（高1）：2つ目のタブの起動中に、古いデッキが印なしで書かれても、1つ目のタブの新しい編集を戻さない', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  A.edit(edit0('前からある編集'));
+  await settle(A);
+  const B = fakeTab(server, dev);
+  const open = gate(server);
+  const p = B.sync.sync('start'); // B の起動の get が止まっている
+  await tick(2);
+  A.edit(edit0('A の新しい編集', { infantry: 6 }));
+  await settle(A);
+  B.storage.setItem(SAVE_KEY, JSON.stringify(B.local)); // B のデッキ以外の保存（古いデッキ・印なし）
+  open();
+  await p;
+  await settle(A, B);
+  assert.equal(server.deck('u1').slots[0].name, 'A の新しい編集');
+  assert.equal(A.local.slots[0].name, 'A の新しい編集');
+  assert.equal(B.local.slots[0].name, 'A の新しい編集');
+  // 書かれていた古い内容は、ほかのタブの控えに残る
+  assert.ok(backups(dev, DECK_TAB_BACKUP_PREFIX).some((k) => JSON.parse(dev.map.get(k)).slots[0].name === '前からある編集'));
+});
+
+test('流れ（中1）：ほかのタブが引き継いだら、送っていたタブも「保存中」のまま止まらず、新しいアカウントで合わせ直す', async () => {
+  const server = fakeServer();
+  server.setDeck('u2', { active: 0, slots: [{ name: 'u2deck', list: { hero: 1 } }, null, null, null], revision: 1 });
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  const T2 = fakeTab(server, dev);
+  await start(T1);
+  await start(T2);
+  await settle(T1, T2);
+  const open = gate(server);
+  T2.edit(edit0('T2'));
+  await tick(10); // T2 の put が止まっている
+  T1.sync.reset();
+  T1.identity = T2.identity = { userId: 'u2', secret: 's2' };
+  open();
+  await start(T1);
+  await settle(T1, T2);
+  assert.equal(T2.status().status === 'saved' || T2.status().status === 'conflict', true, `止まらない（${T2.status().status}）`);
+  assert.equal(T2.local.slots[0].name, T1.local.slots[0].name, '同じアカウントのデッキ');
+  assert.equal(server.deck('u2').slots[0].name, 'u2deck', '新しいアカウントのデッキは消えない');
+});
+
+test('流れ（中3）：ほかのタブが33回以上変えても、偽の競合にならず、本物の競合の控えも押し出さない', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  const B = fakeTab(server, dev);
+  await start(A);
+  await start(B);
+  await settle(A, B);
+  const real = [0, 1, 2].map((i) => `${DECK_CONFLICT_BACKUP_PREFIX}000000000000${i}`);
+  real.forEach((k, i) => dev.map.set(k, JSON.stringify({ at: i, slots: [deck('本物' + i, { hero: 1 })] })));
+  server.online = false;
+  const open = gate(server);
+  B.edit((l) => (l.slots[1] = deck('B', { knight: 1 })));
+  await tick(5);
+  A.delay = 60_000;
+  for (let i = 0; i < 40; i += 1) A.edit(edit0('A' + i, { infantry: (i % 5) + 1 }));
+  open();
+  await settle(B);
+  A.sync.cancel();
+  assert.deepEqual(backups(dev, DECK_CONFLICT_BACKUP_PREFIX), real, '本物の競合の控えはそのまま');
+  assert.equal(backups(dev, DECK_TAB_BACKUP_PREFIX).length, 0, 'B の内容は A のデッキに入っている（控えにとらない）');
+  assert.notEqual(B.status().message, DECK_TAB_MESSAGE);
+  assert.deepEqual(B.local.slots.map((d) => d.name).slice(0, 2), ['A39', 'B']);
+});
+
+test('流れ（中4）：控えが書けない（容量）ときは、端末のデッキを入れかえずにエラーを出す', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  A.mode = 'local';
+  A.edit(edit0('端末だけの編集'));
+  server.setDeck('u1', { ...server.deck('u1'), slots: [{ name: '別端末', list: { hero: 1 } }, null, null, null], revision: server.deck('u1').revision + 1 });
+  A.mode = 'server';
+  const orig = A.storage.setItem;
+  A.storage.setItem = (k, v) => {
+    if (k.startsWith('castlefield_v2_deck_backup_') || k.startsWith('castlefield_v2_deck_conflict_')) throw new Error('QuotaExceeded');
+    return orig(k, v);
+  };
+  await start(A);
+  assert.equal(A.status().status, 'error');
+  assert.equal(A.status().message, DECK_NO_BACKUP_MESSAGE);
+  assert.equal(A.local.slots[0].name, '端末だけの編集', '入れかえない');
+  assert.equal(JSON.parse(dev.map.get(SAVE_KEY)).slots[0].name, '端末だけの編集');
+  // 控えから戻すときも、今の内容を控えにとれなければ戻さない
+  dev.map.set(`${DECK_BACKUP_PREFIX}0000000000001`, JSON.stringify({ at: 1, slots: [deck('古い控え', { hero: 1 })] }));
+  assert.equal(A.sync.takeBackup(`${DECK_BACKUP_PREFIX}0000000000001`), null);
+  // 書けるようになれば、次の同期で読み込む
+  A.storage.setItem = orig;
+  await start(A);
+  assert.equal(A.local.slots[0].name, '別端末');
+  assert.equal(A.status().status, 'conflict');
+});
+
+test('低：控えには中身の持ち主（記録のアカウント）を書く。系譜が書けなければ覚えも進めない。端末保存ではタブの一言を出さない', async () => {
+  const server = fakeServer();
+  server.setDeck('u2', { active: 0, slots: [{ name: 'u2deck', list: { hero: 1 } }, null, null, null], revision: 1 });
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  A.edit(edit0('u1 のデッキ'));
+  await settle(A);
+  // 別のアカウントの記録がある端末で、u2 として読み込む（引き継ぎ：記録は消さずに userId が変わった形）
+  A.identity = { userId: 'u2', secret: 's2' };
+  await start(A);
+  const b = backups(dev).map((k) => JSON.parse(dev.map.get(k)));
+  assert.ok(b.some((x) => x.userId === 'u1' && x.slots[0].name === 'u1 のデッキ'), '持ち主は u1');
+
+  // 系譜が書けないタブ：覚えを進めないので、ほかのタブの書き込みを自分のものと取り違えない
+  const dev2 = fakeDevice();
+  const T1 = fakeTab(server, dev2, { mode: 'local' });
+  const T2 = fakeTab(server, dev2, { mode: 'local' });
+  const orig = T1.storage.setItem;
+  T1.storage.setItem = (k, v) => {
+    if (k === DECK_LINEAGE_KEY) throw new Error('QuotaExceeded');
+    return orig(k, v);
+  };
+  T1.edit(edit0('T1'));
+  await tick(2);
+  assert.equal(T2.local.slots[0].name, 'T1', 'T2 は読み直す');
+  T2.edit(edit0('T2'));
+  await tick(2);
+  assert.equal(T1.local.slots[0].name, 'T2', 'T1 も読み直す');
+  assert.equal(backups(dev2, DECK_TAB_BACKUP_PREFIX).length, 0, '取り違えた控えをとらない');
+
+  // 端末保存で、ほかのタブと同時に変えた：控えはとるが、クラウドの一言は出さない
+  const dev3 = fakeDevice();
+  const U1 = fakeTab(server, dev3, { mode: 'local' });
+  const U2 = fakeTab(server, dev3, { mode: 'local' });
+  U1.edit(edit0('U1 はじめ'));
+  await tick(2);
+  dev3.tabs.delete(U1); // U1 にはまだ届かない
+  U2.edit(edit0('U2'));
+  U1.edit((l) => (l.slots[1] = deck('U1 の枠', { knight: 1 })));
+  dev3.tabs.add(U1);
+  U2.edit(edit0('U2 もう一度'));
+  await tick(2);
+  assert.equal(U1.local.slots[0].name, 'U2 もう一度');
+  assert.ok(backups(dev3, DECK_TAB_BACKUP_PREFIX).some((k) => JSON.parse(dev3.map.get(k)).slots[1].name === 'U1 の枠'));
+  assert.equal(U1.statuses.filter((x) => x.status === 'conflict' || x.status === 'saved').length, 0, '端末保存では一言を出さない');
+  U1.mode = 'server';
+  U2.edit(edit0('U2 三度目'));
+  await tick(2);
+  assert.equal(U1.statuses.filter((x) => x.status === 'conflict').length, 0, '前の一言を、あとで出さない');
 });

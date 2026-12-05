@@ -22,6 +22,8 @@ export const DECK_SYNC_KEY = 'castlefield_v2_deck_sync';
 export const DECK_BACKUP_PREFIX = 'castlefield_v2_deck_backup_';
 /** 競合（ほかの端末で変わっていた）で上書きする前の控え。ふつうの控えに押し出されないよう別に数える */
 export const DECK_CONFLICT_BACKUP_PREFIX = 'castlefield_v2_deck_conflict_';
+/** ほかのタブが書いたデッキを読み直す前の、このタブのデッキの控え。競合の控えを押し出さないよう別に数える */
+export const DECK_TAB_BACKUP_PREFIX = 'castlefield_v2_deck_tab_';
 /** 控えは種類ごとに最新いくつまで残すか */
 export const DECK_BACKUP_KEEP = 3;
 /** 枠ごとの見本デッキ（data/decks.json のキー。起動時に空の枠へ入れるものと同じ） */
@@ -30,6 +32,9 @@ export const DECK_SLOT_PRESETS = ['costBalance', 'costAssault', 'costDefense', '
 export const DECK_CONFLICT_MESSAGE = 'ほかの端末で変わっていたので、サーバーのデッキを読み込みました（この端末の内容は控えに残しました）';
 export const DECK_INFLIGHT_MESSAGE = 'サーバーのデッキを読み込みました（読み込み中に変えた内容は控えに残しました）';
 export const DECK_TAB_MESSAGE = 'ほかのタブで変わっていたので、読み込み直しました（このタブの内容は控えに残しました）';
+/** 控えが書けない（端末の空きがない）ので、入れかえをやめた */
+export const DECK_NO_BACKUP_MESSAGE = '端末の空きが足りず控えをとれないので、サーバーのデッキは読み込んでいません（この端末のデッキのままです）';
+export const DECK_TAB_NO_BACKUP_MESSAGE = 'ほかのタブで変わりましたが、端末の空きが足りず控えをとれないので、読み直していません';
 
 /** 端末（v2）の1枠：カードID → 枚数 */
 export interface LocalDeckSlot {
@@ -158,7 +163,7 @@ export function toCloudDecks(
   const src = Array.isArray(local.slots) ? local.slots : [];
   for (let i = 0; i < DECK_SLOT_COUNT; i += 1) {
     const raw = src[i] as LocalDeckSlot | undefined;
-    if (isPlainObject(raw) && raw.preset && (!sendActivePreset || i !== local.active)) {
+    if (isPresetSlot(raw, i, rules.presets) && (!sendActivePreset || i !== local.active)) {
       slots.push(null);
       continue;
     }
@@ -178,12 +183,34 @@ export function unknownCardIds(cards: unknown, knownCards: ReadonlySet<string>):
   return isPlainObject(cards) ? Object.keys(cards).filter((k) => !knownCards.has(k)) : [];
 }
 
-/** 前の保存（印がない）の移行：名前が「デッキN」でカードが枠の見本と同じなら、見本の印を付ける */
+/** 名前が「デッキN」で、カードがその枠の見本と同じ */
+function looksLikePreset(slot: unknown, i: number, presets: DeckRules['presets']): boolean {
+  const p = presets[i];
+  if (!p || !isPlainObject(slot)) return false;
+  return cleanDeckName(slot.name, i) === defaultDeckName(i) && sameCounts(positiveCounts(slot.cards), positiveCounts(p));
+}
+
+/**
+ * 見本のままの枠か。印があり、しかも中身が今も見本と同じときだけ（印だけ残った枠＝前の版の画面が変えた枠は、デッキとして扱う）
+ */
+export function isPresetSlot(slot: unknown, i: number, presets: DeckRules['presets']): boolean {
+  return isPlainObject(slot) && typeof slot.preset === 'string' && slot.preset !== '' && looksLikePreset(slot, i, presets);
+}
+
+/**
+ * 起動時の見本の印の手入れ：印がなく、名前が「デッキN」でカードが枠の見本と同じなら印を付ける（前の保存の移行）。
+ * 印があっても中身が見本と違えば外す（前の版の画面が印を残したまま変えた）
+ */
 export function markPresetSlots(slots: LocalDeckSlot[], presets: DeckRules['presets']): LocalDeckSlot[] {
   return slots.map((s, i) => {
-    if (!s || s.preset || !presets[i]) return s;
-    const same = cleanDeckName(s.name, i) === defaultDeckName(i) && sameCounts(positiveCounts(s.cards), presets[i]!);
-    return same ? { ...s, preset: DECK_SLOT_PRESETS[i] } : s;
+    if (!s) return s;
+    const same = looksLikePreset(s, i, presets);
+    if (s.preset && !same) {
+      const rest: LocalDeckSlot = { ...s };
+      delete rest.preset;
+      return rest;
+    }
+    return !s.preset && same ? { ...s, preset: DECK_SLOT_PRESETS[i] } : s;
   });
 }
 
@@ -472,15 +499,22 @@ export function planDeckBackup(existingKeys: string[], now: number, prefix: stri
 
 export interface DeckBackupEntry {
   key: string;
-  kind: 'backup' | 'conflict';
+  /** backup＝読み込みのとき、conflict＝競合のとき、tab＝ほかのタブのとき */
+  kind: 'backup' | 'conflict' | 'tab';
   at: number;
   decks: LocalDecks;
 }
 
 /** 控えの中身を読む（壊れていれば null）。戻す画面で使う */
 export function parseDeckBackup(key: string, raw: string | null): DeckBackupEntry | null {
-  const kind = key.startsWith(DECK_CONFLICT_BACKUP_PREFIX) ? 'conflict' : key.startsWith(DECK_BACKUP_PREFIX) ? 'backup' : null;
-  if (!kind || !raw) return null;
+  const kinds = [
+    ['conflict', DECK_CONFLICT_BACKUP_PREFIX],
+    ['backup', DECK_BACKUP_PREFIX],
+    ['tab', DECK_TAB_BACKUP_PREFIX],
+  ] as const;
+  const hit = kinds.find(([, prefix]) => key.startsWith(prefix));
+  if (!hit || !raw) return null;
+  const [kind, prefix] = hit;
   try {
     const v = JSON.parse(raw) as unknown;
     if (!isPlainObject(v) || !Array.isArray(v.slots)) return null;
@@ -495,7 +529,7 @@ export function parseDeckBackup(key: string, raw: string | null): DeckBackupEntr
     }
     const a = v.active;
     const active = typeof a === 'number' && Number.isInteger(a) && a >= 0 && a < DECK_SLOT_COUNT ? a : 0;
-    const at = natural(v.at) ?? (Number(key.slice(kind === 'conflict' ? DECK_CONFLICT_BACKUP_PREFIX.length : DECK_BACKUP_PREFIX.length)) || 0);
+    const at = natural(v.at) ?? (Number(key.slice(prefix.length)) || 0);
     return { key, kind, at, decks: { active, slots } };
   } catch {
     return null;

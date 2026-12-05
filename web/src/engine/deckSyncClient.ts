@@ -33,8 +33,11 @@ async function call(
   try {
     json = await res.json();
   } catch {
-    // つながったが JSON でない返事（大きすぎる・サーバーの不具合など）：断りとして扱う
-    json = { ok: false, reason: `サーバーの返事が読めませんでした（HTTP ${res.status}）` };
+    const reason = `サーバーの返事が読めませんでした（HTTP ${res.status}）`;
+    // 5xx（途中の中継・サーバーの不具合）：届いたかどうか分からないので、つながらないときと同じに（put なら送った内容を覚えて送り直す）
+    if (res.status >= 500) throw new Error(reason);
+    // それ以外の JSON でない返事（大きすぎるなど）：断りとして扱う
+    json = { ok: false, reason };
   }
   return { status: res.status, json };
 }

@@ -13,6 +13,7 @@ import { clearIdentity, loadIdentity, transferApi } from '../engine/rankedClient
 import {
   DECK_SLOT_PRESETS,
   markPresetSlots,
+  sameLocalDecks,
   type DeckBackupEntry,
   type DeckRules,
   type DeckSyncStatus,
@@ -179,8 +180,26 @@ function loadSaved(): SavedSlice {
   }
 }
 
-function persistState(s: AppStoreState): void {
+/** マイデッキの欄（書いてよいのは、デッキを変える・入れかえる操作だけ） */
+const DECK_FIELDS = ['customDeck', 'customDecks', 'activeCustomSlot'] as const;
+
+/**
+ * 端末に保存する。マイデッキの欄は decksFromMemory のときだけこのタブのメモリから書き、それ以外は端末に今ある値のまま書く
+ * （デッキ以外の保存で、ほかのタブが書いた新しいデッキを、このタブの古いデッキで上書きしないように）
+ */
+function persistState(s: AppStoreState, decksFromMemory: boolean): void {
   try {
+    let decks: Pick<SavedSlice, 'customDeck' | 'customDecks' | 'activeCustomSlot'> = {
+      customDeck: s.customDeck,
+      customDecks: s.customDecks,
+      activeCustomSlot: s.activeCustomSlot,
+    };
+    if (!decksFromMemory) {
+      const stored = loadSaved();
+      if (Array.isArray(stored.customDecks) && stored.customDecks.length === 4) {
+        decks = { customDeck: stored.customDeck, customDecks: stored.customDecks, activeCustomSlot: stored.activeCustomSlot };
+      }
+    }
     const payload: SavedSlice = {
       playerName: s.playerName,
       avatarCardType: s.avatarCardType,
@@ -196,9 +215,7 @@ function persistState(s: AppStoreState): void {
       selectedDeckId: s.selectedDeckId,
       selectedStageId: s.selectedStageId,
       selectedFactionId: s.selectedFactionId,
-      customDeck: s.customDeck,
-      customDecks: s.customDecks,
-      activeCustomSlot: s.activeCustomSlot,
+      ...decks,
       unlockedSkills: s.unlockedSkills,
       quality: s.quality,
       muted: s.muted,
@@ -409,9 +426,13 @@ function enqueueEquip(get: () => AppStoreState, slot: string, itemId: string | n
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => {
+  /** 変えて端末に保存する。マイデッキの欄を含むときだけ、デッキもメモリから書く（含むのは saveDecks・同期の入れかえ・起動の手入れ） */
   const savePatch = (patch: Partial<AppStoreState>) => {
     set(patch);
-    persistState(get());
+    persistState(
+      get(),
+      DECK_FIELDS.some((k) => k in patch)
+    );
   };
 
   // マイデッキとクラウドのデッキの同期（お財布をサーバーに保存しているときだけ。流れは engine/deckSyncRunner.ts）
@@ -563,8 +584,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               ? 'costBalance'
               : deckKeys[0] || 'balanced';
         const fallbackCards = data.decks?.['costBalance']?.cards || data.decks?.[firstDeckKey]?.cards || {};
-        const existingCustom = get().customDeck;
-        const currentSlots = get().customDecks;
+        // 読み込みのあいだに、ほかのタブがデッキを書いたかもしれない：端末に今ある値から作る
+        const nowSaved = loadSaved();
+        const storedOk = Array.isArray(nowSaved.customDecks) && nowSaved.customDecks.length === 4;
+        const existingCustom = storedOk ? (nowSaved.customDeck ?? {}) : get().customDeck;
+        const currentSlots = storedOk ? nowSaved.customDecks! : get().customDecks;
+        const storedActive = nowSaved.activeCustomSlot;
+        const slotIdx =
+          storedOk && typeof storedActive === 'number' && storedActive >= 0 && storedActive < 4 ? storedActive : get().activeCustomSlot;
         const seededSlots: CustomDeckSlot[] = [0, 1, 2, 3].map((i) => {
           const cur = currentSlots[i];
           if (cur && Object.keys(cur.cards || {}).length > 0) return cur;
@@ -580,15 +607,25 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         });
         // 前の保存（印がない）：名前もカードも見本と同じ枠に印を付ける
         const markedSlots = markPresetSlots(seededSlots, DECK_SLOT_PRESETS.map((_, i) => slotPresetCards(data, i)));
-        const slotIdx = get().activeCustomSlot;
-        const seededCustom = { ...(seededSlots[slotIdx]?.cards || fallbackCards) };
-        savePatch({
-          data,
-          loading: false,
-          selectedDeckId: firstDeckKey,
-          customDecks: markedSlots,
-          customDeck: seededCustom,
-        });
+        const seededCustom = { ...(markedSlots[slotIdx]?.cards || fallbackCards) };
+        const decksChanged =
+          !storedOk ||
+          !sameLocalDecks({ active: slotIdx, slots: markedSlots }, { active: slotIdx, slots: nowSaved.customDecks! });
+        if (decksChanged) {
+          // 見本を入れた・印を直した：デッキを書く（系譜の印を付けてから）
+          deckSyncer.noteWrite();
+          savePatch({
+            data,
+            loading: false,
+            selectedDeckId: firstDeckKey,
+            customDecks: markedSlots,
+            activeCustomSlot: slotIdx,
+            customDeck: seededCustom,
+          });
+        } else {
+          set({ customDecks: markedSlots, activeCustomSlot: slotIdx, customDeck: seededCustom });
+          savePatch({ data, loading: false, selectedDeckId: firstDeckKey });
+        }
       } catch (e) {
         set({ loading: false, error: e instanceof Error ? e.message : String(e) });
       }
@@ -680,8 +717,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const slots = get().customDecks;
       const picked = slots[idx]?.cards || {};
       soundManager.play('tap');
-      if (idx === get().activeCustomSlot) savePatch({ customDeck: { ...picked }, selectedDeckId: 'custom' });
-      else saveDecks({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
+      if (idx === get().activeCustomSlot) {
+        // デッキは変えない（選び直しただけ）：デッキの欄は書かない
+        set({ customDeck: { ...picked } });
+        savePatch({ selectedDeckId: 'custom' });
+      } else saveDecks({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
     },
     renameCustomDeck: (slot, name) => {
       const idx = Math.max(0, Math.min(3, slot));
@@ -1151,7 +1191,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const idx = get().activeCustomSlot;
       const slot = get().customDecks[idx];
       if (!slot) return;
-      const cards = Object.fromEntries(Object.entries(slot.cards || {}).filter(([k]) => k in known));
+      const cards = Object.fromEntries(Object.entries(slot.cards || {}).filter(([k]) => Object.prototype.hasOwnProperty.call(known, k)));
       if (Object.keys(cards).length === Object.keys(slot.cards || {}).length) return;
       soundManager.play('tap');
       const nextSlots = get().customDecks.map((s, i) => (i === idx ? edited(s, { cards }) : s));

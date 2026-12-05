@@ -5,16 +5,19 @@
 // - 「最後に合わせたクラウドの中身」（userId・revision・synced）は同期の記録（localStorage・タブで共有）に置く。
 //   「未送信あり」は、localStorage から読み直した端末のデッキがその中身と違うかで決める（タブで共有するしるしは持たない）
 // - タブのデッキがどの revision から作られたか（base＝put の baseRevision）と、その元の中身（seen）はタブごとのメモリ
-// - 端末に保存されたデッキの「系譜」（書いたタブごとの印の並び）を別のキーに置く。ほかのタブが、このタブの内容を
-//   含まないデッキを書いていたら、このタブの内容を控えにとってから読み直す
+// - 端末に保存されたデッキの「系譜」を別のキーに置く。タブごとに「そのタブが書いた最後の通し番号」を持つ表
+//   （ベクトル時計）。ほかのタブが、このタブの内容を含まないデッキを書いていたら、このタブの内容を控えにとってから読み直す
 import {
   DECK_BACKUP_PREFIX,
   DECK_CONFLICT_BACKUP_PREFIX,
   DECK_CONFLICT_MESSAGE,
   DECK_INFLIGHT_MESSAGE,
+  DECK_NO_BACKUP_MESSAGE,
   DECK_PUSH_DELAY_MS,
   DECK_SYNC_KEY,
+  DECK_TAB_BACKUP_PREFIX,
   DECK_TAB_MESSAGE,
+  DECK_TAB_NO_BACKUP_MESSAGE,
   activeChangeNote,
   classifyPutResult,
   decideAfterGet,
@@ -48,9 +51,38 @@ import {
   type LocalDecks,
 } from './deckSync.ts'; // .ts を付ける：Node のテストがそのまま読めるように
 
-/** 端末に保存されたデッキの系譜（{ lineage: string[] }。書いたタブの印の並び） */
+/** 端末に保存されたデッキの系譜（{ tabs: { タブの印: そのタブが書いた最後の通し番号 } }） */
 export const DECK_LINEAGE_KEY = 'castlefield_v2_deck_lineage';
+/** 系譜に残すタブの数（通し番号の新しいものから） */
 const LINEAGE_MAX = 32;
+type Lineage = Record<string, number>;
+
+const lineageMax = (l: Lineage) => Object.values(l).reduce((a, b) => Math.max(a, b), 0);
+const sameLineage = (a: Lineage, b: Lineage) => {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+};
+/** 新しい通し番号のタブから LINEAGE_MAX 個 */
+const trimLineage = (l: Lineage): Lineage =>
+  Object.fromEntries(
+    Object.entries(l)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, LINEAGE_MAX)
+  );
+/**
+ * stored（端末のデッキの系譜）が mine（このタブのデッキの元）を含むか：mine のどのタブの番号も、stored で同じか先に進んでいる。
+ * stored から押し出されたタブは、押し出された分より古ければ含むとみなす
+ */
+export function lineageIncludes(stored: Lineage, mine: Lineage): boolean {
+  const entries = Object.values(stored);
+  const full = entries.length >= LINEAGE_MAX;
+  const floor = entries.length ? Math.min(...entries) : 0;
+  return Object.entries(mine).every(([tab, n]) => {
+    const s = stored[tab];
+    if (s !== undefined) return s >= n;
+    return full && n < floor;
+  });
+}
 
 export interface DeckSyncIdentity {
   userId: string;
@@ -104,6 +136,12 @@ export interface DeckSyncDeps {
 
 const OFFLINE = 'サーバーにつながりません';
 
+/** 1回の同期の様子（書く段階に入ったか・途中でアカウントが変わってやめたか） */
+interface Phase {
+  write: boolean;
+  stale: boolean;
+}
+
 export function createDeckSync(deps: DeckSyncDeps) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 端末でデッキを変えた回数。通信中に変わったら、その結果で端末を黙って上書きしない */
@@ -116,8 +154,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
   let base: DeckBase | null = null;
   /** このタブのデッキの元の中身（サーバーがこれと同じなら、このタブはその続き＝送り直してよい） */
   let seen: CloudDecks | null = null;
-  /** このタブが最後に書いた・読み直した端末のデッキの系譜（null＝まだ読んでいない） */
-  let myLineage: string[] | null = null;
+  /** このタブのデッキの元になった系譜（このタブが最後に書いた・読み直したときのもの。null＝まだ読んでいない） */
+  let myLineage: Lineage | null = null;
   /** 送信待ち・同期中に、ほかのタブが書いた（あとで読み直す） */
   let missed = false;
   /** ページを閉じるときに keepalive で送った（pageshow で戻ったら、確かめ直す） */
@@ -128,6 +166,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
 
   const st = deps.storage;
   const newId = deps.newId ?? (() => `${deps.now().toString(36)}-${(idCounter += 1).toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  /** このタブの印（系譜の表のキー） */
+  const tabId = newId();
 
   const readMeta = (): DeckSyncMeta | null => {
     try {
@@ -149,30 +189,35 @@ export function createDeckSync(deps: DeckSyncDeps) {
       // 保存できなくても動く（次の起動で取り込みからやり直す。取り込みは何度送っても同じ）
     }
   };
-  const readLineage = (): string[] => {
+  const readLineage = (): Lineage => {
     try {
-      const v = JSON.parse((st && st.getItem(DECK_LINEAGE_KEY)) || 'null') as { lineage?: unknown } | null;
-      return Array.isArray(v?.lineage) ? v.lineage.filter((x): x is string => typeof x === 'string') : [];
+      const v = JSON.parse((st && st.getItem(DECK_LINEAGE_KEY)) || 'null') as { tabs?: unknown } | null;
+      const out: Lineage = {};
+      const tabs = v?.tabs;
+      if (tabs && typeof tabs === 'object' && !Array.isArray(tabs)) {
+        for (const [k, n] of Object.entries(tabs as Record<string, unknown>)) {
+          if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) out[k] = n;
+        }
+      }
+      return out;
     } catch {
-      return [];
+      return {};
     }
   };
-  /** このタブが端末のデッキを書く（書く前に呼ぶ：ほかのタブは、デッキと系譜を続けて受け取る） */
+  /** このタブが端末のデッキを書く（書く前に呼ぶ：ほかのタブは、デッキと系譜を続けて受け取る）。系譜が書けなければ、覚えも進めない */
   const stampWrite = () => {
-    const mine = myLineage ?? readLineage();
-    myLineage = [...mine, newId()].slice(-LINEAGE_MAX);
+    const stored = readLineage();
+    const mine = myLineage ?? stored;
+    const next = trimLineage({ ...mine, [tabId]: Math.max(lineageMax(stored), lineageMax(mine)) + 1 });
     try {
-      st?.setItem(DECK_LINEAGE_KEY, JSON.stringify({ lineage: myLineage }));
+      st?.setItem(DECK_LINEAGE_KEY, JSON.stringify({ tabs: next }));
+      myLineage = next;
     } catch {
       // 書けなくても動く（タブどうしの見分けが甘くなるだけ）
     }
   };
-  /** 端末に保存されたデッキが、このタブの内容を含んでいるか（このタブが最後に書いた・読んだ印が系譜にある） */
-  const storedIncludesMine = () => {
-    const mine = myLineage ?? [];
-    if (mine.length === 0) return true;
-    return readLineage().includes(mine[mine.length - 1]);
-  };
+  /** 端末に保存されたデッキが、このタブのデッキの元（このタブが最後に書いた・読んだもの）を含んでいるか */
+  const storedIncludesMine = () => (myLineage ? lineageIncludes(readLineage(), myLineage) : true);
 
   const storageKeys = (): string[] => {
     const out: string[] = [];
@@ -188,23 +233,36 @@ export function createDeckSync(deps: DeckSyncDeps) {
     return out;
   };
 
-  /** 端末のデッキを控えにとる。カードがない・直前の同じ種類の控えと同じならとらない */
-  const backup = (prefix: string, local: LocalDecks, userId: string) => {
-    if (!st || !hasAnyCards(local.slots)) return;
+  /** 控えに書く持ち主：その中身を最後に合わせたアカウント（記録がなければ不明） */
+  const contentOwner = (): string | null => readMeta()?.userId ?? null;
+  /**
+   * 端末のデッキを控えにとる。カードがない・直前の同じ種類の控えと同じならとらない（どちらも成功）。
+   * 書けなかった（容量など）ら false：呼ぶ側は、その内容を消す入れかえをしない
+   */
+  const backup = (prefix: string, local: LocalDecks, userId: string | null): boolean => {
+    if (!hasAnyCards(local.slots)) return true;
+    if (!st) return false;
+    let remove: string[] = [];
     try {
       const keys = storageKeys();
       const last = latestBackupKey(keys, prefix);
       if (last) {
         const prev = parseDeckBackup(last, st.getItem(last));
-        if (prev && sameLocalDecks(prev.decks, local)) return;
+        if (prev && sameLocalDecks(prev.decks, local)) return true;
       }
       const now = deps.now();
       const plan = planDeckBackup(keys, now, prefix);
       st.setItem(plan.key, JSON.stringify({ at: now, userId, active: local.active, slots: local.slots }));
-      for (const k of plan.remove) st.removeItem(k);
+      remove = plan.remove;
     } catch {
-      // 容量がなければあきらめる
+      return false;
     }
+    try {
+      for (const k of remove) st.removeItem(k);
+    } catch {
+      // 古い控えが消せなくても、新しい控えは書けた
+    }
+    return true;
   };
 
   const setLocal = (next: LocalDecks) => {
@@ -213,11 +271,12 @@ export function createDeckSync(deps: DeckSyncDeps) {
   };
 
   /** サーバーの内容を端末に入れる（違うときだけ。入れる直前に控え）。使用中の枠が変わったら一言を返す */
-  const replaceLocal = (cloud: CloudDecks, rules: DeckRules, prefix: string, userId: string): string | null => {
+  /** 控えが書けなかったときは false（入れかえない：呼ぶ側は noBackup に） */
+  const replaceLocal = (cloud: CloudDecks, rules: DeckRules, prefix: string): string | null | false => {
     const cur = deps.getLocal();
     const next = keepPresetMarks(cur, fromCloudDecks(cloud, rules.presets));
     if (sameLocalDecks(cur, next)) return null;
-    backup(prefix, cur, userId);
+    if (!backup(prefix, cur, contentOwner())) return false;
     setLocal(next);
     return activeChangeNote(cur, next);
   };
@@ -260,6 +319,17 @@ export function createDeckSync(deps: DeckSyncDeps) {
     tabNote = false;
     deps.setStatus({ status: 'conflict', message: join(msg, note) });
   };
+  /** タブの内容を控えにとって読み直したことを出す（端末保存のときは出さずに消す） */
+  const showTabNote = () => {
+    if (!tabNote) return;
+    if (deps.isServerMode()) saved();
+    else tabNote = false;
+  };
+  /** 控えが書けないので、サーバーの内容を入れなかった（このタブのデッキのまま。次の同期でまた確かめる） */
+  const noBackup = () => {
+    tabNote = false;
+    deps.setStatus({ status: 'error', message: DECK_NO_BACKUP_MESSAGE });
+  };
   const reasonOf = (json: unknown) => {
     const r = (json as { reason?: unknown } | null)?.reason;
     return typeof r === 'string' && r ? r : 'サーバーの返事が読めませんでした';
@@ -276,18 +346,29 @@ export function createDeckSync(deps: DeckSyncDeps) {
   /** ほかのタブが書いた端末のデッキを読み直す。このタブの内容が含まれていなければ、先に控えにとる */
   const reloadFromStorage = () => {
     const lineage = readLineage();
-    const mine = myLineage ?? [];
-    // このタブのあとに、だれも端末のデッキを書いていない（記録だけ変わった）：このタブのデッキと元はそのまま
-    if (mine.length > 0 && lineage.length > 0 && lineage[lineage.length - 1] === mine[mine.length - 1]) return;
+    const stored = deps.readStoredLocal();
+    const mine = deps.getLocal();
+    if (myLineage && sameLineage(lineage, myLineage)) {
+      // このタブのあとに、だれも系譜を進めていない
+      if (!stored || sameLocalDecks(stored, mine)) return; // 記録だけ変わった：このタブのデッキと元はそのまま
+      // 系譜の印なしで本体が書きかえられた（前の版の画面がデッキ以外の保存で古いデッキを書いた、など）。
+      // このタブのデッキがいちばん新しいので書き戻す。書かれていた内容は控えに（書けなければ何もしない）
+      if (!backup(DECK_TAB_BACKUP_PREFIX, stored, contentOwner())) return;
+      setLocal(mine);
+      return;
+    }
     const meta = readMeta();
     const id = deps.loadIdentity();
     const rules = deps.rules();
     if (!storedIncludesMine()) {
-      const mine = deps.getLocal();
-      const stored = deps.readStoredLocal();
       const onServer = !!(rules && meta?.synced && sameCloudDecks(cloudOf(mine, rules, meta.synced), meta.synced));
       if (stored && !sameLocalDecks(mine, stored) && !onServer) {
-        backup(DECK_CONFLICT_BACKUP_PREFIX, mine, id?.userId ?? '');
+        if (!backup(DECK_TAB_BACKUP_PREFIX, mine, contentOwner())) {
+          // 控えをとれない：このタブの内容を消さないよう、読み直さない
+          tabNote = false;
+          deps.setStatus({ status: 'error', message: DECK_TAB_NO_BACKUP_MESSAGE });
+          return;
+        }
         tabNote = true;
       }
     }
@@ -303,12 +384,18 @@ export function createDeckSync(deps: DeckSyncDeps) {
   };
 
   /** 1回の同期。identity・rules は最初に取ったものを最後まで使う。取り消された・アカウントが変わったら、何も書かずにやめる */
-  async function run(trigger: 'start' | 'push', myGen: number, phase: { write: boolean }) {
+  async function run(trigger: 'start' | 'push', myGen: number, phase: Phase) {
     const id = deps.loadIdentity();
     if (!id) return saveFail('この端末のサーバーの記録が見つかりません');
     const rules = deps.rules();
     if (!rules) return;
-    const alive = () => myGen === gen && deps.isServerMode() && deps.loadIdentity()?.userId === id.userId;
+    /** 取り消されていない・アカウントが同じ。取り消されていないのに変わっていたら（ほかのタブの引き継ぎなど）覚える（終わったら合わせ直す） */
+    const alive = () => {
+      if (myGen !== gen) return false;
+      if (deps.isServerMode() && deps.loadIdentity()?.userId === id.userId) return true;
+      phase.stale = true;
+      return false;
+    };
     if (myLineage === null) myLineage = readLineage();
     if (missed) {
       missed = false;
@@ -339,7 +426,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
       switch (decideAfterImport(sent, cloud, editSeq !== seq)) {
         case 'apply': {
           // 送れなかった枠・入らなかった枠は、入れかえる前の控えに残る
-          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX, id.userId);
+          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX);
+          if (note === false) return noBackup();
           adopt(id.userId, cloud);
           saved(skippedNote, problemNote, note);
           return followUp(cloud);
@@ -350,7 +438,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
           if (!timer) schedule();
           return deps.setStatus({ status: 'saving', message: null });
         case 'conflict': {
-          const note = replaceLocal(cloud, rules, DECK_CONFLICT_BACKUP_PREFIX, id.userId);
+          const note = replaceLocal(cloud, rules, DECK_CONFLICT_BACKUP_PREFIX);
+          if (note === false) return noBackup();
           adopt(id.userId, cloud);
           return conflictStatus(DECK_INFLIGHT_MESSAGE, note);
         }
@@ -372,7 +461,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
           return saved();
         case 'loadStored': {
           // ほかのタブの保存：このタブが遅れていただけ。端末の最新（＝サーバー）を読む
-          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX, id.userId);
+          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX);
+          if (note === false) return noBackup();
           adopt(id.userId, cloud);
           return saved(note);
         }
@@ -380,7 +470,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
           adopt(id.userId, cloud);
           return doPut(true);
         case 'conflict': {
-          const note = replaceLocal(cloud, rules, DECK_CONFLICT_BACKUP_PREFIX, id.userId);
+          const note = replaceLocal(cloud, rules, DECK_CONFLICT_BACKUP_PREFIX);
+          if (note === false) return noBackup();
           adopt(id.userId, cloud);
           return conflictStatus(DECK_CONFLICT_MESSAGE, note);
         }
@@ -448,7 +539,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
           return saved();
         }
         case 'apply': {
-          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX, id.userId);
+          const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX);
+          if (note === false) return noBackup();
           adopt(id.userId, cloud);
           saved(note);
           return followUp(cloud);
@@ -507,7 +599,7 @@ export function createDeckSync(deps: DeckSyncDeps) {
       return running;
     }
     const myGen = gen;
-    const phase = { write: trigger === 'push' };
+    const phase: Phase = { write: trigger === 'push', stale: false };
     deps.setStatus({ status: 'saving', message: null });
     running = withLock(async () => {
       try {
@@ -523,12 +615,18 @@ export function createDeckSync(deps: DeckSyncDeps) {
       running = null;
       const q = queued;
       queued = null;
+      // 途中でアカウントが変わった・端末保存になった（ほかのタブの引き継ぎ・登録を外すなど）。「保存中」のまま止めない
+      const restart = phase.stale && myGen === gen;
       if (q && !timer) void sync(q);
-      else if (missed && !timer && !q) {
-        // 同期中にほかのタブが書いた：今読み直す
-        missed = false;
-        reloadFromStorage();
-        if (tabNote) saved();
+      else if (restart && !timer && deps.isServerMode() && deps.loadIdentity()) void sync('start');
+      else if (!timer) {
+        if (restart) deps.setStatus({ status: 'idle', message: null });
+        if (missed) {
+          // 同期中にほかのタブが書いた：今読み直す
+          missed = false;
+          reloadFromStorage();
+          showTabNote();
+        }
       }
     });
     return running;
@@ -548,6 +646,10 @@ export function createDeckSync(deps: DeckSyncDeps) {
       if (!deps.isServerMode()) return;
       schedule();
       deps.setStatus({ status: 'saving', message: null });
+    },
+    /** 端末のデッキを、編集ではなく書く（起動時の見本の手入れなど）：系譜の印だけ付ける（保存の前に呼ぶ） */
+    noteWrite() {
+      stampWrite();
     },
     /** 端末保存に戻した：待っている送信と、動いている同期の結果を捨てる */
     cancel,
@@ -572,7 +674,7 @@ export function createDeckSync(deps: DeckSyncDeps) {
       // そこで読み直すと古いデッキを読み、系譜だけ進んで、本体の知らせを見落とす。本体（または全部消えた）の知らせで読み直す
       if (key === DECK_SYNC_KEY || key === DECK_LINEAGE_KEY) return;
       reloadFromStorage();
-      if (tabNote && deps.isServerMode()) saved();
+      showTabNote();
     },
     /** ページを閉じる：待っている送信があれば、返事を待たずに送る（keepalive）。送れないときは待ちを残す */
     flushOnHide() {
@@ -596,10 +698,12 @@ export function createDeckSync(deps: DeckSyncDeps) {
       hiddenSent = false;
       if (deps.isServerMode()) schedule();
     },
-    /** 控えの一覧（ふつう・競合、新しい順） */
+    /** 控えの一覧（読み込み・競合・ほかのタブ、新しい順） */
     listBackups(): DeckBackupEntry[] {
       if (!st) return [];
-      const keys = storageKeys().filter((k) => k.startsWith(DECK_BACKUP_PREFIX) || k.startsWith(DECK_CONFLICT_BACKUP_PREFIX));
+      const keys = storageKeys().filter(
+        (k) => k.startsWith(DECK_BACKUP_PREFIX) || k.startsWith(DECK_CONFLICT_BACKUP_PREFIX) || k.startsWith(DECK_TAB_BACKUP_PREFIX)
+      );
       return sortDeckBackups(keys.map((k) => parseDeckBackup(k, st.getItem(k))));
     },
     /** 控えから戻す内容（戻す前の今の内容を控えにとる）。戻すのは呼ぶ側（ふつうの編集として） */
@@ -607,7 +711,8 @@ export function createDeckSync(deps: DeckSyncDeps) {
       if (!st) return null;
       const entry = parseDeckBackup(key, st.getItem(key));
       if (!entry) return null;
-      backup(DECK_BACKUP_PREFIX, deps.getLocal(), deps.loadIdentity()?.userId ?? '');
+      // 今の内容を控えにとれなければ戻さない（今の内容が消えるので）
+      if (!backup(DECK_BACKUP_PREFIX, deps.getLocal(), contentOwner())) return null;
       return entry.decks;
     },
     /** テスト用：今の内部の状態 */

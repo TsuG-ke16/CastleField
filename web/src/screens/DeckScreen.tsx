@@ -66,6 +66,7 @@ export function DeckScreen() {
     restoreDeckBackup,
   } = useAppStore();
   const [backupOpen, setBackupOpen] = useState(false);
+  const [backupError, setBackupError] = useState(false);
 
   // お財布をサーバーに保存しているときだけ、マイデッキのクラウド保存のようすを出す
   const syncText =
@@ -108,7 +109,7 @@ export function DeckScreen() {
     : (decks[selectedDeckId] || decks[deckKeysList[0]] || { cards: {} }).cards;
   const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
   // data/cards.json にないカード（図鑑に出ないので、名前（ID）をそのまま出す。自動では外さない）
-  const unknownIds = isCustom ? Object.keys(customDeck).filter((k) => !(k in cards)) : [];
+  const unknownIds = isCustom ? Object.keys(customDeck).filter((k) => !Object.prototype.hasOwnProperty.call(cards, k)) : [];
   const backups = useMemo(() => (backupOpen ? listDeckBackups() : []), [backupOpen, listDeckBackups]);
   const activeDeckName = isCustom
     ? `★ ${activeCustomName}`
@@ -404,7 +405,14 @@ export function DeckScreen() {
                   共有コード
                 </GameButton>
                 {isCustom && (
-                  <GameButton variant="normal-stone" size="sm" onClick={() => setBackupOpen(true)}>
+                  <GameButton
+                    variant="normal-stone"
+                    size="sm"
+                    onClick={() => {
+                      setBackupError(false);
+                      setBackupOpen(true);
+                    }}
+                  >
                     控え
                   </GameButton>
                 )}
@@ -936,6 +944,11 @@ export function DeckScreen() {
                 <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
                   クラウドのデッキで上書きする前の、この端末のマイデッキです（種類ごとに新しい3つ）。戻すと、今の4枠は控えに残してから入れかわります。
                 </div>
+                {backupError && (
+                  <div role="alert" style={{ fontSize: 12, fontWeight: 800, color: '#a3322a', lineHeight: 1.5 }}>
+                    端末の空きが足りず、今のデッキを控えにとれないので、戻せませんでした。
+                  </div>
+                )}
                 {backups.length === 0 ? (
                   <div style={{ fontSize: 12, fontWeight: 800 }}>控えはまだありません</div>
                 ) : (
@@ -945,7 +958,7 @@ export function DeckScreen() {
                         <div className={styles.backupHead}>
                           <span className="tabular">{new Date(b.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                           <span className={styles.backupKind} data-kind={b.kind}>
-                            {b.kind === 'conflict' ? '競合のとき' : '読み込みのとき'}
+                            {b.kind === 'conflict' ? '競合のとき' : b.kind === 'tab' ? 'ほかのタブのとき' : '読み込みのとき'}
                           </span>
                         </div>
                         <div className={styles.backupNames}>
@@ -959,7 +972,10 @@ export function DeckScreen() {
                           size="sm"
                           variant="normal-stone"
                           onClick={() => {
-                            if (restoreDeckBackup(b.key)) setBackupOpen(false);
+                            if (restoreDeckBackup(b.key)) {
+                              setBackupError(false);
+                              setBackupOpen(false);
+                            } else setBackupError(true);
                           }}
                         >
                           この控えに戻す
