@@ -66,7 +66,10 @@ export function DeckScreen() {
     restoreDeckBackup,
   } = useAppStore();
   const [backupOpen, setBackupOpen] = useState(false);
-  const [backupError, setBackupError] = useState(false);
+  /** 控えから戻せなかった理由（gone＝控えがもうない、full＝今のデッキを控えにとれない） */
+  const [backupError, setBackupError] = useState<null | 'gone' | 'full'>(null);
+  /** 一覧を読み直す（控えがもうなかったとき） */
+  const [backupListRev, setBackupListRev] = useState(0);
 
   // お財布をサーバーに保存しているときだけ、マイデッキのクラウド保存のようすを出す
   const syncText =
@@ -110,7 +113,8 @@ export function DeckScreen() {
   const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
   // data/cards.json にないカード（図鑑に出ないので、名前（ID）をそのまま出す。自動では外さない）
   const unknownIds = isCustom ? Object.keys(customDeck).filter((k) => !Object.prototype.hasOwnProperty.call(cards, k)) : [];
-  const backups = useMemo(() => (backupOpen ? listDeckBackups() : []), [backupOpen, listDeckBackups]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- backupListRev は読み直しの合図
+  const backups = useMemo(() => (backupOpen ? listDeckBackups() : []), [backupOpen, listDeckBackups, backupListRev]);
   const activeDeckName = isCustom
     ? `★ ${activeCustomName}`
     : (decks[selectedDeckId] || decks[deckKeysList[0]])?.name || 'デッキ';
@@ -409,7 +413,7 @@ export function DeckScreen() {
                     variant="normal-stone"
                     size="sm"
                     onClick={() => {
-                      setBackupError(false);
+                      setBackupError(null);
                       setBackupOpen(true);
                     }}
                   >
@@ -946,7 +950,9 @@ export function DeckScreen() {
                 </div>
                 {backupError && (
                   <div role="alert" style={{ fontSize: 12, fontWeight: 800, color: '#a3322a', lineHeight: 1.5 }}>
-                    端末の空きが足りず、今のデッキを控えにとれないので、戻せませんでした。
+                    {backupError === 'gone'
+                      ? 'この控えは、もうありません（ほかのタブで新しい控えができて、押し出されました）。一覧を読み直しました。'
+                      : '端末の空きが足りず、今のデッキを控えにとれないので、戻せませんでした。'}
                   </div>
                 )}
                 {backups.length === 0 ? (
@@ -972,10 +978,14 @@ export function DeckScreen() {
                           size="sm"
                           variant="normal-stone"
                           onClick={() => {
-                            if (restoreDeckBackup(b.key)) {
-                              setBackupError(false);
+                            const result = restoreDeckBackup(b.key);
+                            if (result === 'ok') {
+                              setBackupError(null);
                               setBackupOpen(false);
-                            } else setBackupError(true);
+                            } else {
+                              setBackupError(result);
+                              if (result === 'gone') setBackupListRev((n) => n + 1);
+                            }
                           }}
                         >
                           この控えに戻す

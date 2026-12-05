@@ -285,7 +285,7 @@ export function sameCloudDecks(a: CloudDecks, b: CloudDecks): boolean {
 }
 
 /** 端末の4枠どうしが同じか（名前・枚数・使用中の枠） */
-export function sameLocalDecks(a: LocalDecks, b: LocalDecks): boolean {
+export function sameLocalDecks(a: LocalDecks, b: LocalDecks, ignorePresetMarks = false): boolean {
   if (a.active !== b.active) return false;
   for (let i = 0; i < DECK_SLOT_COUNT; i += 1) {
     const x = a.slots[i];
@@ -294,7 +294,11 @@ export function sameLocalDecks(a: LocalDecks, b: LocalDecks): boolean {
       if (x || y) return false;
       continue;
     }
-    if (x.name !== y.name || (x.preset || '') !== (y.preset || '') || !sameCounts(positiveCounts(x.cards), positiveCounts(y.cards)))
+    if (
+      x.name !== y.name ||
+      (!ignorePresetMarks && (x.preset || '') !== (y.preset || '')) ||
+      !sameCounts(positiveCounts(x.cards), positiveCounts(y.cards))
+    )
       return false;
   }
   return true;

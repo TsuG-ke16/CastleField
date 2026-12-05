@@ -121,7 +121,7 @@ export interface DeckSyncDeps {
   getLocal(): LocalDecks;
   /** localStorage から読み直した端末のデッキ（読めなければ null） */
   readStoredLocal(): LocalDecks | null;
-  /** 端末のデッキを入れかえて保存する（送るしるしは付けない） */
+  /** 端末のデッキを入れかえて保存する（送るしるしは付けない）。デッキの欄だけを書く（端末に今あるほかの値は、そのまま残す） */
   setLocal(next: LocalDecks): void;
   /** ほかのタブが書いた端末のデッキを、このタブに読み直す */
   reloadLocal(): void;
@@ -351,6 +351,11 @@ export function createDeckSync(deps: DeckSyncDeps) {
     if (myLineage && sameLineage(lineage, myLineage)) {
       // このタブのあとに、だれも系譜を進めていない
       if (!stored || sameLocalDecks(stored, mine)) return; // 記録だけ変わった：このタブのデッキと元はそのまま
+      // 見本の印だけが違う（前の版の画面は印を書かない）：書き戻さず、印のない中身を受け入れる
+      if (sameLocalDecks(stored, mine, true)) {
+        deps.reloadLocal();
+        return;
+      }
       // 系譜の印なしで本体が書きかえられた（前の版の画面がデッキ以外の保存で古いデッキを書いた、など）。
       // このタブのデッキがいちばん新しいので書き戻す。書かれていた内容は控えに（書けなければ何もしない）
       if (!backup(DECK_TAB_BACKUP_PREFIX, stored, contentOwner())) return;
@@ -706,14 +711,16 @@ export function createDeckSync(deps: DeckSyncDeps) {
       );
       return sortDeckBackups(keys.map((k) => parseDeckBackup(k, st.getItem(k))));
     },
-    /** 控えから戻す内容（戻す前の今の内容を控えにとる）。戻すのは呼ぶ側（ふつうの編集として） */
-    takeBackup(key: string): LocalDecks | null {
-      if (!st) return null;
-      const entry = parseDeckBackup(key, st.getItem(key));
-      if (!entry) return null;
+    /**
+     * 控えから戻す内容（戻す前の今の内容を控えにとる）。戻すのは呼ぶ側（ふつうの編集として）。
+     * gone＝控えがもうない（ほかのタブの新しい控えに押し出された など）、full＝今の内容を控えにとれない（容量）
+     */
+    takeBackup(key: string): { ok: true; decks: LocalDecks } | { ok: false; reason: 'gone' | 'full' } {
+      const entry = st ? parseDeckBackup(key, st.getItem(key)) : null;
+      if (!entry) return { ok: false, reason: 'gone' };
       // 今の内容を控えにとれなければ戻さない（今の内容が消えるので）
-      if (!backup(DECK_BACKUP_PREFIX, deps.getLocal(), contentOwner())) return null;
-      return entry.decks;
+      if (!backup(DECK_BACKUP_PREFIX, deps.getLocal(), contentOwner())) return { ok: false, reason: 'full' };
+      return { ok: true, decks: entry.decks };
     },
     /** テスト用：今の内部の状態 */
     debugState: () => ({ base, seen, pending: timer !== null, running: running !== null, editSeq, missed }),

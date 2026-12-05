@@ -436,9 +436,10 @@ function fakeTab(server, device, opts = {}) {
     rules: () => t.rules,
     getLocal: () => t.local,
     readStoredLocal: () => stored(),
+    // ストアと同じく、デッキの欄だけを書く（端末に今あるほかの値はそのまま）
     setLocal: (n) => {
       t.local = structuredClone(n);
-      persist();
+      st.setItem(SAVE_KEY, JSON.stringify({ ...(stored() ?? {}), active: n.active, slots: n.slots }));
     },
     reloadLocal: () => {
       t.reloaded += 1;
@@ -934,11 +935,13 @@ test('控えから戻す：一覧は新しい順、戻す前の今の内容も�
   const list = A.sync.listBackups();
   assert.equal(list.length, 1);
   assert.equal(list[0].decks.slots[0].name, '端末');
-  const decks = A.sync.takeBackup(list[0].key);
+  const taken = A.sync.takeBackup(list[0].key);
+  assert.equal(taken.ok, true);
+  const decks = taken.decks;
   assert.equal(decks.slots[0].name, '端末');
   assert.equal(A.sync.listBackups().length, 2, '戻す前の今の内容も控えに');
   assert.equal(A.sync.listBackups()[0].decks.slots[0].name, 'サーバー');
-  assert.equal(A.sync.takeBackup('nope'), null);
+  assert.deepEqual(A.sync.takeBackup('nope'), { ok: false, reason: 'gone' }, '控えがもうない');
   // 戻すのはふつうの編集：同期される
   A.edit((l) => Object.assign(l, structuredClone(decks)));
   await settle(A);
@@ -1120,7 +1123,7 @@ test('流れ（中4）：控えが書けない（容量）ときは、端末の�
   assert.equal(JSON.parse(dev.map.get(SAVE_KEY)).slots[0].name, '端末だけの編集');
   // 控えから戻すときも、今の内容を控えにとれなければ戻さない
   dev.map.set(`${DECK_BACKUP_PREFIX}0000000000001`, JSON.stringify({ at: 1, slots: [deck('古い控え', { hero: 1 })] }));
-  assert.equal(A.sync.takeBackup(`${DECK_BACKUP_PREFIX}0000000000001`), null);
+  assert.deepEqual(A.sync.takeBackup(`${DECK_BACKUP_PREFIX}0000000000001`), { ok: false, reason: 'full' });
   // 書けるようになれば、次の同期で読み込む
   A.storage.setItem = orig;
   await start(A);
@@ -1178,4 +1181,49 @@ test('低：控えには中身の持ち主（記録のアカウント）を書�
   U2.edit(edit0('U2 三度目'));
   await tick(2);
   assert.equal(U1.statuses.filter((x) => x.status === 'conflict').length, 0, '前の一言を、あとで出さない');
+});
+
+test('流れ（中1・5回目）：前の版のタブが何度保存しても、書き戻しはデッキだけ。コイン・戦績は巻き戻さず、印だけの違いでは書き戻さない', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  A.edit(edit0('新しい版の編集'));
+  await settle(A);
+  // 前の版の画面：系譜を付けずに、全部の状態（デッキ・コイン・戦績）を書く。知らせで読み直さない
+  const old = { coins: 100, stats: { wins: 0 }, active: 0, slots: structuredClone(A.local.slots).map(({ preset, ...x }) => x) };
+  const O = { onStorage() {} };
+  dev.tabs.add(O);
+  const ost = dev.view(O);
+  const osave = () => ost.setItem(SAVE_KEY, JSON.stringify(old));
+  const tabB = () => backups(dev, DECK_TAB_BACKUP_PREFIX);
+  // デッキは同じ（印だけない）：書き戻さない
+  for (let i = 0; i < 5; i += 1) {
+    old.coins += 10;
+    old.stats.wins += 1;
+    osave();
+    await tick(3);
+  }
+  await settle(A);
+  let saved = JSON.parse(dev.map.get(SAVE_KEY));
+  assert.equal(saved.coins, 150);
+  assert.equal(saved.stats.wins, 5);
+  assert.equal(tabB().length, 0, '印だけの違いでは控えも書き戻しもしない');
+  assert.equal(A.local.slots[1].preset, undefined, '印のない中身を受け入れる');
+  // 前の版でデッキを変える：新しい版が書き戻す（前の版の編集は「ほかのタブ」の控えに）。コイン・戦績は前の版の値のまま
+  for (let i = 0; i < 5; i += 1) {
+    old.slots[1] = deck('古い版の編集' + i, { knight: i + 1 });
+    old.coins += 1;
+    old.stats.wins += 1;
+    osave();
+    await tick(3);
+  }
+  await settle(A);
+  saved = JSON.parse(dev.map.get(SAVE_KEY));
+  assert.equal(saved.coins, 155, 'コインは巻き戻らない');
+  assert.equal(saved.stats.wins, 10, '戦績は巻き戻らない');
+  assert.equal(saved.slots[0].name, '新しい版の編集');
+  assert.equal(saved.slots[1].name, A.local.slots[1].name, 'デッキは新しい版の内容');
+  assert.ok(tabB().some((k) => JSON.parse(dev.map.get(k)).slots[1].name === '古い版の編集4'), '前の版の編集は控えに');
+  assert.equal(server.deck('u1').slots[0].name, '新しい版の編集');
 });

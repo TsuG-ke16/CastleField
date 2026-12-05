@@ -237,6 +237,15 @@ function persistState(s: AppStoreState, decksFromMemory: boolean): void {
   }
 }
 
+/** マイデッキの欄だけを書く（端末に今ある保存を読み、デッキの3つの欄だけを入れかえる） */
+function persistDecksOnly(decks: Pick<SavedSlice, 'customDeck' | 'customDecks' | 'activeCustomSlot'>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...loadSaved(), ...decks }));
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+}
+
 interface AppStoreState {
   tab: AppTab;
   mode: ModeId;
@@ -302,7 +311,7 @@ interface AppStoreState {
   /** デッキの控え（ふつう・競合。新しい順） */
   listDeckBackups: () => DeckBackupEntry[];
   /** 控えに戻す（ふつうの編集として扱い、同期される。戻す前の今の内容も控えにとる） */
-  restoreDeckBackup: (key: string) => boolean;
+  restoreDeckBackup: (key: string) => 'ok' | 'gone' | 'full';
   rankedTicket: RankedTicket | null;
   /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
   casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState } | null;
@@ -456,12 +465,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const a = saved.activeCustomSlot;
       return { active: typeof a === 'number' && a >= 0 && a < 4 ? a : 0, slots: saved.customDecks };
     },
-    setLocal: (next) =>
-      savePatch({
+    setLocal: (next) => {
+      const decks = {
         customDecks: next.slots,
         activeCustomSlot: next.active,
         customDeck: { ...(next.slots[next.active]?.cards || {}) },
-      }),
+      };
+      set(decks);
+      // デッキの欄だけを書く：同期の入れかえ・書き戻しで、ほかのタブが書いたデッキ以外の値（コイン・戦績など）を巻き戻さない
+      persistDecksOnly(decks);
+    },
     reloadLocal: () => {
       const saved = loadSaved();
       if (!Array.isArray(saved.customDecks) || saved.customDecks.length !== 4) return;
@@ -1199,8 +1212,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
     listDeckBackups: () => deckSyncer.listBackups(),
     restoreDeckBackup: (key) => {
-      const decks = deckSyncer.takeBackup(key);
-      if (!decks) return false;
+      const taken = deckSyncer.takeBackup(key);
+      if (!taken.ok) return taken.reason;
+      const decks = taken.decks;
       soundManager.play('tap');
       saveDecks({
         customDecks: decks.slots,
@@ -1208,7 +1222,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         customDeck: { ...(decks.slots[decks.active]?.cards || {}) },
         selectedDeckId: 'custom',
       });
-      return true;
+      return 'ok';
     },
   };
 });
