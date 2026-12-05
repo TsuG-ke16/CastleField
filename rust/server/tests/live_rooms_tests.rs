@@ -706,7 +706,15 @@ async fn get_state_does_not_reset_the_idle_clock() {
     let b = guest(&e, "Bob").await;
     let seats = match_ranked(&e, &a, &b).await;
     steps(&e, &seats, 2).await;
-    let st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    // 対戦の種は毎回変わるので、2手のあとに防御の場面のこともある。main になるまで1手ずつ進める
+    let mut st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    for _ in 0..50 {
+        if st["phase"] == "main" {
+            break;
+        }
+        steps(&e, &seats, 1).await;
+        st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    }
     assert_eq!(st["phase"], "main");
     let cur = st["currentPlayer"].as_str().unwrap().to_string();
     let other = seats.iter().find(|(s, _)| **s != cur).unwrap().1.clone();
