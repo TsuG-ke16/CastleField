@@ -5,7 +5,9 @@ import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } 
 import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
-import { economyApi, type ServerWallet } from '../engine/economyClient';
+import { economyApi, type PeriodMissionsView, type ServerWallet } from '../engine/economyClient';
+import { countClaimable } from '../engine/walletView';
+import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots, serverEquippedToLocal, serverItemFor } from '../engine/seatCosmetics';
 import { clearIdentity, transferApi } from '../engine/rankedClient';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
@@ -64,6 +66,13 @@ export function computePlayerProgression(stats: PlayerStats): {
     currentLevelXp: xp % 100,
     nextLevelXp: 100,
   };
+}
+
+/** メニュー・ナビ・ホームのバッジ用：1回きり＋期間つき（サーバー保存のときだけ）の受取可の数 */
+export function countAllClaimable(s: Pick<AppStoreState, 'data' | 'stats' | 'ownedSkins' | 'unlockedSkills' | 'claimedMissions' | 'walletMode' | 'periodMissions'>): number {
+  const once = countClaimableMissions(s.data, s.stats, s.ownedSkins, s.unlockedSkills, s.claimedMissions);
+  const pm = s.walletMode === 'server' ? s.periodMissions : null;
+  return once + (pm ? countClaimable([pm.daily, pm.weekly, pm.season]) : 0);
 }
 
 export function countClaimableMissions(
@@ -294,6 +303,10 @@ interface AppStoreState {
   /** シーズン報酬などで受け取った品を所持品に入れる */
   grantOwnedItems: (itemIds: string[]) => void;
   equipSkin: (kind: 'castle' | 'soldier' | 'back' | 'frame', skinId: string | null) => void;
+  /** 「サーバーに保存する」に切りかえた直後だけ：端末の今の装備をまとめてサーバーに送る（断られた品は黙って無視） */
+  syncEquipmentToServer: () => Promise<void>;
+  /** サーバー保存のとき：サーバーの装備を端末の装備にする（起動時・引き継ぎ直後。サーバーが正） */
+  loadEquipmentFromServer: () => Promise<void>;
   toggleSkillNode: (nodeId: string) => void;
   resetSkills: () => void;
   grantRewardCoins: (amount: number) => void;
@@ -309,6 +322,15 @@ interface AppStoreState {
   /** 引き継ぎコードで、この端末を別の端末のゲストにする（お財布はサーバーに切りかえる） */
   redeemTransferCode: (code: string) => Promise<{ ok: boolean; reason?: string }>;
   refreshWallet: () => Promise<void>;
+  /** 期間つきのミッション（サーバー保存のときだけ。メモリだけで、端末には残さない） */
+  periodMissions: PeriodMissionsView | null;
+  /** 読み込みの状態。error のときは periodMissionsError に理由 */
+  periodMissionsStatus: 'idle' | 'loading' | 'error';
+  periodMissionsError: string | null;
+  loadPeriodMissions: () => Promise<{ ok: boolean; reason?: string }>;
+  setPeriodMissions: (v: PeriodMissionsView | null) => void;
+  /** サーバーが返したコインの値をそのまま写す */
+  setServerCoins: (coins: number) => void;
   /** ガチャ（お財布の場所に合わせて、端末かサーバーで引く） */
   rollGacha: (count: 1 | 10) => Promise<GachaRecord[] | null>;
   /** 試合の報酬（ranked はサーバーが決着で渡すので、ここでは読み直すだけ） */
@@ -322,6 +344,17 @@ if (initial.muted) {
 }
 if (initial.bgmMuted) {
   soundManager.setBgmMuted(true);
+}
+
+/** サーバーへの装備の送信は1本の列で順に行う（あとから積んだものが最後に効く） */
+let equipChain: Promise<unknown> = Promise.resolve();
+function enqueueEquip(get: () => AppStoreState, slot: string, itemId: string | null): void {
+  equipChain = equipChain
+    .then(() => {
+      const { onlineServerUrl, playerName } = get();
+      return economyApi.equip(onlineServerUrl, playerName, slot, itemId);
+    })
+    .catch(() => undefined);
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => {
@@ -386,6 +419,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     inBattle: false,
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
+    periodMissions: null,
+    periodMissionsStatus: 'idle',
+    periodMissionsError: null,
     rankedTicket: null,
     casualResume: null,
     rankedSummary: null,
@@ -679,15 +715,46 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     equipSkin: (kind, skinId) => {
       soundManager.play('tap');
+      // サーバー保存のときは、対戦の相手にも見せるためサーバーにも送る（既定の品は外す。断られたら黙って無視）
+      const sendToServer = () => {
+        if (get().walletMode !== 'server') return;
+        const slot = EQUIP_KIND_TO_SLOT[kind];
+        enqueueEquip(get, slot, serverItemFor(get().data, slot, skinId));
+      };
       if (kind === 'frame') {
         // 持っていないフレームは付けられない（null は外す）
-        if (skinId === null || get().ownedSkins.includes(skinId)) savePatch({ selectedIconFrame: skinId });
+        if (skinId === null || get().ownedSkins.includes(skinId)) {
+          savePatch({ selectedIconFrame: skinId });
+          sendToServer();
+        }
         return;
       }
       if (skinId === null) return;
       if (kind === 'castle') savePatch({ selectedCastleSkin: skinId });
       if (kind === 'soldier') savePatch({ selectedSoldierSkin: skinId });
       if (kind === 'back') savePatch({ selectedBackSkin: skinId });
+      sendToServer();
+    },
+
+    syncEquipmentToServer: async () => {
+      if (get().walletMode !== 'server') return;
+      // 1本の列に順に積む（あとの操作が必ず勝つ）。持っていない品で断られても、ほかの枠は続ける
+      for (const { slot, itemId } of localEquipmentToServerSlots(get(), get().data)) enqueueEquip(get, slot, itemId);
+      await equipChain;
+    },
+
+    loadEquipmentFromServer: async () => {
+      if (get().walletMode !== 'server') return;
+      const { onlineServerUrl, playerName, data } = get();
+      try {
+        await equipChain; // 送りかけの装備があれば、先に終わらせる
+        const r = await economyApi.collection(onlineServerUrl, playerName);
+        if (!r.ok) return;
+        const next = serverEquippedToLocal(data, r.equipped);
+        savePatch(next);
+      } catch {
+        // つながらないときは、端末の値のまま
+      }
     },
 
     toggleSkillNode: (nodeId) => {
@@ -765,6 +832,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!w.ok) return { ok: false, reason: w.reason };
         get().applyWallet(w);
         savePatch({ walletMode: 'server' });
+        void get().syncEquipmentToServer();
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
@@ -778,6 +846,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!r.ok) return { ok: false, reason: r.reason || '引き継げませんでした' };
         savePatch({ walletMode: 'server', rankedSummary: null, ...(r.name ? { playerName: r.name } : {}) });
         await get().refreshWallet();
+        await get().loadEquipmentFromServer();
         return { ok: true };
       } catch (e) {
         return { ok: false, reason: e instanceof Error ? e.message : String(e) };
@@ -787,11 +856,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
       savePatch({ walletMode: 'local' });
+      set({ periodMissions: null });
     },
 
     forgetServerAccount: () => {
       clearIdentity();
       savePatch({ walletMode: 'local', rankedSummary: null, friendRequestCount: 0 });
+      set({ periodMissions: null });
     },
 
     refreshWallet: async () => {
@@ -803,7 +874,31 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       } catch {
         // つながらないときは、写しのまま
       }
+      void get().loadPeriodMissions();
     },
+
+    loadPeriodMissions: async () => {
+      if (get().walletMode !== 'server') return { ok: false };
+      const { onlineServerUrl, playerName } = get();
+      set({ periodMissionsStatus: 'loading' });
+      const fail = (reason: string) => {
+        set({ periodMissionsStatus: 'error', periodMissionsError: reason });
+        return { ok: false, reason };
+      };
+      try {
+        const r = await economyApi.missions(onlineServerUrl, playerName);
+        if (!r.ok) return fail(r.reason);
+        if (get().walletMode === 'server') set({ periodMissions: { daily: r.daily, weekly: r.weekly, season: r.season } });
+        set({ periodMissionsStatus: 'idle', periodMissionsError: null });
+        return { ok: true };
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    },
+
+    setPeriodMissions: (periodMissions) => set({ periodMissions }),
+
+    setServerCoins: (coins) => savePatch({ coins }),
 
     rollGacha: async (count) => {
       if (get().walletMode !== 'server') return get().spendCoinsAndRollGacha(count);
