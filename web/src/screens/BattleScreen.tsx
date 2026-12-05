@@ -230,6 +230,7 @@ export function BattleScreen() {
   finishMatchRef.current = finishMatch;
   /** オンライン：adapter が決めた決着の扱い（記録する・出し直す・別のタブが記録した） */
   const onMatchOverRef = useRef((info: MatchOverInfo) => {
+    // 別のタブが記録した：このタブのメモリの戦績はその記録を含まないので、経験値の行は出さない（結果画面だけ）
     if (info.outcome === 'elsewhere') return;
     finishMatchRef.current(info.winner, viewerSideRef.current, info.state, info.outcome);
   });
@@ -248,6 +249,8 @@ export function BattleScreen() {
     statsAccRef.current = { damageDealt: 0, cardsPlayed: 0, monstersDefeated: 0 };
     recordedMatchRef.current = false;
     summaryFilledRef.current = false;
+    // 前の試合の経験値の行を出さない（記録・出し直しのときに入れ直す。別のタブが記録した試合では出さない）
+    useAppStore.setState({ lastLocalMatchXp: null });
     startServerXpRef.current = useAppStore.getState().walletMode === 'server' ? (useAppStore.getState().serverProgress?.xp ?? null) : null;
     setOnlineError(null);
     setOnlineStatus(null);

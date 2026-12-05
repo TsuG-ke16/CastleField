@@ -9,7 +9,7 @@ import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, Play
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
 
 /** 決着をどう扱うか。record：このタブで端末の戦績に入れる／replay：記録済みの決着（結果画面と経験値の行だけ出し直す）／
- *  elsewhere：別のタブ（同じ席の複製）が記録した・記録している（結果画面だけ出す） */
+ *  elsewhere：別のタブ（同じ席の複製）が記録した（結果画面だけ出す。経験値の行は出さない） */
 export interface MatchOverInfo {
   winner: string;
   state: GameState;
@@ -213,12 +213,15 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     if (!this.disposed) this.onMatchOver?.({ winner, state: this.cachedState, outcome });
   }
 
-  /** 決着を、タブをまたいだ鍵の中で読み直してから記録する（ほかのタブが鍵を持っている・先に記録した → elsewhere） */
+  /** 決着を、タブをまたいだ鍵の中で読み直してから記録する。鍵は空くまで待つ（先に鍵を取ったタブが記録していれば elsewhere、
+   *  記録しないまま閉じていれば、このタブが記録する。どちらでも合わせてちょうど1回）。待っている間の知らせ・盤面は hold で判断しない */
   private claimRecord(locks: LockManager, kind: 'event' | 'snapshot', seq: number | undefined, winner: string): void {
     this.recording = true;
+    let ran = false;
     const confirmAndEmit = (): void => {
+      ran = true;
       this.recording = false;
-      // 画面を閉じた後は記録しない（印もつけないので、つぎにつないだときに送り直しから記録する）
+      // 画面を閉じた後は記録しない（印もつけないので、ほかのタブか、つぎにつないだときの送り直しで記録する）
       if (this.disposed) return;
       const now = Date.now();
       const marks = confirmRecord(loadOnlineRoom(), this.token, kind, seq, now);
@@ -230,22 +233,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       shareRecord(this.token, marks.recordedOverSeq, now);
       this.emitMatchOver(winner, 'record');
     };
-    let ran = false;
-    locks
-      .request(`cf2-rec-${this.token}`, { ifAvailable: true }, (lock) => {
-        ran = true;
-        if (lock) {
-          confirmAndEmit();
-        } else {
-          // ほかのタブが記録している最中
-          this.recording = false;
-          this.emitMatchOver(winner, 'elsewhere');
-        }
-      })
-      .catch(() => {
-        // 鍵が使えなかった（ブラウザの制限など）：これまでどおり、このタブだけで判断する
-        if (!ran) confirmAndEmit();
-      });
+    locks.request(`cf2-rec-${this.token}`, () => confirmAndEmit()).catch(() => {
+      // 鍵が使えなかった（ブラウザの制限など）：これまでどおり、このタブだけで判断する
+      if (!ran) confirmAndEmit();
+    });
   }
 
   private handlePacket(pkt: StreamPacket): void {

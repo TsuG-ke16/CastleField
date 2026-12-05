@@ -261,19 +261,21 @@ test('同じ席のタブ2つが同時につないでいる：記録は鍵の中�
   lock(b, true, T0 + 2);
   assert.equal(a.records + b.records, 1);
   assert.equal(b.elsewhere, 1);
-  // B が鍵を待たずに断られた（A が記録している最中）でも、記録しない
+  // 鍵は空くまで待つ。先に鍵を取った A が、鍵の中で画面を閉じていた（記録も印もつけない）→ 待っていた B が記録する（レビューのプローブ3 の B）
   const a2 = tab({ ...copy });
   const b2 = tab({ ...copy });
   shared = [];
-  recv(a2, RING[5], T0);
-  recv(b2, RING[5], T0);
-  lock(b2, false, T0);
-  lock(a2, true, T0);
+  for (const p of [RING[5], RING[6], st(42, 'gameOver')]) {
+    recv(a2, p, T0);
+    recv(b2, p, T0);
+  }
+  a2.pending.shift(); // A：disposed なので confirmRecord せずに鍵を返す
+  lock(b2, true, T0 + 3);
   assert.equal(a2.records + b2.records, 1);
-  // 断られた B も、そのあとの盤面では印を読み直して記録しない
-  recv(b2, st(42, 'gameOver'), T0 + 5);
-  assert.equal(b2.pending.length, 0);
   assert.equal(b2.marks.inGame, false);
+  // 記録したあとの盤面では、もう記録しようとしない
+  recv(b2, st(43, 'gameOver'), T0 + 5);
+  assert.equal(b2.pending.length, 0);
 });
 
 test('defer では印をつけず、confirmRecord が記録済みなら null を返す', () => {
