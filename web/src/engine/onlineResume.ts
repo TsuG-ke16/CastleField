@@ -5,6 +5,7 @@ import { sendOnlineAction } from './onlineClient';
 import type { GameState } from './types';
 import { judgeResume } from './onlineRules';
 import { loadIdentity, rankedApi, type RankedStatus } from './rankedClient';
+import { applyProcessed, applyRecorded, carryMarks, shouldResumeFinished, type ResumeMarks } from './resumeRules';
 
 const KEY = 'cf2_online_room';
 
@@ -16,15 +17,44 @@ export interface SavedOnlineRoom {
   serverUrl: string;
   /** ランクマッチの席（つなぎ直すときは /api/ranked/status で確かめる） */
   ranked?: boolean;
+  /** 画面が処理し終えた seq・記録済みの決着の印など（resumeRules.ts）。つなぎ直しの lastSeq と二重記録の防止に使う */
+  processedSeq?: number;
+  recordedOverSeq?: number;
+  inGame?: boolean;
+  overAt?: number;
 }
 
 export function saveOnlineRoom(room: SavedOnlineRoom): void {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(room));
+    // 同じ部屋の保存し直し（もう1回・画面の作り直し）では、処理し終えた seq などを引き継ぐ
+    const merged = { ...room, ...carryMarks(loadOnlineRoom(), room.token) };
+    sessionStorage.setItem(KEY, JSON.stringify(merged));
   } catch {
     // 保存できない（プライベートモードなど）ときは、つなぎ直しをあきらめる
   }
 }
+
+function updateOnlineRoom(token: string, fn: (saved: SavedOnlineRoom) => SavedOnlineRoom): void {
+  const saved = loadOnlineRoom();
+  if (!saved || saved.token !== token) return;
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(fn(saved)));
+  } catch {
+    // 保存できないときは、つなぎ直しの印をあきらめる
+  }
+}
+
+/** 画面がパケットを処理し終えた（受け取っただけではなく、記録・表示まで済んだ）ときに呼ぶ */
+export function markPacketProcessed(token: string, seq: number | undefined, phase: string | undefined): void {
+  updateOnlineRoom(token, (s) => applyProcessed(s, seq, phase));
+}
+
+/** 決着を端末の戦績に入れたときに呼ぶ */
+export function markMatchRecorded(token: string, seq: number | undefined): void {
+  updateOnlineRoom(token, (s) => applyRecorded(s, seq, Date.now()));
+}
+
+export type { ResumeMarks };
 
 export function clearOnlineRoom(): void {
   try {
@@ -53,7 +83,10 @@ export async function findResumableRoom(serverUrl: string): Promise<(SavedOnline
   // 通信の失敗（回線の一時的な切れ・サーバーの不調）では記録を消さない。サーバーがはっきり断った（403 など）・試合が終わっているときだけ消す
   const v = await judgeResume<GameState>(() => sendOnlineAction(saved.token, 'getState', [], serverUrl || undefined));
   if (v.kind === 'alive') return { ...saved, state: v.state };
-  if (v.kind === 'gone') clearOnlineRoom();
+  // 決着済みでも、まだ戦績に入れていない（読み直しの間に決着した）・入れた直後なら、結果画面へつなぎ直す。
+  // 取りこぼした知らせは、saved.processedSeq から送り直してもらう
+  if (v.kind === 'finished' && shouldResumeFinished(saved, Date.now())) return { ...saved, state: v.state };
+  if (v.kind === 'gone' || v.kind === 'finished') clearOnlineRoom();
   return null;
 }
 
@@ -69,7 +102,7 @@ export async function findResumableRanked(serverUrl: string, name: string): Prom
     // つながらない（通信の失敗）：記録は残して、読み直したときにまた試す
     return null;
   }
-  if (st.state === 'matched' && !st.finished && st.token === saved.token) return st;
+  if (st.state === 'matched' && st.token === saved.token && (!st.finished || shouldResumeFinished(saved, Date.now()))) return st;
   // サーバーが「もう試合はない」と返したときだけ忘れる
   clearOnlineRoom();
   return null;

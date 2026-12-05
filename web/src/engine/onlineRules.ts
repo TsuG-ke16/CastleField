@@ -60,8 +60,8 @@ export function isWaitingMulligan(
 }
 
 /** 覚えている部屋の鍵がまだ使えるかの判定。
- *  alive：続いている／gone：サーバーがはっきり断った・試合が終わった（記録を消してよい）／unknown：通信の失敗（記録を残して、あとで再試行する） */
-export type ResumeVerdict<S> = { kind: 'alive'; state: S } | { kind: 'gone' } | { kind: 'unknown' };
+ *  alive：続いている／finished：試合は終わっている（盤面つき。まだ戦績に入れていなければ結果画面へつなぎ直す）／gone：サーバーがはっきり断った・試合が終わった（記録を消してよい）／unknown：通信の失敗（記録を残して、あとで再試行する） */
+export type ResumeVerdict<S> = { kind: 'alive'; state: S } | { kind: 'finished'; state: S } | { kind: 'gone' } | { kind: 'unknown' };
 
 export async function judgeResume<S extends { phase?: string }>(
   send: () => Promise<RawActionResponse & { state?: S; httpStatus?: number }>
@@ -76,6 +76,6 @@ export async function judgeResume<S extends { phase?: string }>(
   // 5xx は一時的な不調かもしれないので「断られた」とは数えない（403・404 など4xx と、状態が200で ok:false のときだけ消す）
   if (refused) return resp.httpStatus !== undefined && resp.httpStatus >= 500 ? { kind: 'unknown' } : { kind: 'gone' };
   if (!resp.state) return { kind: 'unknown' };
-  if (resp.state.phase === 'gameOver') return { kind: 'gone' };
+  if (resp.state.phase === 'gameOver') return { kind: 'finished', state: resp.state };
   return { kind: 'alive', state: resp.state };
 }
