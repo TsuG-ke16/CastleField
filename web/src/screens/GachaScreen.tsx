@@ -66,10 +66,11 @@ export function GachaScreen() {
 
   const shopMap = useMemo(() => getShopItemMap(data), [data]);
 
-  const gachaPool = useMemo(
-    () => Object.entries(shopMap).filter(([, it]) => !it.rankReward),
-    [shopMap]
-  );
+  const gachaPool = useMemo(() => {
+    // 景品は引くときと同じ決まり（バナーの includePriced・world）で決める
+    const ids = new Set(poolFromShop(data?.shop, parseGachaRules(data?.gacha)).map((x) => x.id));
+    return Object.entries(shopMap).filter(([id]) => ids.has(id));
+  }, [shopMap, data]);
 
   const ownedInPool = useMemo(
     () => gachaPool.filter(([id]) => ownedSkins.includes(id)).length,
@@ -129,7 +130,7 @@ export function GachaScreen() {
 
   // 値段・天井・提供割合は data/gacha.json から（サーバーのガチャも同じファイルを読む）
   const rules = useMemo(() => parseGachaRules(data?.gacha), [data]);
-  const rates = useMemo(() => displayRates(rules, poolFromShop(data?.shop)), [rules, data]);
+  const rates = useMemo(() => displayRates(rules, poolFromShop(data?.shop, rules)), [rules, data]);
   const epicAt = Math.max(1, rules.epicAt);
   const remainingPity = Math.max(1, epicAt - pityCount);
   const pityPct = Math.min(100, (pityCount / epicAt) * 100);

@@ -607,7 +607,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const rules = parseGachaRules(data.gacha);
       const cost = count === 10 ? rules.costTen : rules.costSingle;
       if (coins < cost) return null;
-      const pool = gachaPool(data.shop);
+      const pool = gachaPool(data.shop, rules);
       if (pool.length === 0) return null;
 
       const rolled = rollMany(rules, pool, Math.random, pityCount, count);
