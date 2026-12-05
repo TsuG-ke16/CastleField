@@ -147,6 +147,11 @@ async function postJson<T>(serverUrl: string | undefined, path: string, body: un
   return { status: res.status, json };
 }
 
+/** この端末のゲスト登録を外す（アカウントを消したあと） */
+export function clearIdentity(): void {
+  saveIdentity(null);
+}
+
 /** 保存済みのゲストを返す。なければサーバーに発行してもらう */
 export async function ensureIdentity(serverUrl: string | undefined, name: string): Promise<RankedIdentity> {
   const saved = loadIdentity(serverUrl);
