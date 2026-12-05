@@ -1,12 +1,30 @@
 import type { GameEngineAdapter } from './adapter';
 import { judgePlayable, readActionResult } from './onlineRules';
 import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type StreamPacket, type UpgradeAvailability } from './onlineClient';
-import { loadOnlineRoom, storePacketStep } from './onlineResume';
-import { resumeLastSeq, stepPacket } from './resumeRules';
+import { loadOnlineRoom, shareRecord, storeMarks } from './onlineResume';
+import { confirmRecord, resumeLastSeq, shouldRecallOnResync, stepPacket, type RecordMode } from './resumeRules';
 import { parseSeatCosmetics, type SeatCosmeticsMap } from './seatCosmetics';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
+
+/** 決着をどう扱うか。record：このタブで端末の戦績に入れる／replay：記録済みの決着（結果画面と経験値の行だけ出し直す）／
+ *  elsewhere：別のタブ（同じ席の複製）が記録した・記録している（結果画面だけ出す） */
+export interface MatchOverInfo {
+  winner: string;
+  state: GameState;
+  outcome: 'record' | 'replay' | 'elsewhere';
+}
+
+/** タブをまたいだ鍵（Web Locks）。使えないブラウザでは null（そのときは、これまでどおりこのタブだけで判断する） */
+function recordLocks(): LockManager | null {
+  try {
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    return locks && typeof locks.request === 'function' ? locks : null;
+  } catch {
+    return null;
+  }
+}
 
 export class OnlineEngineAdapter implements GameEngineAdapter {
   private listeners = new Set<(event: GameEvent) => void>();
@@ -18,10 +36,13 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   /** サーバーが送ってきた「今買える強化」 */
   private upgradeAvail: UpgradeAvailability | null = null;
   public readonly seatId: 'p1' | 'p2';
-  /** いま画面に配っている gameOver を、端末の戦績に入れてよいか（false は送り直された記録済みの決着。結果画面だけ出す） */
-  public recordThisGameOver = true;
   /** つなぎ始めてから、まだ盤面が届いていない（届いた最初の盤面で「送り直しが済んだ」とみなす） */
   private awaitingResync = true;
+  /** この接続で gameOver の知らせが届いたか（送り直しを含む） */
+  private sawGameOverThisConnection = false;
+  /** 決着の記録を、タブをまたいだ鍵の中で確かめている間（その間は同じ決着をもう一度記録しようとしない） */
+  private recording = false;
+  private disposed = false;
 
   private constructor(
     private data: LoadedGameData,
@@ -33,7 +54,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     private onOpponentConnection?: (connected: boolean) => void,
     private onRematchVotes?: (votes: string[]) => void,
     private onSeatCosmetics?: (seats: SeatCosmeticsMap) => void,
-    private onResynced?: (state: GameState, recordFromSnapshot: boolean) => void
+    private onMatchOver?: (info: MatchOverInfo) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -52,8 +73,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onRematchVotes?: (votes: string[]) => void;
       /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
       onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
-      /** つなぐたび、取りこぼしの送り直しのあとの最初の盤面を処理し終えたとき。recordFromSnapshot なら、その盤面から決着を記録する */
-      onResynced?: (state: GameState, recordFromSnapshot: boolean) => void;
+      /** 決着を記録する・記録済みの決着を出し直すとき（判断は resumeRules.ts の stepPacket・confirmRecord） */
+      onMatchOver?: (info: MatchOverInfo) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -74,7 +95,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onOpponentConnection,
       options.onRematchVotes,
       options.onSeatCosmetics,
-      options.onResynced
+      options.onMatchOver
     );
     adapter.setPlayable(joined.playable, joined.upgrades);
     if (!joined.started && joined.state.phase === 'ready') {
@@ -96,7 +117,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onRematchVotes?: (votes: string[]) => void;
       /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
       onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
-      onResynced?: (state: GameState, recordFromSnapshot: boolean) => void;
+      onMatchOver?: (info: MatchOverInfo) => void;
     } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
@@ -110,7 +131,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.onOpponentConnection,
       options.onRematchVotes,
       options.onSeatCosmetics,
-      options.onResynced
+      options.onMatchOver
     );
   }
 
@@ -141,22 +162,41 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     this.socket = new OnlineRoomSocket(
       this.token,
       (pkt) => {
-        // 記録するか・印をどう変えるかは resumeRules.ts の stepPacket（テストあり）。サーバーは「取りこぼしの送り直し → 盤面」の順で送る
-        const first = !!pkt.state && this.awaitingResync;
+        // 記録するか・印をどう変えるかは resumeRules.ts の stepPacket（テストあり）。サーバーは「取りこぼしの送り直し → 盤面」の順で送る。
+        // 同じ席のタブが2つつないでいると、両方が同じ決着を受け取るので、Web Locks が使えるときは鍵の中で読み直してから記録する
         const now = Date.now();
-        const step = stepPacket(loadOnlineRoom(), this.token, pkt, { firstStateOfConnection: first, now });
-        this.recordThisGameOver = step.record === 'event';
+        const locks = recordLocks();
+        const mode: RecordMode = this.recording ? 'hold' : locks ? 'defer' : 'record';
+        const step = stepPacket(loadOnlineRoom(), this.token, pkt, { now, mode });
+        const first = !!pkt.state && this.awaitingResync;
+        const ev = pkt.event as { type?: string; winner?: unknown } | undefined;
+        if (ev?.type === 'gameOver') this.sawGameOverThisConnection = true;
         this.handlePacket(pkt);
-        this.recordThisGameOver = true;
+        // 画面が処理し終えたあとで、印を覚える（受け取った直後に読み直されても、処理していない知らせは送り直される）
+        storeMarks(this.token, step.marks);
+        const winner = String((step.record === 'snapshot' ? pkt.state?.winner : ev?.winner) ?? '');
+        if (step.replay) this.emitMatchOver(winner, 'replay');
+        if (step.record) {
+          if (mode === 'record') {
+            shareRecord(this.token, step.marks.recordedOverSeq, now);
+            this.emitMatchOver(winner, 'record');
+          } else if (locks) {
+            this.claimRecord(locks, step.record, pkt.seq, winner);
+          }
+        }
         if (first && pkt.state) {
           this.awaitingResync = false;
-          this.onResynced?.(pkt.state, step.record === 'snapshot');
+          // 決着済みの試合へつなぎ直して、記録済みなのに送り直しが無かった（リングからあふれた）：経験値の行だけ出し直す
+          if (shouldRecallOnResync(loadOnlineRoom(), this.token, pkt.state.phase, { sawGameOver: this.sawGameOverThisConnection, record: step.record })) {
+            this.emitMatchOver(String(pkt.state.winner ?? ''), 'replay');
+          }
         }
-        // 画面が処理し終えたあとで、印を覚える（受け取った直後に読み直されても、処理していない知らせは送り直される）
-        storePacketStep(this.token, step, now);
       },
       (st) => {
-        if (st === 'connecting' || st === 'reconnecting') this.awaitingResync = true;
+        if (st === 'connecting' || st === 'reconnecting') {
+          this.awaitingResync = true;
+          this.sawGameOverThisConnection = false;
+        }
         if (st === 'open' && this.cachedState.phase === 'ready') {
           this.onStatus?.('waiting');
         } else {
@@ -167,6 +207,45 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       resumeLastSeq(loadOnlineRoom(), this.token, { phase: this.cachedState.phase, now: Date.now() })
     );
     this.socket.connect();
+  }
+
+  private emitMatchOver(winner: string, outcome: MatchOverInfo['outcome']): void {
+    if (!this.disposed) this.onMatchOver?.({ winner, state: this.cachedState, outcome });
+  }
+
+  /** 決着を、タブをまたいだ鍵の中で読み直してから記録する（ほかのタブが鍵を持っている・先に記録した → elsewhere） */
+  private claimRecord(locks: LockManager, kind: 'event' | 'snapshot', seq: number | undefined, winner: string): void {
+    this.recording = true;
+    const confirmAndEmit = (): void => {
+      this.recording = false;
+      // 画面を閉じた後は記録しない（印もつけないので、つぎにつないだときに送り直しから記録する）
+      if (this.disposed) return;
+      const now = Date.now();
+      const marks = confirmRecord(loadOnlineRoom(), this.token, kind, seq, now);
+      if (!marks) {
+        this.emitMatchOver(winner, 'elsewhere');
+        return;
+      }
+      storeMarks(this.token, marks);
+      shareRecord(this.token, marks.recordedOverSeq, now);
+      this.emitMatchOver(winner, 'record');
+    };
+    let ran = false;
+    locks
+      .request(`cf2-rec-${this.token}`, { ifAvailable: true }, (lock) => {
+        ran = true;
+        if (lock) {
+          confirmAndEmit();
+        } else {
+          // ほかのタブが記録している最中
+          this.recording = false;
+          this.emitMatchOver(winner, 'elsewhere');
+        }
+      })
+      .catch(() => {
+        // 鍵が使えなかった（ブラウザの制限など）：これまでどおり、このタブだけで判断する
+        if (!ran) confirmAndEmit();
+      });
   }
 
   private handlePacket(pkt: StreamPacket): void {
@@ -402,6 +481,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.listeners.clear();
     this.stateListeners.clear();
     this.socket?.dispose();

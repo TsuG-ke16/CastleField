@@ -11,7 +11,6 @@ import {
   decideRoomResume,
   mergeSharedRecords,
   shouldResumeFinished,
-  type PacketStep,
   type ResumeMarks,
 } from './resumeRules';
 
@@ -64,16 +63,19 @@ function loadShared(): unknown {
   }
 }
 
-/** 画面がパケットを処理し終えた（受け取っただけではなく、記録・表示まで済んだ）ときに、印を保存する（resumeRules.ts の stepPacket の結果） */
-export function storePacketStep(token: string, step: PacketStep<ResumeMarks>, now: number): void {
-  const { processedSeq, recordedOverSeq, inGame, inGameSeq, overAt } = step.marks;
+/** 画面がパケットを処理し終えた（受け取っただけではなく、記録・表示まで済んだ）ときに、印を保存する（resumeRules.ts の stepPacket・confirmRecord の結果） */
+export function storeMarks(token: string, marks: ResumeMarks): void {
+  const { processedSeq, recordedOverSeq, inGame, inGameSeq, overAt } = marks;
   updateOnlineRoom(token, (s) => ({ ...s, processedSeq, recordedOverSeq, inGame, inGameSeq, overAt }));
-  if (step.record && typeof recordedOverSeq === 'number') {
-    try {
-      localStorage.setItem(SHARED_KEY, JSON.stringify(addSharedRecord(loadShared(), { token, seq: recordedOverSeq, at: now })));
-    } catch {
-      // 保存できないときは、タブをまたいだ二重記録の防止をあきらめる（同じタブの印は sessionStorage にある）
-    }
+}
+
+/** 決着を記録したことを、ほかのタブ（同じ席の複製）にも分ける */
+export function shareRecord(token: string, seq: number | undefined, now: number): void {
+  if (typeof seq !== 'number') return;
+  try {
+    localStorage.setItem(SHARED_KEY, JSON.stringify(addSharedRecord(loadShared(), { token, seq, at: now })));
+  } catch {
+    // 保存できないときは、タブをまたいだ二重記録の防止をあきらめる（同じタブの印は sessionStorage にある）
   }
 }
 
