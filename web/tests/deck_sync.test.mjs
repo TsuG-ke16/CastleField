@@ -43,7 +43,7 @@ import {
   toCloudDecks,
   unknownCardIds,
 } from '../src/engine/deckSync.ts';
-import { createDeckSync } from '../src/engine/deckSyncRunner.ts';
+import { createDeckSync, DECK_LINEAGE_KEY } from '../src/engine/deckSyncRunner.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CARDS = new Set(['infantry', 'knight', 'fireball', 'shield', 'heal', 'giant', 'hero', 'wall']);
@@ -808,6 +808,12 @@ test('流れ（中3）：知らないカードの枠は前の内容のまま、�
   assert.equal(A.status().status, 'error');
   assert.match(A.status().message, /へん：知らないカードが入っています/);
   assert.equal(A.local.slots[0].name, 'へん', '端末はそのまま（名前も写さない）');
+  // 起動し直しても（送るものはない）、合わない枠があることは言う
+  const calls = server.calls.length;
+  await start(A);
+  assert.deepEqual(server.calls.slice(calls), ['get']);
+  assert.equal(A.status().status, 'error');
+  assert.match(A.status().message, /送れませんでした.*へん：知らないカードが入っています/);
 });
 
 test('流れ（中5）：使用中の見本の枠は送る。印のある別の枠に切りかえても、サーバーの使用中はずれない', async () => {
@@ -930,4 +936,35 @@ test('控えから戻す：一覧は新しい順、戻す前の今の内容も�
   A.edit((l) => Object.assign(l, structuredClone(decks)));
   await settle(A);
   assert.equal(server.deck('u1').slots[0].name, '端末');
+});
+
+test('流れ：系譜・記録の知らせが、デッキ本体より先に届いても（実ブラウザの順）、本体の知らせで読み直す', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  await start(T1);
+  const T2 = fakeTab(server, dev);
+  await start(T2);
+  await settle(T1, T2);
+  // T2 には、自動では知らせが届かないようにして、ブラウザの順をまねる
+  dev.tabs.delete(T2);
+  const oldSave = dev.map.get(SAVE_KEY);
+  T1.edit(edit0('タブ1で変えた', { infantry: 4 }));
+  const newSave = dev.map.get(SAVE_KEY);
+  // 系譜・記録の知らせの時点では、T2 からは本体がまだ前のままに見える
+  dev.map.set(SAVE_KEY, oldSave);
+  T2.onStorage(DECK_LINEAGE_KEY);
+  T2.onStorage(DECK_SYNC_KEY);
+  dev.map.set(SAVE_KEY, newSave);
+  T2.onStorage(SAVE_KEY);
+  dev.tabs.add(T2);
+  assert.equal(T2.local.slots[0].name, 'タブ1で変えた', '本体の知らせで読み直す');
+  await settle(T1, T2);
+  T2.edit((l) => (l.slots[1] = deck('タブ2の枠', { knight: 2 })));
+  await settle(T1, T2);
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 0, '競合の控えはとらない');
+  assert.equal(T2.status().status, 'saved');
+  const slots = server.deck('u1').slots;
+  assert.equal(slots[0].name, 'タブ1で変えた');
+  assert.equal(slots[1].name, 'タブ2の枠');
 });

@@ -250,6 +250,9 @@ export function createDeckSync(deps: DeckSyncDeps) {
     }
     deps.setStatus({ status: 'saved', message: join('クラウドに保存済み', ...notes) });
   };
+  /** 合わない枠があって、その枠は送らなかった（サーバーには前の内容のまま） */
+  const partialNote = (problems: ReturnType<typeof toCloudDecks>['problems']) =>
+    problems.length ? `一部のデッキは送れませんでした（サーバーには前の内容のまま）：${problemsText(problems)}` : null;
   const saveFail = (reason: string) => deps.setStatus({ status: 'error', message: `保存できませんでした：${reason}` });
   const readFail = (reason: string) =>
     deps.setStatus({ status: 'error', message: `クラウドのデッキを読めませんでした：${reason}（この端末のデッキで続けます）` });
@@ -392,9 +395,7 @@ export function createDeckSync(deps: DeckSyncDeps) {
       const fallback = m && m.userId === id.userId ? m.synced : null;
       const sent = toCloudDecks(deps.getLocal(), rules, fallback);
       const body = { active: sent.active, slots: sent.slots };
-      const problemNote = sent.problems.length
-        ? `一部のデッキは送れませんでした（サーバーには前の内容のまま）：${problemsText(sent.problems)}`
-        : null;
+      const problemNote = partialNote(sent.problems);
       const done = () => (problemNote ? deps.setStatus({ status: 'error', message: problemNote }) : saved());
       // 送るものがない（覚えている中身と同じ）
       if (m && m.userId === id.userId && m.synced && m.revision === base.revision && sameCloudDecks(body, m.synced)) return done();
@@ -439,9 +440,13 @@ export function createDeckSync(deps: DeckSyncDeps) {
       if (!m || m.userId !== id.userId) return doImport(); // ほかのタブが記録を消した（引き継ぎなど）
       const stored = cloudOf(storedNow(), rules, m.synced);
       switch (decideAfterGet(m.revision, cloud.revision, hasUnsentChanges(stored, cloud, m))) {
-        case 'none':
+        case 'none': {
           adopt(id.userId, cloud);
+          // 送るものはないが、合わない枠があればそう言う（その枠はサーバーには前の内容のまま）
+          const note = partialNote(toCloudDecks(deps.getLocal(), rules, cloud).problems);
+          if (note && !tabNote) return deps.setStatus({ status: 'error', message: note });
           return saved();
+        }
         case 'apply': {
           const note = replaceLocal(cloud, rules, DECK_BACKUP_PREFIX, id.userId);
           adopt(id.userId, cloud);
@@ -563,6 +568,9 @@ export function createDeckSync(deps: DeckSyncDeps) {
         missed = true;
         return;
       }
+      // 記録・系譜だけの知らせでは読み直さない：ブラウザによっては、系譜の知らせの時点でデッキ本体がまだ前のままに見える。
+      // そこで読み直すと古いデッキを読み、系譜だけ進んで、本体の知らせを見落とす。本体（または全部消えた）の知らせで読み直す
+      if (key === DECK_SYNC_KEY || key === DECK_LINEAGE_KEY) return;
       reloadFromStorage();
       if (tabNote && deps.isServerMode()) saved();
     },
