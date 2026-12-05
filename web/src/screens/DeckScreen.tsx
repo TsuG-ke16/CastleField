@@ -61,7 +61,11 @@ export function DeckScreen() {
     setTab,
     walletMode,
     deckSync,
+    removeUnknownCards,
+    listDeckBackups,
+    restoreDeckBackup,
   } = useAppStore();
+  const [backupOpen, setBackupOpen] = useState(false);
 
   // お財布をサーバーに保存しているときだけ、マイデッキのクラウド保存のようすを出す
   const syncText =
@@ -103,6 +107,9 @@ export function DeckScreen() {
     ? customDeck
     : (decks[selectedDeckId] || decks[deckKeysList[0]] || { cards: {} }).cards;
   const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
+  // data/cards.json にないカード（図鑑に出ないので、名前（ID）をそのまま出す。自動では外さない）
+  const unknownIds = isCustom ? Object.keys(customDeck).filter((k) => !(k in cards)) : [];
+  const backups = useMemo(() => (backupOpen ? listDeckBackups() : []), [backupOpen, listDeckBackups]);
   const activeDeckName = isCustom
     ? `★ ${activeCustomName}`
     : (decks[selectedDeckId] || decks[deckKeysList[0]])?.name || 'デッキ';
@@ -396,10 +403,25 @@ export function DeckScreen() {
                 >
                   共有コード
                 </GameButton>
+                {isCustom && (
+                  <GameButton variant="normal-stone" size="sm" onClick={() => setBackupOpen(true)}>
+                    控え
+                  </GameButton>
+                )}
               </div>
               {isCustom && stats.totalCost > 100 && (
                 <div style={{ fontSize: 11, fontWeight: 900, color: '#a82a24', background: '#fde8e8', border: '1.5px solid #de4f46', borderRadius: 8, padding: '4px 8px' }}>
                   コスト上限(100)を超えています（現在 {stats.totalCost}）。カードを減らしてください。
+                </div>
+              )}
+              {isCustom && unknownIds.length > 0 && (
+                <div
+                  style={{ fontSize: 11, fontWeight: 900, color: '#a82a24', background: '#fde8e8', border: '1.5px solid #de4f46', borderRadius: 8, padding: '4px 8px', display: 'flex', flexDirection: 'column', gap: 4, overflowWrap: 'anywhere' }}
+                >
+                  <span>図鑑にないカードが入っています（クラウドには送れません）：{unknownIds.join('、')}</span>
+                  <GameButton size="sm" variant="normal-stone" onClick={removeUnknownCards}>
+                    知らないカードを外す
+                  </GameButton>
                 </div>
               )}
               {isCustom && stats.total === 0 && (
@@ -879,6 +901,73 @@ export function DeckScreen() {
                   {shareStatus}
                 </div>
               )}
+              </ParchmentSheet>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {backupOpen && (
+          <motion.div
+            key="deck-backup-modal"
+            className={styles.modalBackdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setBackupOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.94, y: 12, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              style={{ width: '100%', maxWidth: 420 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ParchmentSheet className={styles.backupSheet}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottom: '1.5px dashed #c9a25e' }}>
+                  <strong style={{ fontSize: 17 }}>マイデッキの控え</strong>
+                  <RoundButton onClick={() => setBackupOpen(false)} aria-label="閉じる">
+                    <PaintedIcon name="close" size={16} />
+                  </RoundButton>
+                </div>
+                <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
+                  クラウドのデッキで上書きする前の、この端末のマイデッキです（種類ごとに新しい3つ）。戻すと、今の4枠は控えに残してから入れかわります。
+                </div>
+                {backups.length === 0 ? (
+                  <div style={{ fontSize: 12, fontWeight: 800 }}>控えはまだありません</div>
+                ) : (
+                  <ul className={styles.backupList} aria-label="控えの一覧">
+                    {backups.map((b) => (
+                      <li key={b.key} className={styles.backupItem}>
+                        <div className={styles.backupHead}>
+                          <span className="tabular">{new Date(b.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span className={styles.backupKind} data-kind={b.kind}>
+                            {b.kind === 'conflict' ? '競合のとき' : '読み込みのとき'}
+                          </span>
+                        </div>
+                        <div className={styles.backupNames}>
+                          {b.decks.slots.map((d, i) => (
+                            <span key={i} data-active={i === b.decks.active ? 'true' : undefined}>
+                              {d.name}
+                            </span>
+                          ))}
+                        </div>
+                        <GameButton
+                          size="sm"
+                          variant="normal-stone"
+                          onClick={() => {
+                            if (restoreDeckBackup(b.key)) setBackupOpen(false);
+                          }}
+                        >
+                          この控えに戻す
+                        </GameButton>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </ParchmentSheet>
             </motion.div>
           </motion.div>

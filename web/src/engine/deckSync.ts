@@ -14,7 +14,9 @@ export const DECK_TOTAL_MAX = 300;
 export const DECK_SYNC_MODE = 'kingdom';
 /** 変えてから送るまで待つ時間（まとめて送る） */
 export const DECK_PUSH_DELAY_MS = 600;
-/** 同期の記録（どのアカウントと、どの revision まで合わせたか・未送信の変更があるか） */
+/** 1回の通信を待つ上限（つながったまま返事が来ないときに、同期が止まり続けないように） */
+export const DECK_FETCH_TIMEOUT_MS = 15_000;
+/** 同期の記録（どのアカウントと、どの revision の、どんな中身まで合わせたか。端末のタブで共有） */
 export const DECK_SYNC_KEY = 'castlefield_v2_deck_sync';
 /** 上書きする前の端末のデッキの控え（取り込み・サーバーの新しい内容を入れるとき）。キーは 接頭辞 + 時刻（ミリ秒・13桁ゼロ埋め） */
 export const DECK_BACKUP_PREFIX = 'castlefield_v2_deck_backup_';
@@ -27,11 +29,14 @@ export const DECK_SLOT_PRESETS = ['costBalance', 'costAssault', 'costDefense', '
 
 export const DECK_CONFLICT_MESSAGE = 'ほかの端末で変わっていたので、サーバーのデッキを読み込みました（この端末の内容は控えに残しました）';
 export const DECK_INFLIGHT_MESSAGE = 'サーバーのデッキを読み込みました（読み込み中に変えた内容は控えに残しました）';
+export const DECK_TAB_MESSAGE = 'ほかのタブで変わっていたので、読み込み直しました（このタブの内容は控えに残しました）';
 
 /** 端末（v2）の1枠：カードID → 枚数 */
 export interface LocalDeckSlot {
   name: string;
   cards: Record<string, number>;
+  /** 見本のまま（DECK_SLOT_PRESETS のキー）。手で変えたら外す。印のある枠は送らない（使用中の枠は送る） */
+  preset?: string;
 }
 
 export interface LocalDecks {
@@ -59,8 +64,20 @@ export interface DeckSyncMeta {
   userId: string;
   /** そのとき知ったサーバーの revision */
   revision: number;
-  /** 端末に、まだサーバーへ送っていない変更がある */
-  dirty: boolean;
+  /** その revision のサーバーの中身（知らなければ null：前の形の記録） */
+  synced: CloudDecks | null;
+  /** 端末に保存されているデッキが、どの revision から作られたか（タブが読み直したときの baseRevision） */
+  storedBase: number | null;
+  /** 返事が届かなかった送信の中身（keepalive・つながらなかった put）。サーバーにこれがあれば、この端末の送信とみなす */
+  unconfirmed: CloudDecks | null;
+  /** 前の形の記録の「未送信あり」（synced がないときだけ使う） */
+  legacyDirty: boolean;
+}
+
+/** このタブの端末のデッキが、どのアカウントのどの revision から作られたか */
+export interface DeckBase {
+  userId: string;
+  revision: number;
 }
 
 /** 送るときに使う data の決まり（知っているカード・枠ごとの見本） */
@@ -81,8 +98,10 @@ export const defaultDeckName = (i: number): string => `デッキ${i + 1}`;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-// Rust の char::is_control（一般カテゴリ Cc）と str::trim（White_Space）に合わせる
+// Rust の char::is_control（一般カテゴリ Cc）と str::trim（White_Space）に合わせる。
+// 対になっていないサロゲート（Cs）は JSON にするとサーバーが読めないので、置き換え文字にする
 const CONTROL_RE = /\p{Cc}/gu;
+const SURROGATE_RE = /\p{Cs}/gu;
 const TRIM_RE = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 /**
@@ -91,12 +110,12 @@ const TRIM_RE = /^\p{White_Space}+|\p{White_Space}+$/gu;
  */
 export function cleanDeckName(raw: unknown, i: number): string {
   const s = typeof raw === 'string' ? raw : '';
-  const trimmed = s.replace(CONTROL_RE, ' ').replace(TRIM_RE, '');
+  const trimmed = s.replace(SURROGATE_RE, '\uFFFD').replace(CONTROL_RE, ' ').replace(TRIM_RE, '');
   const cut = Array.from(trimmed).slice(0, DECK_NAME_MAX).join('');
   return cut || defaultDeckName(i);
 }
 
-/** 1枠を送る形に直す。none＝送らない（空・見本のまま）、bad＝決まりに合わない（送らない。理由つき） */
+/** 1枠を送る形に直す。none＝送らない（空）、bad＝決まりに合わない（そのままでは送れない。理由つき） */
 export function cleanSlotForCloud(
   slot: unknown,
   i: number,
@@ -117,36 +136,55 @@ export function cleanSlotForCloud(
   }
   if (total === 0) return { kind: 'none' };
   if (total > DECK_TOTAL_MAX) return { kind: 'bad', reason: 'デッキの枚数が正しくありません' };
-  const name = cleanDeckName(slot.name, i);
-  const preset = rules.presets[i];
-  if (preset && name === defaultDeckName(i) && sameCounts(list, preset)) return { kind: 'none' };
-  return { kind: 'deck', deck: { name, list } };
+  return { kind: 'deck', deck: { name: cleanDeckName(slot.name, i), list } };
 }
 
 /**
- * 端末の4枠 → サーバーに送る形。空の枠・見本のままの枠・決まりに合わない枠は null（送らない）。
- * 決まりに合わない枠は problems に入れる（put では送る前に止める。import は null のまま送る＝何も消さない）。
- * active はサーバーと同じく、デッキのある枠を指さなければ最初のデッキのある枠（なければ 0）
+ * 端末の4枠 → サーバーに送る形。
+ * - 空の枠は null。見本のままの印がある枠も null（ただし put では使用中の枠は送る：サーバーの使用中がずれないように。
+ *   取り込みでは送らない：ほかの端末のデッキの空き枠に見本の写しを入れないように）
+ * - 決まりに合わない枠は problems に入れ、fallback（最後に知っているクラウドの中身）のその枠を送る（なければ null）。
+ *   ほかの枠の変更は送れる。import は fallback なし（null＝何も消さない）
+ * - active はサーバーと同じく、デッキのある枠を指さなければ最初のデッキのある枠（なければ 0）
  */
 export function toCloudDecks(
   local: LocalDecks,
-  rules: DeckRules
+  rules: DeckRules,
+  fallback: CloudDecks | null = null,
+  sendActivePreset = true
 ): CloudDecks & { problems: Array<{ slot: number; name: string; reason: string }> } {
   const slots: Array<CloudDeck | null> = [];
   const problems: Array<{ slot: number; name: string; reason: string }> = [];
   const src = Array.isArray(local.slots) ? local.slots : [];
   for (let i = 0; i < DECK_SLOT_COUNT; i += 1) {
-    const r = cleanSlotForCloud(src[i], i, rules);
-    if (r.kind === 'deck') slots.push(r.deck);
-    else {
+    const raw = src[i] as LocalDeckSlot | undefined;
+    if (isPlainObject(raw) && raw.preset && (!sendActivePreset || i !== local.active)) {
       slots.push(null);
-      if (r.kind === 'bad') {
-        const raw = src[i] as { name?: unknown } | undefined;
-        problems.push({ slot: i, name: cleanDeckName(raw?.name, i), reason: r.reason });
-      }
+      continue;
+    }
+    const r = cleanSlotForCloud(raw, i, rules);
+    if (r.kind === 'deck') slots.push(r.deck);
+    else if (r.kind === 'none') slots.push(null);
+    else {
+      slots.push(fallback?.slots[i] ? { name: fallback.slots[i]!.name, list: { ...fallback.slots[i]!.list } } : null);
+      problems.push({ slot: i, name: cleanDeckName((raw as { name?: unknown } | undefined)?.name, i), reason: r.reason });
     }
   }
   return { active: cloudActive(local.active, slots), slots, problems };
+}
+
+/** 枠のカードのうち、data/cards.json にないもの（画面で「知らないカード」として名前（ID）を出す） */
+export function unknownCardIds(cards: unknown, knownCards: ReadonlySet<string>): string[] {
+  return isPlainObject(cards) ? Object.keys(cards).filter((k) => !knownCards.has(k)) : [];
+}
+
+/** 前の保存（印がない）の移行：名前が「デッキN」でカードが枠の見本と同じなら、見本の印を付ける */
+export function markPresetSlots(slots: LocalDeckSlot[], presets: DeckRules['presets']): LocalDeckSlot[] {
+  return slots.map((s, i) => {
+    if (!s || s.preset || !presets[i]) return s;
+    const same = cleanDeckName(s.name, i) === defaultDeckName(i) && sameCounts(positiveCounts(s.cards), presets[i]!);
+    return same ? { ...s, preset: DECK_SLOT_PRESETS[i] } : s;
+  });
 }
 
 function cloudActive(active: unknown, slots: Array<CloudDeck | null>): number {
@@ -155,16 +193,30 @@ function cloudActive(active: unknown, slots: Array<CloudDeck | null>): number {
   return first >= 0 ? first : 0;
 }
 
-/** サーバーの形 → 端末の4枠。null の枠は「デッキN」の見本デッキ（起動時に空の枠へ入れるものと同じ。見本は送らない） */
+/** サーバーの形 → 端末の4枠。null の枠は「デッキN」の見本デッキ（起動時に空の枠へ入れるものと同じ。見本の印を付ける） */
 export function fromCloudDecks(set: CloudDecks, presets: DeckRules['presets'] = []): LocalDecks {
   const slots: LocalDeckSlot[] = [];
   for (let i = 0; i < DECK_SLOT_COUNT; i += 1) {
     const d = set.slots[i];
-    if (!d) slots.push({ name: defaultDeckName(i), cards: { ...(presets[i] ?? {}) } });
+    if (!d) slots.push({ name: defaultDeckName(i), cards: { ...(presets[i] ?? {}) }, preset: DECK_SLOT_PRESETS[i] });
     else slots.push({ name: cleanDeckName(d.name, i), cards: positiveCounts(d.list) });
   }
   const active = Number.isInteger(set.active) && set.active >= 0 && set.active < DECK_SLOT_COUNT ? set.active : 0;
   return { active, slots };
+}
+
+/**
+ * サーバーの内容を入れるとき、見本の印を引き継ぐ：端末で印のあった枠が、名前もカードも同じまま返ってきたら印を残す
+ * （使用中の見本はデッキとして送るので、サーバーからは印なしで返ってくる）
+ */
+export function keepPresetMarks(cur: LocalDecks, next: LocalDecks): LocalDecks {
+  const slots = next.slots.map((s, i) => {
+    const c = cur.slots[i];
+    if (!s || s.preset || !c?.preset) return s;
+    const same = c.name === s.name && sameCounts(positiveCounts(c.cards), positiveCounts(s.cards));
+    return same ? { ...s, preset: c.preset } : s;
+  });
+  return { active: next.active, slots };
 }
 
 function positiveCounts(src: unknown): Record<string, number> {
@@ -185,10 +237,19 @@ function sameCounts(a: Record<string, number>, b: Record<string, number>): boole
 const sameCloudDeck = (a: CloudDeck | null | undefined, b: CloudDeck | null | undefined): boolean =>
   !a || !b ? !a && !b : a.name === b.name && sameCounts(a.list, b.list);
 
-/** 2つのクラウドの形の枠が同じか（並び・名前・枚数。active は見ない） */
+/** 2つのクラウドの形の枠が同じか（並びも見る・名前・枚数。active は見ない） */
 export function sameCloudSlots(a: Pick<CloudDecks, 'slots'>, b: Pick<CloudDecks, 'slots'>): boolean {
   for (let i = 0; i < DECK_SLOT_COUNT; i += 1) if (!sameCloudDeck(a.slots[i], b.slots[i])) return false;
   return true;
+}
+
+/** 並びを見ずに、同じデッキの組か（取り込みは空き枠へ入れるので、並びが変わる） */
+export function sameCloudDeckSet(a: Pick<CloudDecks, 'slots'>, b: Pick<CloudDecks, 'slots'>): boolean {
+  const key = (d: CloudDeck | null | undefined) =>
+    d ? JSON.stringify([d.name, Object.keys(d.list).sort().map((k) => [k, d.list[k]])]) : '';
+  const ka = a.slots.slice(0, DECK_SLOT_COUNT).map(key).filter(Boolean).sort();
+  const kb = b.slots.slice(0, DECK_SLOT_COUNT).map(key).filter(Boolean).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
 }
 
 /** 2つのクラウドの形が同じか（枠と active） */
@@ -206,7 +267,8 @@ export function sameLocalDecks(a: LocalDecks, b: LocalDecks): boolean {
       if (x || y) return false;
       continue;
     }
-    if (x.name !== y.name || !sameCounts(positiveCounts(x.cards), positiveCounts(y.cards))) return false;
+    if (x.name !== y.name || (x.preset || '') !== (y.preset || '') || !sameCounts(positiveCounts(x.cards), positiveCounts(y.cards)))
+      return false;
   }
   return true;
 }
@@ -237,7 +299,15 @@ export function parseCloudDeckSet(json: unknown): CloudDeckSet | null {
   return { active, slots, revision: rev };
 }
 
-/** localStorage の同期の記録を読む（壊れていれば null） */
+function parseCloudDecks(v: unknown): CloudDecks | null {
+  if (!isPlainObject(v)) return null;
+  const set = parseCloudDeckSet({ ok: true, revision: 0, ...v });
+  return set ? { active: set.active, slots: set.slots } : null;
+}
+
+const natural = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+
+/** localStorage の同期の記録を読む（壊れていれば null。前の形 { userId, revision, dirty } も読む） */
 export function parseSyncMeta(raw: string | null): DeckSyncMeta | null {
   if (!raw) return null;
   try {
@@ -245,71 +315,93 @@ export function parseSyncMeta(raw: string | null): DeckSyncMeta | null {
     if (!isPlainObject(v)) return null;
     return {
       userId: typeof v.userId === 'string' ? v.userId : '',
-      revision: typeof v.revision === 'number' && Number.isInteger(v.revision) && v.revision >= 0 ? v.revision : 0,
-      dirty: v.dirty === true,
+      revision: natural(v.revision) ?? 0,
+      synced: parseCloudDecks(v.synced),
+      storedBase: natural(v.storedBase),
+      unconfirmed: parseCloudDecks(v.unconfirmed),
+      legacyDirty: v.dirty === true,
     };
   } catch {
     return null;
   }
 }
 
+/** 同期の記録を書く形（legacyDirty は書かない） */
+export function serializeSyncMeta(m: DeckSyncMeta): string {
+  return JSON.stringify({ userId: m.userId, revision: m.revision, synced: m.synced, storedBase: m.storedBase, unconfirmed: m.unconfirmed });
+}
+
 /**
  * まず何をするか。
  * - import：この端末で、このアカウントとまだ合わせたことがない（端末のデッキを取り込んでから、サーバーの内容を入れる）
- * - put：変えたので送る。baseRevision は「このタブが最後に合わせた revision」（tabRevision）。
- *   このタブがまだ合わせていない（null）なら、ほかのタブの変更を黙って消さないよう、先に get
+ * - put：変えたので送る。baseRevision は「このタブのデッキがどの revision から作られたか」（base。アカウントも見る）。
+ *   このタブがこのアカウントでまだ合わせていないなら、ほかのタブ・アカウントの変更を黙って消さないよう、先に get
  * - get：起動・切りかえ（そのあと decideAfterGet）
  */
 export function planDeckSync(
   meta: DeckSyncMeta | null,
   userId: string,
   trigger: 'start' | 'push',
-  tabRevision: number | null
+  base: DeckBase | null
 ): 'import' | 'put' | 'get' {
   if (!meta || !meta.userId || meta.userId !== userId) return 'import';
-  if (trigger === 'push' && meta.dirty && tabRevision !== null) return 'put';
+  if (trigger === 'push' && base && base.userId === userId) return 'put';
   return 'get';
+}
+
+/**
+ * 端末に、まだ送っていない変更があるか（タブで共有するしるしではなく、中身で決める）。
+ * stored は localStorage から読み直した端末のデッキ（送る形）、server は今読んだサーバーの中身。
+ * サーバーが覚えている revision のままなら、サーバーの中身と比べる。進んでいれば、覚えている中身（synced）と比べる
+ */
+export function hasUnsentChanges(stored: CloudDecks, server: CloudDeckSet, meta: DeckSyncMeta): boolean {
+  if (server.revision === meta.revision) return !sameCloudDecks(stored, server);
+  if (meta.synced) return !sameCloudDecks(stored, meta.synced);
+  return meta.legacyDirty;
 }
 
 /**
  * get のあと、どうするか。
  * - apply：サーバーの方が新しく、端末に未送信の変更はない → サーバーの内容を端末に入れる
  * - conflict：サーバーの方が新しく、端末にも未送信の変更がある → resolveNewerCloud で決める
- * - push：サーバーは知っているとおりで、端末に未送信の変更がある → 送る
+ * - push：サーバーは知っているとおりで、端末の中身が違う → 送る
  * - none：同じ
  * - reimport：サーバーの revision が覚えているものより古い（サーバーの記録が消えた・別のサーバー）→ 何も消さない取り込みからやり直す
  */
-export function decideAfterGet(meta: DeckSyncMeta, serverRevision: number): 'apply' | 'conflict' | 'push' | 'none' | 'reimport' {
-  if (serverRevision < meta.revision) return 'reimport';
-  if (serverRevision > meta.revision) return meta.dirty ? 'conflict' : 'apply';
-  return meta.dirty ? 'push' : 'none';
+export function decideAfterGet(metaRevision: number, serverRevision: number, unsent: boolean): 'apply' | 'conflict' | 'push' | 'none' | 'reimport' {
+  if (serverRevision < metaRevision) return 'reimport';
+  if (serverRevision > metaRevision) return unsent ? 'conflict' : 'apply';
+  return unsent ? 'push' : 'none';
 }
 
 /**
- * 端末に未送信の変更があるのに、サーバーが先に進んでいたとき。
- * - adopt：サーバーの内容が今の端末と同じ（返事が届かなかった自分の保存など）→ revision だけ覚える。競合と言わない
- * - retry：サーバーの内容が、返事の届かなかった自分の送信と同じ → その revision を元に、今の端末の内容を送り直す
- * - conflict：本当にほかの端末で変わっていた → 端末の内容を控えにとって、サーバーの内容を入れる
+ * このタブの put より先に、サーバーが進んでいたとき。
+ * - adopt：サーバーの中身がこのタブと同じ（返事が届かなかった自分の保存など）→ revision だけ覚える。競合と言わない
+ * - loadStored：サーバーの中身が、この端末に保存されている最新のデッキと同じ（ほかのタブの保存）→ 読み込むだけ。競合と言わない
+ * - retry：サーバーの中身が、このタブのデッキの元（seen）か、この端末の届かなかった送信（unconfirmed）と同じ → その revision で送り直す
+ * - conflict：本当にほかの端末で変わっていた → このタブの内容を控えにとって、サーバーの内容を入れる
  */
 export function resolveNewerCloud(
-  localAsCloud: CloudDecks,
+  local: CloudDecks,
   cloud: CloudDecks,
-  unconfirmedSent: CloudDecks | null
-): 'adopt' | 'retry' | 'conflict' {
-  if (sameCloudDecks(localAsCloud, cloud)) return 'adopt';
-  if (unconfirmedSent && sameCloudDecks(unconfirmedSent, cloud)) return 'retry';
+  known: { stored?: CloudDecks | null; seen?: CloudDecks | null; unconfirmed?: CloudDecks | null }
+): 'adopt' | 'loadStored' | 'retry' | 'conflict' {
+  if (sameCloudDecks(local, cloud)) return 'adopt';
+  if (known.stored && sameCloudDecks(known.stored, cloud)) return 'loadStored';
+  if (known.seen && sameCloudDecks(known.seen, cloud)) return 'retry';
+  if (known.unconfirmed && sameCloudDecks(known.unconfirmed, cloud)) return 'retry';
   return 'conflict';
 }
 
 /**
  * 取り込み（import）の返事が来たとき。送った時点から端末で変えていたか（edited）で分ける。
  * - apply：変えていない → サーバーの内容を入れる
- * - keepAndPush：変えていたが、サーバーの結果は送ったものと同じ → 端末の今の内容を残して、続けて put
+ * - keepAndPush：変えていたが、サーバーには送ったデッキだけ（並びは見ない）→ 端末の今の内容を残して、続けて put
  * - conflict：変えていて、サーバーには別のデッキもあった → 今の端末の内容を控えにとって、サーバーの内容を入れる
  */
 export function decideAfterImport(sent: Pick<CloudDecks, 'slots'>, cloud: Pick<CloudDecks, 'slots'>, edited: boolean): 'apply' | 'keepAndPush' | 'conflict' {
   if (!edited) return 'apply';
-  return sameCloudSlots(sent, cloud) ? 'keepAndPush' : 'conflict';
+  return sameCloudDeckSet(sent, cloud) ? 'keepAndPush' : 'conflict';
 }
 
 export type PutOutcome =
@@ -331,13 +423,13 @@ export function classifyPutResult(status: number, json: unknown): PutOutcome {
 
 /**
  * put が通ったあと、サーバーが直した名前を端末に写す（制御文字・長さ）。
- * 送らなかった枠（見本・空）と使用中の枠はそのまま。変わらなければ null
+ * 送らなかった枠（見本・空）・決まりに合わず前の内容を送った枠（skip）と、使用中の枠はそのまま。変わらなければ null
  */
-export function reflectSavedNames(local: LocalDecks, saved: CloudDecks): LocalDecks | null {
+export function reflectSavedNames(local: LocalDecks, saved: CloudDecks, skip: number[] = []): LocalDecks | null {
   let changed = false;
   const slots = local.slots.map((s, i) => {
     const d = saved.slots[i];
-    if (!d || !s || s.name === d.name) return s;
+    if (!d || !s || skip.includes(i) || s.name === d.name) return s;
     changed = true;
     return { ...s, name: d.name };
   });
@@ -376,6 +468,43 @@ export function planDeckBackup(existingKeys: string[], now: number, prefix: stri
   const key = deckBackupKey(t, prefix);
   const all = [...mine, key].sort();
   return { key, remove: all.slice(0, Math.max(0, all.length - DECK_BACKUP_KEEP)) };
+}
+
+export interface DeckBackupEntry {
+  key: string;
+  kind: 'backup' | 'conflict';
+  at: number;
+  decks: LocalDecks;
+}
+
+/** 控えの中身を読む（壊れていれば null）。戻す画面で使う */
+export function parseDeckBackup(key: string, raw: string | null): DeckBackupEntry | null {
+  const kind = key.startsWith(DECK_CONFLICT_BACKUP_PREFIX) ? 'conflict' : key.startsWith(DECK_BACKUP_PREFIX) ? 'backup' : null;
+  if (!kind || !raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!isPlainObject(v) || !Array.isArray(v.slots)) return null;
+    const slots: LocalDeckSlot[] = [];
+    for (let i = 0; i < DECK_SLOT_COUNT; i += 1) {
+      const d = v.slots[i];
+      slots.push(
+        isPlainObject(d)
+          ? { name: cleanDeckName(d.name, i), cards: positiveCounts(d.cards), ...(typeof d.preset === 'string' ? { preset: d.preset } : {}) }
+          : { name: defaultDeckName(i), cards: {} }
+      );
+    }
+    const a = v.active;
+    const active = typeof a === 'number' && Number.isInteger(a) && a >= 0 && a < DECK_SLOT_COUNT ? a : 0;
+    const at = natural(v.at) ?? (Number(key.slice(kind === 'conflict' ? DECK_CONFLICT_BACKUP_PREFIX.length : DECK_BACKUP_PREFIX.length)) || 0);
+    return { key, kind, at, decks: { active, slots } };
+  } catch {
+    return null;
+  }
+}
+
+/** 控えを新しい順に（ふつう・競合をまぜて） */
+export function sortDeckBackups(entries: Array<DeckBackupEntry | null>): DeckBackupEntry[] {
+  return entries.filter((e): e is DeckBackupEntry => e !== null).sort((a, b) => b.at - a.at || (a.key < b.key ? 1 : -1));
 }
 
 /** いちばん新しい控えのキー（なければ null） */

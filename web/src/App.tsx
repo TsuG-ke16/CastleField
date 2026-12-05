@@ -76,6 +76,7 @@ export function App() {
     syncDecks,
     deckStorageChanged,
     flushDecksOnHide,
+    resumeDecksOnShow,
     walletMessage,
     setWalletMessage,
     setPlayMode,
@@ -120,17 +121,23 @@ export function App() {
     void syncDecks('start');
   }, [loading, refreshWallet, syncDecks]);
 
-  // マイデッキ：ほかのタブが書いたら読み直す。ページを閉じるときは、待っている送信を送る
+  // マイデッキ：ほかのタブが書いたら読み直す。ページを閉じるときは、待っている送信を送る（keepalive）
   useEffect(() => {
     const onStorage = (e: StorageEvent) => deckStorageChanged(e.key);
     const onHide = () => flushDecksOnHide();
+    // bfcache から戻った：閉じるときに送った分を確かめ直す
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) resumeDecksOnShow();
+    };
     window.addEventListener('storage', onStorage);
     window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
     return () => {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
     };
-  }, [deckStorageChanged, flushDecksOnHide]);
+  }, [deckStorageChanged, flushDecksOnHide, resumeDecksOnShow]);
 
   // お財布の知らせ（失敗の理由・上限）は少し出して消す
   useEffect(() => {

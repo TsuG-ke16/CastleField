@@ -1,6 +1,7 @@
 // マイデッキとクラウドのデッキを合わせる部品。Node 22.18 以上（.ts をそのまま読む）
 // - 純粋な判断と形の変換（src/engine/deckSync.ts）
-// - 流れ（src/engine/deckSyncRunner.ts）：fetch と localStorage の代わりに偽物（decks.rs と同じ決まりの小さなサーバー）を渡して確かめる
+// - 流れ（src/engine/deckSyncRunner.ts）：fetch と localStorage の代わりに偽物（decks.rs と同じ決まりの小さなサーバー、
+//   タブごとに storage イベントが届く localStorage）を渡して確かめる
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,7 +16,9 @@ import {
   DECK_INFLIGHT_MESSAGE,
   DECK_NAME_MAX,
   DECK_SLOT_COUNT,
+  DECK_SLOT_PRESETS,
   DECK_SYNC_KEY,
+  DECK_TAB_MESSAGE,
   DECK_TOTAL_MAX,
   activeChangeNote,
   classifyPutResult,
@@ -25,15 +28,20 @@ import {
   deckBackupKey,
   fromCloudDecks,
   hasAnyCards,
+  hasUnsentChanges,
   latestBackupKey,
+  markPresetSlots,
   parseCloudDeckSet,
+  parseDeckBackup,
   parseSyncMeta,
   planDeckBackup,
   planDeckSync,
   reflectSavedNames,
   resolveNewerCloud,
   sameLocalDecks,
+  sortDeckBackups,
   toCloudDecks,
+  unknownCardIds,
 } from '../src/engine/deckSync.ts';
 import { createDeckSync } from '../src/engine/deckSyncRunner.ts';
 
@@ -41,12 +49,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const CARDS = new Set(['infantry', 'knight', 'fireball', 'shield', 'heal', 'giant', 'hero', 'wall']);
 const PRESETS = [{ infantry: 4, shield: 2 }, { knight: 3 }, { wall: 2 }, { heal: 2 }];
 const RULES = { knownCards: CARDS, presets: PRESETS };
+/** 起動直後の端末：4枠とも見本のまま（印つき） */
 const presetLocal = () => ({
   active: 0,
-  slots: PRESETS.map((p, i) => ({ name: `デッキ${i + 1}`, cards: { ...p } })),
+  slots: PRESETS.map((p, i) => ({ name: `デッキ${i + 1}`, cards: { ...p }, preset: DECK_SLOT_PRESETS[i] })),
 });
+const deck = (name, cards) => ({ name, cards });
+const meta0 = (over = {}) => ({ userId: 'u1', revision: 5, synced: null, storedBase: null, unconfirmed: null, legacyDirty: false, ...over });
 
-// ---------------------------------------------------------------- 純粋な部品
+// ================================================================ 純粋な部品
 
 test('枠の数・名前の長さ・枚数の上限・断りの文は、サーバー（decks.rs）と同じ', () => {
   const rs = fs.readFileSync(path.join(ROOT, 'rust/server/src/decks.rs'), 'utf8');
@@ -61,7 +72,7 @@ test('枠の数・名前の長さ・枚数の上限・断りの文は、サー�
   assert.ok(Number(/maxLength=\{(\d+)\}/.exec(deckScreen)[1]) <= DECK_NAME_MAX, '端末で付けられる名前は、サーバーの上限に収まる');
 });
 
-test('名前：制御文字→空白・前後の空白を取る・24文字まで（サーバーと同じ順）。空なら「デッキN」', () => {
+test('名前：制御文字→空白・前後の空白を取る・24文字まで（サーバーと同じ順）。空なら「デッキN」。対のないサロゲートは置き換え', () => {
   assert.equal(cleanDeckName('あ'.repeat(25), 0), 'あ'.repeat(24));
   assert.equal(cleanDeckName('あ'.repeat(24), 0), 'あ'.repeat(24));
   assert.equal(cleanDeckName('😀'.repeat(25), 0), '😀'.repeat(24), '文字はコードポイントで数える（Rust の chars と同じ）');
@@ -69,8 +80,10 @@ test('名前：制御文字→空白・前後の空白を取る・24文字まで
   assert.equal(cleanDeckName('攻め\n守り', 0), '攻め 守り');
   assert.equal(cleanDeckName('　全角の空白　', 0), '全角の空白');
   assert.equal(cleanDeckName('﻿名前', 0), '﻿名前', 'BOM は Rust の trim では取れないので、そのまま');
-  // 切ったあとの空白は残る（サーバーも切ったあとに取り直さない）
-  assert.equal(cleanDeckName(`${'a'.repeat(23)} b`, 0), `${'a'.repeat(23)} `);
+  assert.equal(cleanDeckName(`${'a'.repeat(23)} b`, 0), `${'a'.repeat(23)} `, '切ったあとの空白は残る（サーバーと同じ）');
+  assert.equal(cleanDeckName('a\uD800b', 0), 'a�b');
+  assert.equal(cleanDeckName('\uDC00', 0), '�');
+  assert.doesNotThrow(() => encodeURIComponent(cleanDeckName('x\uD83D', 0)), '送れる文字だけになる');
   assert.equal(cleanDeckName(undefined, 1), 'デッキ2');
 });
 
@@ -87,8 +100,8 @@ test('端末 → サーバー：枚数の境界（1〜99枚・合計300枚）、
   assert.deepEqual(one({ a: 2, b: 0 }).slots[0].list, { a: 2 }, '0枚は入っていないのと同じ');
   assert.equal(one({}).slots[0], null, 'カードがない枠は送らない（問題でもない）');
   assert.deepEqual(one({}).problems, []);
-  const unknown = toCloudDecks({ active: 0, slots: [{ name: 'X', cards: { nope: 1 } }] }, RULES);
-  assert.equal(unknown.problems[0].reason, '知らないカードが入っています');
+  assert.deepEqual(one({ a: 1 }, 'a'.repeat(30)).slots[0].name, 'a'.repeat(24));
+  assert.equal(toCloudDecks({ active: 0, slots: [deck('X', { nope: 1 })] }, RULES).problems[0].reason, '知らないカードが入っています');
   // 壊れた枠（L8）
   const broken = toCloudDecks({ active: 0, slots: ['x', { name: 'Y', cards: [1, 2] }, { name: 'Z' }, null] }, RULES);
   assert.deepEqual(broken.slots, [null, null, null, null]);
@@ -96,50 +109,53 @@ test('端末 → サーバー：枚数の境界（1〜99枚・合計300枚）、
   assert.equal(toCloudDecks({ active: 0, slots: 'oops' }, RULES).slots.length, 4);
 });
 
-test('見本のまま（名前もカードも見本と同じ）の枠は送らない。名前かカードを変えたら送る', () => {
+test('合わない枠だけは、最後に知っているクラウドの枠を送る（ほかの枠は送る。中3）', () => {
+  const fallback = { active: 0, slots: [{ name: '前の内容', list: { hero: 1 } }, null, null, null] };
+  const out = toCloudDecks({ active: 1, slots: [deck('へん', { nope: 1 }), deck('新しい', { knight: 2 }), deck('へん2', { nope: 2 })] }, RULES, fallback);
+  assert.deepEqual(out.slots, [{ name: '前の内容', list: { hero: 1 } }, { name: '新しい', list: { knight: 2 } }, null, null]);
+  assert.deepEqual(out.problems.map((p) => p.slot), [0, 2]);
+  assert.deepEqual(unknownCardIds({ nope: 1, hero: 2 }, CARDS), ['nope']);
+  assert.deepEqual(unknownCardIds(null, CARDS), []);
+});
+
+test('見本の印（中4・中5）：印のある枠は送らない。ただし使用中の枠は送る。印は名前とカードで移行する', () => {
   const l = presetLocal();
-  assert.deepEqual(toCloudDecks(l, RULES).slots, [null, null, null, null]);
-  l.slots[1] = { name: 'デッキ2', cards: { knight: 2 } };
-  l.slots[2] = { name: '城', cards: { wall: 2 } };
-  l.slots[3] = { name: 'デッキ4', cards: { infantry: 4, shield: 2 } }; // 別の枠の見本は、その枠の見本ではない
-  assert.deepEqual(toCloudDecks(l, RULES).slots, [
-    null,
-    { name: 'デッキ2', list: { knight: 2 } },
-    { name: '城', list: { wall: 2 } },
-    { name: 'デッキ4', list: { infantry: 4, shield: 2 } },
-  ]);
+  assert.deepEqual(toCloudDecks({ ...l, active: 0 }, RULES).slots, [{ name: 'デッキ1', list: PRESETS[0] }, null, null, null], '使用中の見本は送る');
+  assert.equal(toCloudDecks({ ...l, active: 0 }, RULES).active, 0);
+  assert.deepEqual(toCloudDecks({ ...l, active: 2 }, RULES).slots, [null, null, { name: 'デッキ3', list: PRESETS[2] }, null]);
+  // 印がなければ、見本と同じ中身でも送る（ユーザーが選んだもの）
+  const plain = { active: 0, slots: PRESETS.map((p, i) => deck(`デッキ${i + 1}`, { ...p })) };
+  assert.equal(toCloudDecks(plain, RULES).slots.filter(Boolean).length, 4);
+  // 移行：名前もカードも見本と同じ枠だけに印
+  const migrated = markPresetSlots(
+    [deck('デッキ1', { ...PRESETS[0] }), deck('デッキ2', { knight: 2 }), deck('城', { ...PRESETS[2] }), deck('デッキ4', { ...PRESETS[3] })],
+    PRESETS
+  );
+  assert.deepEqual(migrated.map((s) => s.preset ?? null), [DECK_SLOT_PRESETS[0], null, null, DECK_SLOT_PRESETS[3]]);
 });
 
 test('active はサーバーと同じ：送らない枠を指していれば、最初に送る枠（なければ 0）', () => {
-  const l = presetLocal();
-  l.slots[2] = { name: '城', cards: { wall: 3 } };
-  assert.equal(toCloudDecks({ ...l, active: 0 }, RULES).active, 2);
+  const l = { active: 0, slots: [deck('A', {}), deck('B', {}), deck('城', { wall: 3 }), deck('D', {})] };
+  assert.equal(toCloudDecks(l, RULES).active, 2);
   assert.equal(toCloudDecks({ ...l, active: 2 }, RULES).active, 2);
-  assert.equal(toCloudDecks({ ...presetLocal(), active: 3 }, RULES).active, 0);
   assert.equal(toCloudDecks({ ...l, active: 9 }, RULES).active, 2);
+  assert.equal(toCloudDecks({ active: 3, slots: [] }, RULES).active, 0);
 });
 
-test('サーバー → 端末：null の枠は見本。行って戻っても同じ', () => {
+test('サーバー → 端末：null の枠は見本（印つき）。行って戻っても同じ', () => {
   const set = parseCloudDeckSet({ ok: true, active: 1, revision: 7, slots: [null, { name: 'ドラゴン', list: { giant: 2 } }] });
   assert.deepEqual(fromCloudDecks(set, PRESETS), {
     active: 1,
     slots: [
-      { name: 'デッキ1', cards: PRESETS[0] },
+      { name: 'デッキ1', cards: PRESETS[0], preset: DECK_SLOT_PRESETS[0] },
       { name: 'ドラゴン', cards: { giant: 2 } },
-      { name: 'デッキ3', cards: PRESETS[2] },
-      { name: 'デッキ4', cards: PRESETS[3] },
+      { name: 'デッキ3', cards: PRESETS[2], preset: DECK_SLOT_PRESETS[2] },
+      { name: 'デッキ4', cards: PRESETS[3], preset: DECK_SLOT_PRESETS[3] },
     ],
   });
-  const local = {
-    active: 3,
-    slots: [
-      { name: 'A', cards: { infantry: 2 } },
-      { name: 'B', cards: { knight: 1 } },
-      { name: 'C', cards: { shield: 4 } },
-      { name: 'D', cards: { heal: 3 } },
-    ],
-  };
+  const local = { active: 3, slots: [deck('A', { infantry: 2 }), deck('B', { knight: 1 }), deck('C', { shield: 4 }), deck('D', { heal: 3 })] };
   assert.ok(sameLocalDecks(fromCloudDecks(toCloudDecks(local, RULES), PRESETS), local));
+  assert.equal(sameLocalDecks(presetLocal(), { ...presetLocal(), slots: presetLocal().slots.map(({ preset, ...r }) => r) }), false, '印も比べる');
 });
 
 test('サーバーの返事の異常：形が違えば読まない・おかしな枠は null', () => {
@@ -159,54 +175,56 @@ test('サーバーの返事の異常：形が違えば読まない・おかし�
   assert.deepEqual(s, { active: 0, revision: 3, slots: [null, null, { name: 'y', list: { a: 2 } }, null] });
 });
 
-test('同期の記録の異常：壊れていれば null、足りない項目は既定値', () => {
-  assert.equal(parseSyncMeta(null), null);
-  assert.equal(parseSyncMeta(''), null);
-  assert.equal(parseSyncMeta('{'), null);
-  assert.equal(parseSyncMeta('null'), null);
-  assert.equal(parseSyncMeta('[1]'), null);
-  assert.equal(parseSyncMeta('"text"'), null);
-  assert.deepEqual(parseSyncMeta('{"userId":"u1","revision":3,"dirty":true}'), { userId: 'u1', revision: 3, dirty: true });
-  assert.deepEqual(parseSyncMeta('{"dirty":"yes"}'), { userId: '', revision: 0, dirty: false });
-  assert.deepEqual(parseSyncMeta('{"userId":5,"revision":-2}'), { userId: '', revision: 0, dirty: false });
-  assert.deepEqual(parseSyncMeta('{"userId":"u","revision":1.5}'), { userId: 'u', revision: 0, dirty: false });
+test('同期の記録の異常：壊れていれば null、足りない項目は既定値。前の形（dirty）も読む', () => {
+  for (const bad of [null, '', '{', 'null', '[1]', '"text"']) assert.equal(parseSyncMeta(bad), null, String(bad));
+  assert.deepEqual(parseSyncMeta('{"userId":"u1","revision":3,"dirty":true}'), meta0({ revision: 3, legacyDirty: true }));
+  assert.deepEqual(parseSyncMeta('{"dirty":"yes"}'), meta0({ userId: '', revision: 0 }));
+  assert.deepEqual(parseSyncMeta('{"userId":5,"revision":-2,"storedBase":1.5}'), meta0({ userId: '', revision: 0 }));
+  const m = parseSyncMeta(JSON.stringify({ userId: 'u', revision: 2, storedBase: 1, synced: { active: 0, slots: [{ name: 'a', list: { x: 1 } }] }, unconfirmed: 'x' }));
+  assert.deepEqual(m.synced, { active: 0, slots: [{ name: 'a', list: { x: 1 } }, null, null, null] });
+  assert.equal(m.storedBase, 1);
+  assert.equal(m.unconfirmed, null);
 });
 
-test('import するか・put するか：baseRevision は「このタブが合わせた revision」。まだなければ get から（H2）', () => {
-  const m = (userId, dirty) => ({ userId, revision: 5, dirty });
+test('import・put・get の選び方：base はアカウントも見る（低2）', () => {
   assert.equal(planDeckSync(null, 'u1', 'start', null), 'import');
-  assert.equal(planDeckSync(m('', true), 'u1', 'push', 5), 'import');
-  assert.equal(planDeckSync(m('u0', false), 'u1', 'start', 5), 'import', '別のアカウントは初めて');
-  assert.equal(planDeckSync(m('u1', false), 'u1', 'start', 5), 'get');
-  assert.equal(planDeckSync(m('u1', true), 'u1', 'push', 5), 'put');
-  assert.equal(planDeckSync(m('u1', true), 'u1', 'push', null), 'get', 'このタブはまだ合わせていない');
-  assert.equal(planDeckSync(m('u1', false), 'u1', 'push', 5), 'get');
+  assert.equal(planDeckSync(meta0({ userId: '' }), 'u1', 'push', { userId: 'u1', revision: 5 }), 'import');
+  assert.equal(planDeckSync(meta0({ userId: 'u0' }), 'u1', 'start', null), 'import', '別のアカウントは初めて');
+  assert.equal(planDeckSync(meta0(), 'u1', 'start', { userId: 'u1', revision: 5 }), 'get');
+  assert.equal(planDeckSync(meta0(), 'u1', 'push', { userId: 'u1', revision: 5 }), 'put');
+  assert.equal(planDeckSync(meta0(), 'u1', 'push', null), 'get', 'このタブはまだ合わせていない');
+  assert.equal(planDeckSync(meta0(), 'u1', 'push', { userId: 'u0', revision: 5 }), 'get', '前のアカウントの revision では送らない');
 });
 
-test('get のあと：新しければ入れる・未送信があれば競合・古ければ取り込み直し', () => {
-  const m = (revision, dirty) => ({ userId: 'u1', revision, dirty });
-  assert.equal(decideAfterGet(m(3, false), 4), 'apply');
-  assert.equal(decideAfterGet(m(3, true), 4), 'conflict');
-  assert.equal(decideAfterGet(m(3, true), 3), 'push');
-  assert.equal(decideAfterGet(m(3, false), 3), 'none');
-  assert.equal(decideAfterGet(m(3, false), 0), 'reimport');
+test('未送信あり（高1）：しるしではなく中身で決める。サーバーが同じ revision ならサーバーと、進んでいれば覚えている中身と比べる', () => {
+  const A = { active: 0, slots: [{ name: 'A', list: { x: 1 } }, null, null, null] };
+  const B = { active: 0, slots: [{ name: 'B', list: { x: 1 } }, null, null, null] };
+  assert.equal(hasUnsentChanges(A, { ...A, revision: 5 }, meta0()), false);
+  assert.equal(hasUnsentChanges(B, { ...A, revision: 5 }, meta0()), true, '記録は none でも中身が違えば送る');
+  assert.equal(hasUnsentChanges(A, { ...B, revision: 6 }, meta0({ synced: A })), false);
+  assert.equal(hasUnsentChanges(B, { ...A, revision: 6 }, meta0({ synced: A })), true);
+  assert.equal(hasUnsentChanges(B, { ...A, revision: 6 }, meta0({ legacyDirty: true })), true, '前の形の記録');
+  assert.equal(decideAfterGet(3, 4, false), 'apply');
+  assert.equal(decideAfterGet(3, 4, true), 'conflict');
+  assert.equal(decideAfterGet(3, 3, true), 'push');
+  assert.equal(decideAfterGet(3, 3, false), 'none');
+  assert.equal(decideAfterGet(3, 0, false), 'reimport');
 });
 
-test('競合の見分け（L2）：同じ内容なら競合と言わない・届かなかった自分の送信なら送り直す', () => {
-  const a = { active: 0, slots: [{ name: 'A', list: { x: 1 } }, null, null, null] };
-  const b = { active: 0, slots: [{ name: 'B', list: { x: 1 } }, null, null, null] };
-  const c = { active: 0, slots: [{ name: 'C', list: { x: 1 } }, null, null, null] };
-  assert.equal(resolveNewerCloud(a, a, null), 'adopt');
-  assert.equal(resolveNewerCloud(a, b, b), 'retry');
-  assert.equal(resolveNewerCloud(a, b, c), 'conflict');
-  assert.equal(resolveNewerCloud(a, b, null), 'conflict');
+test('競合の見分け（L2・中2）：同じなら採用・端末の最新なら読むだけ・元や届かなかった送信なら送り直す', () => {
+  const c = (n) => ({ active: 0, slots: [{ name: n, list: { x: 1 } }, null, null, null] });
+  assert.equal(resolveNewerCloud(c('A'), c('A'), {}), 'adopt');
+  assert.equal(resolveNewerCloud(c('A'), c('B'), { stored: c('B') }), 'loadStored');
+  assert.equal(resolveNewerCloud(c('A'), c('B'), { seen: c('B') }), 'retry');
+  assert.equal(resolveNewerCloud(c('A'), c('B'), { unconfirmed: c('B') }), 'retry');
+  assert.equal(resolveNewerCloud(c('A'), c('B'), { stored: c('A'), seen: c('C'), unconfirmed: c('D') }), 'conflict');
 });
 
-test('取り込みの返事（H1）：変えていなければ入れる、変えていても送ったとおりなら残して送る、違えば控えて読み込む', () => {
-  const sent = { slots: [{ name: 'A', list: { x: 1 } }, null, null, null] };
+test('取り込みの返事（H1・低5）：並びは見ず中身で比べる', () => {
+  const sent = { slots: [{ name: 'A', list: { x: 1 } }, null, { name: 'B', list: { y: 1 } }, null] };
   assert.equal(decideAfterImport(sent, sent, false), 'apply');
-  assert.equal(decideAfterImport(sent, { slots: [{ name: 'A', list: { x: 1 } }, null, null, null] }, true), 'keepAndPush');
-  assert.equal(decideAfterImport(sent, { slots: [{ name: 'Z', list: { y: 1 } }, { name: 'A', list: { x: 1 } }, null, null] }, true), 'conflict');
+  assert.equal(decideAfterImport(sent, { slots: [{ name: 'A', list: { x: 1 } }, { name: 'B', list: { y: 1 } }, null, null] }, true), 'keepAndPush', '空き枠に詰めて入る');
+  assert.equal(decideAfterImport(sent, { slots: [{ name: 'Z', list: { y: 1 } }, { name: 'A', list: { x: 1 } }, { name: 'B', list: { y: 1 } }, null] }, true), 'conflict');
 });
 
 test('put の返事：保存・競合（200 の conflict でも 409 でも）・断り', () => {
@@ -215,25 +233,23 @@ test('put の返事：保存・競合（200 の conflict でも 409 でも）・
   assert.equal(ok.set.revision, 4);
   assert.deepEqual(classifyPutResult(200, { ok: false, conflict: true, revision: 6 }), { kind: 'conflict', revision: 6 });
   assert.deepEqual(classifyPutResult(409, null), { kind: 'conflict', revision: null });
-  assert.deepEqual(classifyPutResult(200, { ok: false, reason: '知らないカードが入っています' }), {
-    kind: 'rejected',
-    reason: '知らないカードが入っています',
-  });
+  assert.deepEqual(classifyPutResult(200, { ok: false, reason: '知らないカードが入っています' }), { kind: 'rejected', reason: '知らないカードが入っています' });
   assert.deepEqual(classifyPutResult(500, 'x'), { kind: 'rejected', reason: 'サーバーが受け付けませんでした' });
 });
 
-test('put のあと、サーバーが直した名前だけ写す。使用中の枠が変わったら一言（L7）', () => {
-  const local = { active: 2, slots: [{ name: 'a\u0001b', cards: { x: 1 } }, { name: 'B', cards: { x: 1 } }, { name: 'デッキ3', cards: {} }, { name: 'D', cards: {} }] };
-  const saved = { active: 0, slots: [{ name: 'a b', list: { x: 1 } }, { name: 'B', list: { x: 1 } }, null, null] };
-  const r = reflectSavedNames(local, saved);
+test('put のあと、サーバーが直した名前だけ写す（合わずに前の内容を送った枠は写さない）。使用中の枠が変わったら一言（L7）', () => {
+  const local = { active: 2, slots: [deck('a\u0001b', { x: 1 }), deck('へん', { nope: 1 }), deck('デッキ3', {}), deck('D', {})] };
+  const saved = { active: 0, slots: [{ name: 'a b', list: { x: 1 } }, { name: '前の内容', list: { hero: 1 } }, null, null] };
+  const r = reflectSavedNames(local, saved, [1]);
   assert.equal(r.slots[0].name, 'a b');
-  assert.equal(r.active, 2, '送らなかった枠を使っていても、使用中の枠は動かさない');
-  assert.equal(reflectSavedNames(r, saved), null);
+  assert.equal(r.slots[1].name, 'へん');
+  assert.equal(r.active, 2);
+  assert.equal(reflectSavedNames(r, saved, [1]), null);
   assert.equal(activeChangeNote({ active: 0, slots: [] }, { active: 1, slots: [{}, { name: '竜' }] }), '使用中のデッキは「竜」になりました');
   assert.equal(activeChangeNote({ active: 1, slots: [] }, { active: 1, slots: [] }), null);
 });
 
-test('控え（M1・L5）：種類ごとに最新3つ。同じミリ秒・時計の戻りでも上書きせず、いつも一番新しい', () => {
+test('控え（M1・L5）：種類ごとに最新3つ。同じミリ秒・時計の戻りでも上書きせず、いつも一番新しい。一覧は新しい順', () => {
   assert.equal(DECK_BACKUP_KEEP, 3);
   const k = (t, p) => deckBackupKey(t, p);
   assert.equal(k(1234), `${DECK_BACKUP_PREFIX}0000000001234`);
@@ -242,19 +258,27 @@ test('控え（M1・L5）：種類ごとに最新3つ。同じミリ秒・時計
   assert.deepEqual(planDeckBackup([k(100)], 100), { key: k(101), remove: [] }, '同じミリ秒');
   assert.deepEqual(planDeckBackup([k(500)], 100), { key: k(501), remove: [] }, '時計が戻った');
   assert.deepEqual(planDeckBackup([k(30), k(10), k(20), 'castlefield_v2_save_v1'], 100), { key: k(100), remove: [k(10)] });
-  // 競合の控えは別に数える：ふつうの控えがいくつ増えても消えない
   const c = (t) => k(t, DECK_CONFLICT_BACKUP_PREFIX);
   const keys = [c(1), k(10), k(20), k(30)];
-  assert.deepEqual(planDeckBackup(keys, 100).remove, [k(10)]);
+  assert.deepEqual(planDeckBackup(keys, 100).remove, [k(10)], '競合の控えは別に数える');
   assert.deepEqual(planDeckBackup(keys, 100, DECK_CONFLICT_BACKUP_PREFIX), { key: c(100), remove: [] });
   assert.equal(latestBackupKey(keys, DECK_BACKUP_PREFIX), k(30));
   assert.equal(latestBackupKey(keys, 'none_'), null);
-  assert.equal(hasAnyCards([{ name: 'A', cards: {} }, { name: 'B', cards: { x: 0 } }]), false);
-  assert.equal(hasAnyCards([{ name: 'A', cards: { x: 1 } }]), true);
+  assert.equal(hasAnyCards([deck('A', {}), deck('B', { x: 0 })]), false);
+  assert.equal(hasAnyCards([deck('A', { x: 1 })]), true);
   assert.equal(hasAnyCards('x'), false);
+  // 読む・並べる
+  const b1 = parseDeckBackup(k(10), JSON.stringify({ at: 10, active: 1, slots: [deck('A', { x: 1 }), deck('B', { y: 2 })] }));
+  assert.deepEqual(b1.decks.slots.map((s) => s.name), ['A', 'B', 'デッキ3', 'デッキ4']);
+  assert.equal(b1.kind, 'backup');
+  const b2 = parseDeckBackup(c(20), JSON.stringify({ at: 20, active: 0, slots: [] }));
+  assert.equal(b2.kind, 'conflict');
+  assert.equal(parseDeckBackup('other', '{}'), null);
+  assert.equal(parseDeckBackup(k(1), '{'), null);
+  assert.deepEqual(sortDeckBackups([b1, null, b2]).map((b) => b.at), [20, 10]);
 });
 
-// ---------------------------------------------------------------- 流れ（偽物のサーバー・localStorage）
+// ================================================================ 流れ（偽物のサーバー・localStorage）
 
 /** decks.rs と同じ決まりの小さなサーバー（本人確認・put の競合・import の空き枠） */
 function fakeServer() {
@@ -307,8 +331,8 @@ function fakeServer() {
       if (e) return e;
       return reply({ ok: true, ...deckOf(id.userId) });
     },
-    async put(id, body) {
-      const e = await step(`put@${body.baseRevision}`, id);
+    async put(id, body, keepalive) {
+      const e = await step(`put@${body.baseRevision}${keepalive ? '(keepalive)' : ''}${id.userId === 'u1' ? '' : `:${id.userId}`}`, id);
       if (e) return e;
       const cur = deckOf(id.userId);
       const c = clean(body);
@@ -319,7 +343,7 @@ function fakeServer() {
       return reply({ ok: true, ...next });
     },
     async import(id, body) {
-      const e = await step('import', id);
+      const e = await step(`import${id.userId === 'u1' ? '' : `:${id.userId}`}`, id);
       if (e) return e;
       const cur = deckOf(id.userId);
       const c = clean(body);
@@ -354,66 +378,99 @@ function fakeServer() {
   return s;
 }
 
-function fakeStorage() {
-  const m = new Map();
-  return {
-    map: m,
-    getItem: (k) => (m.has(k) ? m.get(k) : null),
-    setItem: (k, v) => m.set(k, String(v)),
-    removeItem: (k) => m.delete(k),
-    key: (i) => Array.from(m.keys())[i] ?? null,
-    get length() {
-      return m.size;
+const SAVE_KEY = 'save';
+
+/** 1つの端末の localStorage。タブごとの窓口を作り、書いたタブ以外に storage イベントを（あとで）届ける */
+function fakeDevice() {
+  const map = new Map();
+  const tabs = new Set();
+  const view = (owner) => ({
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      map.set(k, String(v));
+      for (const t of tabs) if (t !== owner) queueMicrotask(() => t.onStorage(k));
     },
-  };
+    removeItem: (k) => {
+      map.delete(k);
+      for (const t of tabs) if (t !== owner) queueMicrotask(() => t.onStorage(k));
+    },
+    key: (i) => Array.from(map.keys())[i] ?? null,
+    get length() {
+      return map.size;
+    },
+  });
+  return { map, tabs, view };
 }
 
-/** 1つのタブ（端末のデッキ・お財布の場所・同期） */
-function fakeTab(server, storage, opts = {}) {
+/** 1つのタブ（ストアと同じく、デッキを変えたら系譜の印 → 保存の順で localStorage に書く） */
+function fakeTab(server, device, opts = {}) {
   const t = {
-    local: opts.local ?? presetLocal(),
     mode: opts.mode ?? 'server',
     identity: opts.identity === undefined ? { userId: 'u1', secret: 's1' } : opts.identity,
     rules: opts.rules === undefined ? RULES : opts.rules,
     statuses: [],
     reloaded: 0,
-    clock: 1_000_000,
+    clock: opts.clock ?? 1_000_000,
+    lock: opts.lock,
+    delay: opts.pushDelayMs ?? 1,
   };
+  t.onStorage = (k) => t.sync.storageChanged(k, SAVE_KEY);
+  device.tabs.add(t);
+  const st = device.view(t);
+  t.storage = st;
+  const stored = () => {
+    const raw = st.getItem(SAVE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  };
+  t.local = stored() ?? opts.local ?? presetLocal();
+  const persist = () => st.setItem(SAVE_KEY, JSON.stringify(t.local));
+  if (!stored()) persist();
   t.sync = createDeckSync({
-    storage,
+    storage: st,
     api: server.api,
     loadIdentity: () => t.identity,
     isServerMode: () => t.mode === 'server',
     rules: () => t.rules,
     getLocal: () => t.local,
+    readStoredLocal: () => stored(),
     setLocal: (n) => {
       t.local = structuredClone(n);
+      persist();
     },
     reloadLocal: () => {
       t.reloaded += 1;
-      if (opts.shared) t.local = structuredClone(opts.shared());
+      t.local = stored();
     },
     setStatus: (s) => t.statuses.push(s),
     now: () => (t.clock += 1),
-    pushDelayMs: 1,
+    lock: t.lock,
+    get pushDelayMs() {
+      return t.delay;
+    },
   });
   t.status = () => t.statuses[t.statuses.length - 1];
-  /** 端末でデッキを変える（ストアの saveDecks と同じ） */
+  /** 端末でデッキを変える（ストアの saveDecks と同じ：印 → 保存） */
   t.edit = (fn) => {
-    t.local = structuredClone(t.local);
-    fn(t.local);
+    const next = structuredClone(t.local);
+    fn(next);
     t.sync.noteEdit();
+    t.local = next;
+    persist();
   };
+  t.close = () => device.tabs.delete(t);
   return t;
 }
 
-const meta = (storage) => parseSyncMeta(storage.getItem(DECK_SYNC_KEY));
-const backups = (storage, prefix = DECK_BACKUP_PREFIX) => Array.from(storage.map.keys()).filter((k) => k.startsWith(prefix)).sort();
-async function settle(tab) {
-  for (let i = 0; i < 50; i += 1) {
-    await new Promise((r) => setTimeout(r, 3));
-    const d = tab.sync.debugState();
-    if (!d.pending && !d.running) return;
+const meta = (st) => parseSyncMeta(st.getItem(DECK_SYNC_KEY));
+const backups = (device, prefix = DECK_BACKUP_PREFIX) => Array.from(device.map.keys()).filter((k) => k.startsWith(prefix)).sort();
+const tick = (ms = 3) => new Promise((r) => setTimeout(r, ms));
+async function settle(...tabs) {
+  for (let i = 0; i < 200; i += 1) {
+    await tick();
+    if (tabs.every((t) => !t.sync.debugState().pending && !t.sync.debugState().running)) {
+      await tick();
+      if (tabs.every((t) => !t.sync.debugState().pending && !t.sync.debugState().running)) return;
+    }
   }
   throw new Error('同期が終わらない');
 }
@@ -422,288 +479,455 @@ function gate(server) {
   server.gates.push(new Promise((r) => (open = r)));
   return () => open();
 }
+/** 起動の同期と、その続き（使用中の見本の送信など）が終わるまで待つ */
+async function start(tab) {
+  await tab.sync.sync('start');
+  await settle(tab);
+}
+const edit0 = (name, cards = { infantry: 3 }) => (l) => (l.slots[0] = deck(name, cards));
 
-test('流れ：初めては import（見本は送らない）→ 変えたら put → 別の端末は同じデッキ', async () => {
+test('流れ：初めては import（見本は使用中だけ送る）→ 変えたら put → 別の端末は同じデッキ', async () => {
   const server = fakeServer();
-  const sa = fakeStorage();
-  const A = fakeTab(server, sa);
-  await A.sync.sync('start');
-  assert.deepEqual(server.calls, ['import']);
-  assert.deepEqual(server.deck('u1').slots, [null, null, null, null], '見本のままの枠は送らない');
-  assert.deepEqual(meta(sa), { userId: 'u1', revision: 0, dirty: false });
-  assert.equal(backups(sa).length, 0, '端末を置き換えていないので控えはとらない');
+  const da = fakeDevice();
+  const A = fakeTab(server, da);
+  await start(A);
+  assert.deepEqual(server.calls, ['import', 'put@0']);
+  assert.deepEqual(server.deck('u1').slots, [{ name: 'デッキ1', list: PRESETS[0] }, null, null, null], '取り込みでは見本を送らず、続けて使用中の見本だけ送る');
+  assert.equal(meta(A.storage).revision, 1);
+  assert.equal(backups(da).length, 0, '端末を置き換えていないので控えはとらない');
   assert.equal(A.status().status, 'saved');
 
-  A.edit((l) => (l.slots[0] = { name: 'Aのデッキ', cards: { infantry: 5 } }));
+  A.edit(edit0('Aのデッキ', { infantry: 5 }));
   assert.equal(A.status().status, 'saving');
-  assert.equal(meta(sa).dirty, true);
   await settle(A);
-  assert.deepEqual(server.calls, ['import', 'put@0']);
+  assert.deepEqual(server.calls, ['import', 'put@0', 'put@1']);
   assert.deepEqual(server.deck('u1').slots[0], { name: 'Aのデッキ', list: { infantry: 5 } });
-  assert.deepEqual(meta(sa), { userId: 'u1', revision: 1, dirty: false });
+  assert.equal(meta(A.storage).revision, 2);
   assert.equal(A.status().message, 'クラウドに保存済み');
 
-  const sb = fakeStorage();
-  const B = fakeTab(server, sb);
-  await B.sync.sync('start');
+  const db = fakeDevice();
+  const B = fakeTab(server, db);
+  await start(B);
   assert.deepEqual(B.local.slots[0], { name: 'Aのデッキ', cards: { infantry: 5 } });
-  assert.deepEqual(B.local.slots[1], { name: 'デッキ2', cards: PRESETS[1] });
-  assert.equal(backups(sb).length, 1, '置き換える前の端末のデッキを控えにとる');
+  assert.deepEqual(B.local.slots[1], { name: 'デッキ2', cards: PRESETS[1], preset: DECK_SLOT_PRESETS[1] });
+  assert.equal(backups(db).length, 1, '置き換える前の端末のデッキを控えにとる');
 });
 
 test('流れ：端末保存のとき・data がないとき・ゲストがいないときは通信しない（M3・L6）', async () => {
   const server = fakeServer();
-  const s1 = fakeStorage();
-  const L = fakeTab(server, s1, { mode: 'local' });
-  L.edit((l) => (l.slots[0].name = '端末だけ'));
-  await L.sync.sync('start');
+  const L = fakeTab(server, fakeDevice(), { mode: 'local' });
+  L.edit(edit0('端末だけ'));
+  await start(L);
   await settle(L);
   assert.deepEqual(server.calls, []);
-  assert.equal(meta(s1).dirty, true, '未送信のしるしだけ残す');
-
-  const N = fakeTab(server, fakeStorage(), { rules: null });
-  await N.sync.sync('start');
+  const N = fakeTab(server, fakeDevice(), { rules: null });
+  await start(N);
   assert.deepEqual(server.calls, []);
-
-  const G = fakeTab(server, fakeStorage(), { identity: null });
-  await G.sync.sync('start');
+  const G = fakeTab(server, fakeDevice(), { identity: null });
+  await start(G);
   assert.deepEqual(server.calls, [], 'ゲストを作らない');
   assert.equal(G.status().status, 'error');
 });
 
-test('流れ：2つのタブ（H2）。古いタブの put は競合になり、控えをとってから読み込む。相手の変更を消さない', async () => {
+test('流れ：記録が「同じ」でも中身が違えば送る（高1：閉じる前に送れなかった変更）', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const T1 = fakeTab(server, st);
-  await T1.sync.sync('start');
-  const T2 = fakeTab(server, st);
-  await T2.sync.sync('start');
-  T1.edit((l) => (l.slots[0] = { name: 'タブ1', cards: { infantry: 3 } }));
-  await settle(T1);
-  T2.edit((l) => (l.slots[1] = { name: 'タブ2', cards: { knight: 1 } }));
-  await settle(T2);
-  assert.ok(server.calls.includes('put@0'));
-  assert.equal(server.calls.filter((c) => c === 'put@0').length, 2, 'タブ2 は自分が合わせた revision で送る');
-  assert.deepEqual(server.deck('u1').slots[0], { name: 'タブ1', list: { infantry: 3 } }, 'タブ1 の変更は消えない');
-  assert.equal(T2.status().status, 'conflict');
-  assert.equal(T2.status().message, DECK_CONFLICT_MESSAGE);
-  assert.equal(T2.local.slots[0].name, 'タブ1');
-  const cb = backups(st, DECK_CONFLICT_BACKUP_PREFIX);
-  assert.equal(cb.length, 1);
-  assert.equal(JSON.parse(st.getItem(cb[0])).slots[1].name, 'タブ2', '競合の控えに、タブ2 の内容');
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  A.delay = 60_000;
+  A.edit(edit0('送る前に閉じた'));
+  A.sync.cancel(); // 待っている送信は消えた（タブを閉じた）
+  A.close();
+  const A2 = fakeTab(server, dev);
+  await start(A2);
+  assert.deepEqual(server.calls, ['import', 'put@0', 'get', 'put@1']);
+  assert.equal(server.deck('u1').slots[0].name, '送る前に閉じた');
 });
 
-test('流れ：ほかのタブが書いたら読み直す（storage イベント）。そのあとの put は競合しない', async () => {
+test('PROBE A（高1）：タブ1 の put 中にタブ2 が変える → タブ2 の変更も送られ、競合と言わない', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  let shared = presetLocal();
-  const T1 = fakeTab(server, st);
-  const T2 = fakeTab(server, st, { shared: () => shared });
-  await T1.sync.sync('start');
-  await T2.sync.sync('start');
-  T1.edit((l) => (l.slots[0] = { name: 'タブ1', cards: { infantry: 3 } }));
-  await settle(T1);
-  shared = T1.local;
-  T2.sync.storageChanged('castlefield_v2_save_v1', 'castlefield_v2_save_v1');
-  T2.sync.storageChanged(DECK_SYNC_KEY, 'castlefield_v2_save_v1');
-  T2.sync.storageChanged('unrelated', 'castlefield_v2_save_v1');
-  assert.equal(T2.reloaded, 2);
-  assert.equal(T2.sync.debugState().tabRevision, 1);
-  T2.edit((l) => (l.slots[1] = { name: 'タブ2', cards: { knight: 1 } }));
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  const T2 = fakeTab(server, dev);
+  await start(T1);
+  await start(T2);
+  await settle(T1, T2);
+  const open = gate(server);
+  T1.edit(edit0('タブ1'));
+  await tick(5); // タブ2 は読み直す。タブ1 の put は止まっている
+  assert.equal(T2.local.slots[0].name, 'タブ1');
+  T2.edit((l) => (l.slots[1] = deck('タブ2', { knight: 1 })));
+  open();
+  await settle(T1, T2);
+  assert.equal(server.deck('u1').slots[0].name, 'タブ1');
+  assert.equal(server.deck('u1').slots[1].name, 'タブ2');
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 0);
+  assert.notEqual(T1.status().status, 'conflict');
+  assert.notEqual(T2.status().status, 'conflict');
+  assert.equal(T1.local.slots[1].name, 'タブ2', 'タブ1 もあとで読み直す');
+});
+
+test('PROBE B（中2）：タブ1 が変えてすぐ閉じる（keepalive）→ タブ2 の次の変更は競合にならない', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  const T2 = fakeTab(server, dev);
+  await start(T1);
+  await start(T2);
+  T1.delay = 60_000;
+  T1.edit(edit0('タブ1'));
+  T1.sync.flushOnHide();
+  T1.close();
+  await tick(10);
+  assert.ok(server.calls.includes('put@1(keepalive)'));
+  assert.equal(server.deck('u1').slots[0].name, 'タブ1');
+  T2.edit((l) => (l.slots[1] = deck('タブ2', { knight: 1 })));
   await settle(T2);
   assert.equal(T2.status().status, 'saved');
   assert.equal(server.deck('u1').slots[0].name, 'タブ1');
   assert.equal(server.deck('u1').slots[1].name, 'タブ2');
 });
 
+test('PROBE C・C2（低2・中1）：引き継ぎのとき別のタブに送信待ち → 新しいアカウントを前の revision で上書きしない', async () => {
+  const server = fakeServer();
+  server.setDeck('u2', { active: 0, slots: [{ name: '新アカウントの大事なデッキ', list: { hero: 1 } }, null, null, null], revision: 1 });
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  const T2 = fakeTab(server, dev, { pushDelayMs: 30 });
+  await start(T1);
+  T1.edit(edit0('旧'));
+  await settle(T1);
+  await start(T2);
+  T2.edit(edit0('旧アカウントの編集', { infantry: 1 }));
+  // タブ1 が引き継ぐ（u2）。タブ2 には送信待ちがある
+  T1.sync.reset();
+  T1.identity = T2.identity = { userId: 'u2', secret: 's2' };
+  await start(T1);
+  await settle(T1, T2);
+  assert.equal(server.deck('u2').slots[0].name, '新アカウントの大事なデッキ', '新しいアカウントのデッキは消えない');
+  const cb = backups(dev, DECK_CONFLICT_BACKUP_PREFIX);
+  assert.ok(cb.some((k) => JSON.parse(dev.map.get(k)).slots[0].name === '旧アカウントの編集'), 'タブ2 の編集は控えに');
+  assert.equal(T2.status().message, DECK_TAB_MESSAGE);
+  assert.equal(T2.status().status, 'conflict');
+  // そのあとタブ2 で変えても、新しいアカウントの最新の revision で送る
+  T2.edit((l) => (l.slots[3] = deck('もう一度', { heal: 1 })));
+  await settle(T2);
+  assert.equal(T2.status().status, 'saved');
+  assert.equal(server.deck('u2').slots[0].name, '新アカウントの大事なデッキ');
+  assert.ok(server.deck('u2').slots.some((d) => d?.name === 'もう一度'));
+});
+
+test('流れ：2つのタブ（H2）。読み直していない古いタブの put は競合になり、控えをとってから読み込む', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev);
+  const T2 = fakeTab(server, dev, { pushDelayMs: 40 });
+  await start(T1);
+  await start(T2);
+  await settle(T1, T2);
+  // タブ1 にはタブ2 の書き込みがまだ届いていない（同じ端末でほぼ同時に変えた）
+  dev.tabs.delete(T1);
+  T2.edit((l) => (l.slots[1] = deck('タブ2', { knight: 1 }))); // 送信待ち（40ms）のあいだに…
+  await tick(2);
+  T1.edit(edit0('タブ1'));
+  dev.tabs.add(T1);
+  await settle(T1, T2);
+  assert.equal(server.deck('u1').slots[0].name, 'タブ1', 'タブ1 の変更は消えない');
+  assert.ok(
+    backups(dev, DECK_CONFLICT_BACKUP_PREFIX).some((k) => JSON.parse(dev.map.get(k)).slots[1].name === 'タブ2'),
+    'タブ2 の内容は控えに'
+  );
+  assert.equal(T2.status().status, 'conflict');
+});
+
 test('流れ：取り込み中に変えた（H1）。送ったとおりなら端末を残して送る', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st, { local: { ...presetLocal(), slots: [{ name: '最初', cards: { infantry: 2 } }, ...presetLocal().slots.slice(1)] } });
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev, { local: { active: 0, slots: [deck('最初', { infantry: 2 }), ...presetLocal().slots.slice(1)] } });
   const open = gate(server);
   const p = A.sync.sync('start');
-  A.edit((l) => (l.slots[0] = { name: '取り込み中に変えた', cards: { infantry: 3 } }));
+  A.edit(edit0('取り込み中に変えた'));
   open();
   await p;
   assert.equal(A.local.slots[0].name, '取り込み中に変えた', '編集は戻らない');
-  assert.equal(meta(st).userId, 'u1', '取り込みが通ったら、合わせた記録は書く');
+  assert.equal(meta(A.storage).userId, 'u1', '取り込みが通ったら、合わせた記録は書く');
   await settle(A);
   assert.deepEqual(server.calls, ['import', 'put@1']);
   assert.equal(server.deck('u1').slots[0].name, '取り込み中に変えた');
-  assert.deepEqual(meta(st), { userId: 'u1', revision: 2, dirty: false });
 });
 
 test('流れ：取り込み中に変えた（H1）。サーバーに別のデッキもあれば、今の端末を控えてから読み込む', async () => {
   const server = fakeServer();
   server.setDeck('u1', { active: 0, slots: [{ name: 'ほかの端末', list: { hero: 1 } }, null, null, null], revision: 4 });
-  const st = fakeStorage();
-  const A = fakeTab(server, st, { local: { ...presetLocal(), slots: [{ name: '最初', cards: { infantry: 2 } }, ...presetLocal().slots.slice(1)] } });
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev, { local: { active: 0, slots: [deck('最初', { infantry: 2 }), ...presetLocal().slots.slice(1)] } });
   const open = gate(server);
   const p = A.sync.sync('start');
-  A.edit((l) => (l.slots[0] = { name: '取り込み中に変えた', cards: { infantry: 3 } }));
+  A.edit(edit0('取り込み中に変えた'));
   open();
   await p;
   assert.equal(A.status().status, 'conflict');
   assert.equal(A.status().message, DECK_INFLIGHT_MESSAGE);
   assert.equal(A.local.slots[0].name, 'ほかの端末');
   assert.equal(A.local.slots[1].name, '最初');
-  const cb = backups(st, DECK_CONFLICT_BACKUP_PREFIX);
-  assert.equal(JSON.parse(st.getItem(cb[0])).slots[0].name, '取り込み中に変えた', '変えた内容は控えに');
+  const cb = backups(dev, DECK_CONFLICT_BACKUP_PREFIX);
+  assert.equal(JSON.parse(dev.map.get(cb[0])).slots[0].name, '取り込み中に変えた', '変えた内容は控えに');
   await settle(A);
 });
 
-test('流れ：同期の途中でアカウントが変わったら、何も書かずにやめる（H3）。reset は記録を消し、控えは残す', async () => {
+test('流れ（中6）：put 中にまた変えたら、その変更も続けて送る', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
-  st.setItem(`${DECK_BACKUP_PREFIX}0000000000001`, JSON.stringify({ active: 0, slots: [{ name: 'x', cards: { a: 1 } }] }));
-  server.setDeck('u1', { active: 0, slots: [{ name: 'サーバー', list: { hero: 1 } }, null, null, null], revision: 9 });
-  const before = structuredClone(A.local);
-  const metaBefore = meta(st);
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
+  const open = gate(server);
+  A.edit(edit0('一回目'));
+  await tick(5);
+  A.edit(edit0('二回目'));
+  open();
+  await settle(A);
+  assert.equal(server.deck('u1').slots[0].name, '二回目');
+  assert.deepEqual(server.calls, ['import', 'put@0', 'put@1', 'put@2']);
+  assert.equal(A.status().status, 'saved');
+});
+
+test('流れ（中6）：get 中に変えたら、読んだ内容で黙って上書きしない（競合として控えてから読む）', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
+  server.setDeck('u1', { active: 0, slots: [{ name: 'ほかの端末', list: { hero: 1 } }, null, null, null], revision: 7 });
   const open = gate(server);
   const p = A.sync.sync('start');
-  A.identity = { userId: 'u2', secret: 's2' }; // 引き継ぎで別のゲストになった
+  A.edit(edit0('読んでいる間の変更'));
+  open();
+  await p;
+  assert.equal(A.local.slots[0].name, '読んでいる間の変更', '読んだ結果をそのまま入れない');
+  await settle(A);
+  assert.equal(A.status().status, 'conflict');
+  assert.equal(JSON.parse(dev.map.get(backups(dev, DECK_CONFLICT_BACKUP_PREFIX)[0])).slots[0].name, '読んでいる間の変更');
+  assert.equal(server.deck('u1').slots[0].name, 'ほかの端末');
+});
+
+test('流れ（中6）：取り込み中にアカウントが変わったら、何も書かない', async () => {
+  const server = fakeServer();
+  server.setDeck('u1', { active: 0, slots: [{ name: 'サーバー', list: { hero: 1 } }, null, null, null], revision: 3 });
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  const before = structuredClone(A.local);
+  const open = gate(server);
+  const p = A.sync.sync('start');
+  A.identity = { userId: 'u2', secret: 's2' };
   open();
   await p;
   assert.deepEqual(A.local, before);
-  assert.deepEqual(meta(st), metaBefore);
-  A.sync.reset();
-  assert.equal(st.getItem(DECK_SYNC_KEY), null);
-  assert.equal(backups(st).length, 1, '控えは残す');
-  assert.equal(A.status().status, 'idle');
+  assert.equal(meta(A.storage), null);
 });
 
-test('流れ：端末保存に切りかえたら、動いている同期の結果を捨てる（M5）', async () => {
+test('流れ（中6・中1）：送信待ちのときにほかのタブが書いたら、すぐは読み直さず、あとで読み直す', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
+  const dev = fakeDevice();
+  const T1 = fakeTab(server, dev, { pushDelayMs: 30 });
+  const T2 = fakeTab(server, dev);
+  await start(T1);
+  await start(T2);
+  await settle(T1, T2);
+  T1.edit((l) => (l.slots[2] = deck('タブ1', { wall: 1 })));
+  await tick(2);
+  assert.equal(T2.local.slots[2].name, 'タブ1', '何もしていないタブはすぐ読み直す');
+  T2.edit((l) => (l.slots[3] = deck('タブ2', { heal: 1 })));
+  await tick(2);
+  assert.equal(T1.sync.debugState().missed, true);
+  assert.equal(T1.local.slots[3].name, 'デッキ4', '送信待ちのあいだは読み直さない');
+  await settle(T1, T2);
+  assert.equal(T1.local.slots[3].name, 'タブ2', '終わったら読み直す');
+  assert.equal(server.deck('u1').slots[2].name, 'タブ1');
+  assert.equal(server.deck('u1').slots[3].name, 'タブ2');
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 0, 'タブ2 はタブ1 の内容を含んでいるので控えはいらない');
+});
+
+test('流れ（中6・M5）：取り消したら、動いていた同期の結果を捨てる（gen）', async () => {
+  const server = fakeServer();
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
   server.setDeck('u1', { active: 1, slots: [null, { name: 'サーバー', list: { hero: 1 } }, null, null], revision: 3 });
   const open = gate(server);
   const p = A.sync.sync('start');
-  A.mode = 'local';
-  A.sync.cancel();
+  A.sync.reset(); // サーバー保存のまま・同じアカウントのまま、取り消しだけ
   open();
   await p;
+  assert.equal(meta(A.storage), null, '消した記録を書き戻さない');
   assert.equal(A.local.slots[1].name, 'デッキ2');
-  assert.equal(meta(st).revision, 0);
   assert.equal(A.status().status, 'idle');
   // 端末保存で変えても送らない
-  A.edit((l) => (l.slots[0].name = 'ローカル'));
+  A.mode = 'local';
+  A.edit(edit0('ローカル'));
   await settle(A);
-  assert.deepEqual(server.calls, ['import', 'get']);
+  assert.deepEqual(server.calls, ['import', 'put@0', 'get']);
 });
 
-test('流れ：控え（M1）は置き換える直前だけ・同じなら重ねない・競合の控えは押し出されない', async () => {
+test('流れ（M1・中6）：控えは置き換える直前だけ・同じなら重ねない・競合の控えは押し出されない', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st, { local: { ...presetLocal(), slots: [{ name: '端末', cards: { infantry: 2 } }, ...presetLocal().slots.slice(1)] } });
-  await A.sync.sync('start'); // 取り込み：送ったとおりなので置き換えない
-  assert.equal(backups(st).length, 0);
-  // 競合の控えを1つ
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev, { local: { active: 0, slots: [deck('端末', { infantry: 2 }), ...presetLocal().slots.slice(1)] } });
+  await start(A);
+  assert.equal(backups(dev).length, 0);
   server.setDeck('u1', { ...server.deck('u1'), slots: [{ name: '他', list: { hero: 1 } }, null, null, null], revision: 5 });
-  A.edit((l) => (l.slots[1] = { name: '自分', cards: { knight: 1 } }));
+  A.edit((l) => (l.slots[1] = deck('自分', { knight: 1 })));
   await settle(A);
-  assert.equal(backups(st, DECK_CONFLICT_BACKUP_PREFIX).length, 1);
-  // ほかの端末の更新を何度も読み込む（ふつうの控え）
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 1);
   for (let i = 0; i < 5; i += 1) {
     server.setDeck('u1', { active: 0, slots: [{ name: `他${i}`, list: { hero: 1 } }, null, null, null], revision: 10 + i });
-    await A.sync.sync('start');
+    await start(A);
   }
-  assert.equal(backups(st).length, 3, 'ふつうの控えは最新3つ');
-  assert.equal(backups(st, DECK_CONFLICT_BACKUP_PREFIX).length, 1, '競合の控えは残る');
-  // 同じ内容をもう一度読む：置き換えないので控えも増えない
-  const keys = backups(st);
-  await A.sync.sync('start');
-  assert.deepEqual(backups(st), keys);
+  assert.equal(backups(dev).length, 3, 'ふつうの控えは最新3つ');
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 1, '競合の控えは残る');
+  const keys = backups(dev);
+  await start(A);
+  assert.deepEqual(backups(dev), keys, '同じ内容を読む：置き換えないので控えも増えない');
+  // 直前の控えと同じ中身なら重ねない
+  const last = parseDeckBackup(keys[2], dev.map.get(keys[2]));
+  A.local = structuredClone(last.decks);
+  server.setDeck('u1', { active: 0, slots: [{ name: '他X', list: { hero: 1 } }, null, null, null], revision: 30 });
+  await start(A);
+  assert.deepEqual(backups(dev), keys);
 });
 
-test('流れ：サーバーが断る・決まりに合わない枠は送らない（端末はそのまま、未送信も残す）', async () => {
+test('流れ（中3）：知らないカードの枠は前の内容のまま、ほかの枠は送る', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
-  A.edit((l) => (l.slots[0] = { name: 'へん', cards: { notACard: 1 } }));
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
+  A.edit(edit0('前の内容', { hero: 1 }));
   await settle(A);
-  assert.deepEqual(server.calls, ['import'], '送る前に止める');
-  assert.equal(A.status().message, '保存できませんでした：へん：知らないカードが入っています');
-  assert.equal(A.local.slots[0].name, 'へん');
-  assert.equal(meta(st).dirty, true);
+  A.edit((l) => {
+    l.slots[0] = deck('へん', { notACard: 1 });
+    l.slots[1] = deck('新しい', { knight: 2 });
+  });
+  await settle(A);
+  assert.deepEqual(server.deck('u1').slots[0], { name: '前の内容', list: { hero: 1 } });
+  assert.deepEqual(server.deck('u1').slots[1], { name: '新しい', list: { knight: 2 } });
+  assert.equal(A.status().status, 'error');
+  assert.match(A.status().message, /へん：知らないカードが入っています/);
+  assert.equal(A.local.slots[0].name, 'へん', '端末はそのまま（名前も写さない）');
+});
+
+test('流れ（中5）：使用中の見本の枠は送る。印のある別の枠に切りかえても、サーバーの使用中はずれない', async () => {
+  const server = fakeServer();
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
+  A.edit((l) => (l.active = 2));
+  await settle(A);
+  assert.equal(server.deck('u1').active, 2);
+  assert.deepEqual(server.deck('u1').slots[2], { name: 'デッキ3', list: PRESETS[2] });
 });
 
 test('流れ：つながらない → 端末で続け、次に変えたときに送る。読めないときの文は「読めませんでした」（L4）', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
   server.online = false;
-  await A.sync.sync('start');
+  await start(A);
   assert.equal(A.status().message, 'クラウドのデッキを読めませんでした：サーバーにつながりません（この端末のデッキで続けます）');
-  A.edit((l) => (l.slots[0].name = 'オフライン中'));
+  A.edit(edit0('オフライン中'));
   await settle(A);
   assert.equal(A.status().message, '保存できませんでした：サーバーにつながりません（この端末には残っています）');
-  assert.equal(meta(st).dirty, true);
   server.online = true;
-  A.edit((l) => (l.slots[0].name = 'つながった'));
+  A.edit(edit0('つながった'));
   await settle(A);
   assert.equal(A.status().status, 'saved');
   assert.equal(server.deck('u1').slots[0].name, 'つながった');
 });
 
-test('流れ：返事が届かなかった保存（L2）。自分の保存とみなし、競合と言わずに送り直す', async () => {
+test('流れ：返事が届かなかった保存（L2・中2）。自分の保存とみなし、競合と言わずに送り直す。次の起動でも', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev);
+  await start(A);
   server.dropNextReply = true;
-  A.edit((l) => (l.slots[0].name = '一回目'));
+  A.edit(edit0('一回目'));
   await settle(A);
   assert.equal(server.deck('u1').slots[0].name, '一回目', 'サーバーには入っている');
   assert.equal(A.status().status, 'error');
-  A.edit((l) => (l.slots[0].name = '二回目'));
+  assert.ok(meta(A.storage).unconfirmed, '届かなかった送信を記録に');
+  A.edit(edit0('二回目'));
   await settle(A);
   assert.equal(A.status().status, 'saved', '競合と言わない');
   assert.equal(server.deck('u1').slots[0].name, '二回目');
-  assert.equal(backups(st, DECK_CONFLICT_BACKUP_PREFIX).length, 0);
+  assert.equal(backups(dev, DECK_CONFLICT_BACKUP_PREFIX).length, 0);
+  assert.equal(meta(A.storage).unconfirmed, null);
 
-  // 次の起動（メモリなし）：サーバーの内容が端末と同じなら、競合にしない
   server.dropNextReply = true;
-  A.edit((l) => (l.slots[0].name = '三回目'));
+  A.edit(edit0('三回目'));
   await settle(A);
-  const A2 = fakeTab(server, st, { local: structuredClone(A.local) });
-  await A2.sync.sync('start');
+  A.close();
+  const A2 = fakeTab(server, dev);
+  await start(A2);
   assert.equal(A2.status().status, 'saved');
-  assert.deepEqual(meta(st), { userId: 'u1', revision: server.deck('u1').revision, dirty: false });
+  assert.equal(meta(A2.storage).revision, server.deck('u1').revision);
 });
 
-test('流れ：ページを閉じるとき、待っている送信を keepalive で送る（L3）', async () => {
+test('流れ：ページを閉じるとき keepalive で送る。送れないときは待ちを残す。bfcache から戻ったら確かめ直す（低1）', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
-  let keepalive = null;
-  const put = server.api.put;
-  server.api.put = (id, body, k) => {
-    keepalive = k;
-    return put(id, body);
-  };
-  A.sync.debugState();
-  A.edit((l) => (l.slots[0].name = '閉じる前'));
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
+  A.delay = 60_000;
+  A.identity = null;
+  A.edit(edit0('閉じる前'));
+  A.sync.flushOnHide();
+  assert.equal(A.sync.debugState().pending, true, '送れないときは待ちを取り消さない');
+  A.identity = { userId: 'u1', secret: 's1' };
   A.sync.flushOnHide();
   assert.equal(A.sync.debugState().pending, false);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(keepalive, true);
+  await tick(5);
+  assert.ok(server.calls.includes('put@1(keepalive)'));
   assert.equal(server.deck('u1').slots[0].name, '閉じる前');
+  A.sync.resumeAfterShow();
+  assert.equal(A.sync.debugState().pending, true, 'pageshow で予約し直す');
+  A.sync.cancel();
+});
+
+test('流れ：navigator.locks が失敗しても、同期は動く（低3）', async () => {
+  const server = fakeServer();
+  const A = fakeTab(server, fakeDevice(), { lock: () => Promise.reject(new Error('SecurityError')) });
+  await start(A);
+  assert.deepEqual(server.calls, ['import', 'put@0']);
+  let held = 0;
+  const B = fakeTab(server, fakeDevice(), {
+    lock: async (fn) => {
+      held += 1;
+      return fn();
+    },
+  });
+  await start(B);
+  assert.equal(held, 1);
 });
 
 test('流れ：サーバーの方が新しく、使用中の枠が変わったら一言（L7）', async () => {
   const server = fakeServer();
-  const st = fakeStorage();
-  const A = fakeTab(server, st);
-  await A.sync.sync('start');
+  const A = fakeTab(server, fakeDevice());
+  await start(A);
   server.setDeck('u1', { active: 2, slots: [null, null, { name: '城', list: { wall: 3 } }, null], revision: 2 });
-  await A.sync.sync('start');
+  await start(A);
   assert.equal(A.local.active, 2);
   assert.equal(A.status().message, 'クラウドに保存済み 使用中のデッキは「城」になりました');
+});
+
+test('控えから戻す：一覧は新しい順、戻す前の今の内容も控えにとる', async () => {
+  const server = fakeServer();
+  const dev = fakeDevice();
+  const A = fakeTab(server, dev, { local: { active: 0, slots: [deck('端末', { infantry: 2 }), ...presetLocal().slots.slice(1)] } });
+  await start(A);
+  server.setDeck('u1', { active: 0, slots: [{ name: 'サーバー', list: { hero: 1 } }, null, null, null], revision: 9 });
+  await start(A);
+  const list = A.sync.listBackups();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].decks.slots[0].name, '端末');
+  const decks = A.sync.takeBackup(list[0].key);
+  assert.equal(decks.slots[0].name, '端末');
+  assert.equal(A.sync.listBackups().length, 2, '戻す前の今の内容も控えに');
+  assert.equal(A.sync.listBackups()[0].decks.slots[0].name, 'サーバー');
+  assert.equal(A.sync.takeBackup('nope'), null);
+  // 戻すのはふつうの編集：同期される
+  A.edit((l) => Object.assign(l, structuredClone(decks)));
+  await settle(A);
+  assert.equal(server.deck('u1').slots[0].name, '端末');
 });
