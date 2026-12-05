@@ -174,6 +174,8 @@ async fn handle_ws(
         let mut room = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         room.seat_connected(&seat_id);
         room.seen((state.clock)());
+        // 決着していて、まだ反映していない（印を保存できなかった）ランク・経験値があれば、ここで反映する
+        crate::live::settle_pending(&state, &mut room);
         let _ = room.persist(&state);
         SequencedMsg {
             seq: room.seq,

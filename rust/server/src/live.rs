@@ -41,6 +41,9 @@ pub const MAX_OPS_PER_GAME: usize = 10_000;
 /// （getState・WebSocket のつなぎ直しのたびに書かないように）
 pub const SOFT_SAVE_MS: i64 = 60_000;
 
+/// 作り直した部屋の seq を、保存した値からこれだけ進める
+pub const RESTORE_SEQ_GAP: u64 = 10_000;
+
 /// 足すデッキ（ランクマッチのクラウドのデッキ）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +251,11 @@ impl Room {
         self.ops.clear();
         self.saved_ops = 0;
         self.saved_digest.clear();
+        self.saved_meta.clear();
+        // 前の試合で保存をやめていても（操作が多すぎた・記録が切れた）、新しい試合の記録が無事なら保存し直す
+        if self.game.action_log_intact() {
+            self.persist_off = false;
+        }
     }
 
     /// 保存をやめる（記録を消してログに出す）。試合はメモリのまま続く
@@ -479,7 +487,9 @@ fn rebuild(
         users: m.users,
         applied: m.applied,
     });
-    room.seq = meta.seq;
+    // seq は大きく進めておく（seq だけが変わる知らせは60秒に1回しか書かないので、保存した値は少し古いことがある。
+    // 戻ると、画面が「もう受け取った」と思って知らせを捨てる。リングは空なので、画面は盤面から同期し直すだけ）
+    room.seq = meta.seq + RESTORE_SEQ_GAP;
     room.progress_recorded = meta.progress_recorded;
     room.match_stats = meta.match_stats.into_iter().collect();
     room.rematch_votes = meta.rematch_votes;
@@ -497,6 +507,17 @@ fn rebuild(
     room.saved_seen = room.last_seen_at;
     room.saved_at = now;
     Ok(room)
+}
+
+/// 決着していて、まだ反映していない（印を保存できなかった）ランク・経験値を反映して、保存する。
+/// 作り直したとき・WebSocket がつながったときに呼ぶ（次の操作を待たずに済むように）。反映済みなら何もしない
+pub(crate) fn settle_pending(state: &AppState, room: &mut Room) {
+    if room.game.phase() != "gameOver" {
+        return;
+    }
+    crate::settle_ranked(state, room);
+    crate::progress::record_match(state, room);
+    let _ = room.persist(state);
 }
 
 /// 作り直した部屋（部屋のキー, 部屋, 席の鍵, 保存していた最後の操作の時刻）
@@ -540,23 +561,27 @@ pub(crate) fn restore_rooms(state: &AppState) -> (usize, usize) {
             }
             Ok(())
         })();
-        if let Err(e) = read {
+        if let Err(e) = &read {
             eprintln!("live rooms: 保存した部屋を読めませんでした: {e}");
         }
         for (key, why) in &dropped {
             eprintln!("live rooms: {} を捨てました: {why}", key_for_log(key));
         }
-        // 捨てた部屋の情報と、どの部屋の今の試合でもない操作の記録を消す
+        // 捨てた部屋の情報と、どの部屋の今の試合でもない操作の記録を消す。
+        // 読み込みが途中で失敗したときは、読めなかった部屋の操作まで消さないように、操作の掃除はしない
+        let read_all = read.is_ok();
         let keep: HashSet<String> = restored.iter().map(|r| r.1.game_id.clone()).collect();
         let clean = (|| -> Result<(), String> {
             let txn = db.begin_write().map_err(dberr)?;
             for (key, _) in &dropped {
                 delete_meta_in(&txn, key, None)?;
             }
-            txn.open_table(LIVE_OPS_TABLE)
-                .map_err(dberr)?
-                .retain(|(gid, _), _| keep.contains(gid))
-                .map_err(dberr)?;
+            if read_all {
+                txn.open_table(LIVE_OPS_TABLE)
+                    .map_err(dberr)?
+                    .retain(|(gid, _), _| keep.contains(gid))
+                    .map_err(dberr)?;
+            }
             txn.commit().map_err(dberr)
         })();
         if let Err(e) = clean {
@@ -596,17 +621,27 @@ pub(crate) fn restore_rooms(state: &AppState) -> (usize, usize) {
             );
         }
     }
-    let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
-    let mut toks = state.tokens.write().unwrap_or_else(|e| e.into_inner());
-    let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
-    for (uid, (_, m)) in matched {
-        mm.results.insert(uid, m);
-    }
-    for (key, room, tokens, _) in restored {
-        for (t, seat) in tokens {
-            toks.insert(t, (key.clone(), seat));
+    let mut arcs = Vec::new();
+    {
+        let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
+        let mut toks = state.tokens.write().unwrap_or_else(|e| e.into_inner());
+        let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
+        for (uid, (_, m)) in matched {
+            mm.results.insert(uid, m);
         }
-        rooms.insert(key, Arc::new(Mutex::new(room)));
+        for (key, room, tokens, _) in restored {
+            for (t, seat) in tokens {
+                toks.insert(t, (key.clone(), seat));
+            }
+            let arc = Arc::new(Mutex::new(room));
+            arcs.push(arc.clone());
+            rooms.insert(key, arc);
+        }
+    }
+    // 決着していて、まだ反映していない試合（反映の印を保存できなかった）は、ここで反映する（席の鍵を入れたあとで。保存に要る）
+    for arc in arcs {
+        let mut room = arc.lock().unwrap_or_else(|e| e.into_inner());
+        settle_pending(state, &mut room);
     }
     if n > 0 || !dropped.is_empty() {
         println!(
@@ -700,7 +735,11 @@ mod tests {
         let restored = st2.rooms.read().unwrap()["unit-cpu"].clone();
         let mut again = restored.lock().unwrap();
         assert_eq!(again.ai_rng.state(), start_rng);
-        assert_eq!(again.seq, room.seq);
+        assert_eq!(
+            again.seq,
+            room.seq + RESTORE_SEQ_GAP,
+            "seq は大きく進めて作り直す"
+        );
         assert_eq!(board_digest(&again.game), board_digest(&room.game));
         for _ in 0..300 {
             if room.game.phase() == "gameOver" {

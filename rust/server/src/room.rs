@@ -1130,7 +1130,9 @@ pub(crate) async fn api_action(
 
     room.run_cpus();
 
-    if result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+    // getState は何も変えないので、操作に数えない（放置している人が getState を送り続けても、ランクマッチの「勝ちの申し出」の時計を戻さない。
+    // 保存も、何も変わっていなければ書かない）。部屋の後片付けは last_seen_at（seen）で見るので、見ているだけの部屋は消えない
+    if req.method != "getState" && result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         room.touch((state.clock)());
     }
     settle_ranked(&state, &mut room);
