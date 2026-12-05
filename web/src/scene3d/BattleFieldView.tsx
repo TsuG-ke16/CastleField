@@ -9,6 +9,9 @@ export interface BattleFieldSceneProps {
   viewerSide?: 'p1' | 'p2';
   myCastleFilter?: string;
   mySoldierFilter?: string;
+  /** 相手の席の装備から決めた filter（来ないときは既定の見た目） */
+  oppCastleFilter?: string;
+  oppSoldierFilter?: string;
   highlightRoadIds: string[];
   highlightSoldierIds: string[];
   highlightMonsterIds: string[];

@@ -57,8 +57,10 @@
 - `POST /api/collection`：`owned`（持っている品）・`equipped`（枠 → 品。持っていない・なくなった品は外して返す）
 - `POST /api/collection/equip`（`slot`・`itemId`。`itemId` が null なら外す）：枠は shop.json の `slots`。キャラ・魔法のスキンは対象ごとに1つ（`charSkin:<対象>`・`spellSkin:<対象>`）。品の `slot`・`target` が枠と同じで、`world` がショップの世界か `all` で、持っている品だけ（Node 版と同じ文：「そこには装備できません」「持っていないアイテムです」）
 - `iconFrame` の枠は、アカウントのアイコンフレーム（フレンド・ランキング・プロフィールに出るもの）と同じにする
-- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。v2 の画面がこれを読んで相手の城・兵士の見た目を変えるのは UI 担当（今の画面は装備を端末に持っている）
-- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`
+- **対戦中に相手の装備を見せる**（仕様の cosmeticsOf）：試合が始まったとき（合言葉の部屋で2人目が入ったとき・「開始」・「もう1回」・ランクマッチの部屋を作ったとき）、部屋の全員に `{ type: "seatCosmetics", seats: { p1: { castle: "castle_crimson", … }, p2: {} } }` を流す。入るのは本人確認つき（userId と鍵）の席の装備だけで、アイコン・アイコンフレーム・称号はプロフィールで見せるので入れない。ゲスト・合言葉だけの席は空。最新のものは `Room.cosmetics` に持ち、**WebSocket をつなぐたび（`lastSeq` に関係なく。つなぎ直し・Lagged の送り直しのあとも）、盤面（state）のあとに送る**（あとからつないだ席・ランクマッチの席・リングから溢れたあとでも届く。リングには入れず、`seq` は今の値）。「もう1回」で新しいものに置き換わる
+- **画面で反映する**：`web/src/engine/seatCosmetics.ts` がイベントから相手の席の装備を取り出し、相手の城・兵士の見た目（shop.json の `filters`）にする（`BattleScreen`）。来ない（CPU 対戦・同じ端末・ゲスト）か、端末の shop.json に無い品なら既定の見た目
+- 装備の持ち主：サーバー保存のときは**サーバーが正**。起動時・引き継ぎ直後は `/api/collection` の `equipped` を端末の装備に入れ、画面で装備を変えたら `/api/collection/equip` にも送る。端末からまとめて送るのは「サーバーに保存する」に切りかえた直後（移行）だけ
+- テスト：`wallet_tests.rs` の `collection_equip_follows_slots_targets_and_ownership`、`integration_tests.rs` の `seat_cosmetics_reach_late_and_reconnecting_sockets`・`seat_cosmetics_reach_both_ranked_seats`（と `join_play_reconnect_finish_and_reward` の「もう1回」のあと）
 
 ## ホーム用のまとめ（`rust/server/src/home.rs`。docs/accounts.md の `GET /api/home`）
 
@@ -92,8 +94,12 @@
 - レベル：次まで 60, 80, 100, …（`base + growth × (レベル − 1)`）。最大100。称号は `titles`
 - レベル報酬：レベル2以上で1レベルにつき1回。コイン（`levelReward.coins`、`milestones` のレベルはその値）はサーバーのお財布に入る。同じレベルは「もう受け取っています」、届いていないレベルは「まだ受け取れません」
 - 経験値・受け取った報酬はお財布の記録（`EconomyProfile.xp`・`level_rewards`）に保存
-- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない。v2 の画面は、レベルを端末の独自の式（勝利×60＋試合×25＋…）で出していて、この API を使っていない（UI 担当。どちらに合わせるかは要確認）
-- テスト：`progress.rs` の単体テスト（レベルの式・`progression.json` を読む）、`tests/online_tests.rs` の `server_decided_matches_give_xp_and_level_rewards`（人どうし・すぐ終わった試合・レベル2と報酬・二重受け取り・CPU 相手・同じアカウント2席）
+- **まだ**：対戦のコイン（`progression.json` の `matchCoins`）は入れていない（v2 は `/api/economy/matchReward` でお財布に入れている）
+- **v2 の画面のレベル**（`web/src/engine/progression.ts`・`web/src/stores/useAppStore.ts` の `resolveProgression`。独自の式はやめた）：
+  - **お財布がサーバー保存の人**：レベル・経験値・称号はサーバーの `/api/progress` の値（起動時の `refreshWallet` の後・サーバー保存に切りかえた直後・試合の後に読み直す。読み直しは同時に1本で、古い返事は捨てる）。最後に受け取った値は userId つきで端末に保存し（`serverProgress`）、ちらつかないようにそれを出す。一度も受け取っていない間は「Lv.–」で、端末の値には落とさない。受け取れるレベル報酬があれば、プロフィール（トップバーのレベル表示を押した先）に「レベル報酬を受け取る」を出して `/api/progress/claim`（level 省略で全部）、返事の `coins` を反映。トップバーのレベル表示に受け取れる数のバッジ。オンライン対戦（合言葉・ランクマッチ）の結果画面は、`progressResult` の `xpGained`・`leveledUp` を出す。CPU対戦・同じ端末の試合はサーバーに経験値が入らないので、結果画面に「経験値はオンライン対戦で入ります」と出す
+  - **端末保存の人**：同じ式（`progression.json`）で、端末の戦績から計算する。端末の戦績には、CPU対戦・同じ端末だけでなく、合言葉対戦・ランクマッチの試合も入り、すべて同じ倍率で数える。1試合 `round((match.base + 勝ちなら match.win) × match.cpuMultiplier)`（試合ごとに四捨五入）。つまり 経験値 ＝ 負け試合数 × round(base×m) ＋ 勝ち試合数 × round((base+win)×m)。`minTurns` は端末の戦績に無いので見ない。レベル報酬は端末保存では出さない。結果画面の今回の経験値は、戦績に記録した時点の値を出す。メニューのお財布の切りかえの説明に「サーバー保存に切りかえるとレベルはサーバーの値になる」と書いてある
+  - `progression.json` が無い・おかしいとき：画面は既定の式（サーバーの `ProgressConfig::default` と同じ）に戻る（おかしい項目のまとまりだけ。サーバーは起動を止める）
+- テスト：`progress.rs` の単体テスト（レベルの式・`progression.json` を読む・`web/tests/fixtures/progression_golden.json` の表を JS と共有）、`tests/online_tests.rs` の `server_decided_matches_give_xp_and_level_rewards`（人どうし・すぐ終わった試合・レベル2と報酬・二重受け取り・CPU 相手・同じアカウント2席）
 
 ## アカウントの書き出し・削除（`rust/server/src/account.rs`。docs/accounts.md「データの書き出し」「削除」）
 
@@ -127,7 +133,7 @@
 ## まだやっていないこと
 
 - ~~別の端末へ引き継ぐ方法~~ → 作った（下の「別の端末への引き継ぎ」）
-- ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。景品は旧 Node 版の `pool` と同じく、ガチャ限定（`gacha: true`）の品か、`includePriced` なら値段のある品も、そのうち `world` がバナーの世界か `"all"` の品だけ（`gacha::gacha_pool`。起動時に作る。`world` を書かなければ絞らない）。今の data では景品は今までどおり全品（テスト `gacha_pool_with_real_data_is_every_shop_item`）。**端末のガチャ（`web/src/engine/gachaRules.ts`）はまだ `includePriced`・`world` を見ていない（UI 担当。今の data では結果は同じ）**。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
+- ~~サーバーのガチャを `data/gacha.json` のとおりにする~~ → 作った（`rust/server/src/gacha.rs`）：価格は `costSingle` / `costTen`、1回ごとにレアリティを `rates` の重みで選んでからそのレアリティの景品を選ぶ（景品のないレアリティは除いて重みを取り直す）、`pity.epicAt` 回目で epic 以上を保証、10連の10回目は `tenGuaranteeRarity` 以上を保証、重複は `duplicatePoints[レアリティ]` のポイント。景品は `rankReward` 以外のショップの全品。`gacha.json` が読めない・値がおかしい（価格が1未満、レアリティ名が違う、確率の合計が0など）ときは起動を止める。10連の保証は、1〜9回目に保証のレアリティ以上が出ていなかったときだけ。景品が空なら、コインを減らさずに断る。景品は旧 Node 版の `pool` と同じく、ガチャ限定（`gacha: true`）の品か、`includePriced` なら値段のある品も、そのうち `world` がバナーの世界か `"all"` の品だけ（`gacha::gacha_pool`。起動時に作る。`world` を書かなければ絞らない）。今の data では景品は今までどおり全品（テスト `gacha_pool_with_real_data_is_every_shop_item`）。端末のガチャ（`web/src/engine/gachaRules.ts` の `gachaPool`）も `includePriced`・`world` を見るように直した（バナーは `banners.standard`。サーバーと同じで、バナーに `world` がなければ絞らず、`includePriced` がなければ false。景品の一覧の画面も同じ決まり。テスト：`web/tests/gacha_rules.test.mjs`）。テスト：`gacha.rs` 内と `tests/wallet_tests.rs`
 - ~~端末のガチャ（`web/src/stores/useAppStore.ts`）はまだ簡易版~~ → 直した：`web/src/engine/gachaRules.ts` が `data/gacha.json` を読み、サーバーの `gacha.rs`（`roll_many` / `pick_item`）と同じ手順で引く（値段・レアリティの重み・天井・10連の保証・重複のポイントはレアリティごと）。前は、レアリティを見ずに景品から等確率で選び、重複は一律25ポイントだった。`gacha.json` の項目がおかしいときは、その項目だけサーバーと同じ既定値。景品が空なら引かない（コインも減らさない）。テスト：`web/tests/gacha_rules.test.mjs`（CI の web.yml にも足した）
 - ~~ガチャ画面の提供割合が `gacha.json` と違っていた~~（「レジェンド3%・エピック12%・レア35%・コモン50%」と出ていたが、実際の設定は 0.5・3.5・11・25・60） → `gacha.json` から出すようにした。値段・天井の回数・10連の保証の札も `gacha.json` から
 - ~~ショップの値段を画面と完全に同じにすること~~ → 直した：画面とサーバーが同じ決まりで値段を決める（`web/src/engine/gachaRules.ts` の `shopPrice` と `rust/server/src/lib.rs` の `api_economy_buy`）

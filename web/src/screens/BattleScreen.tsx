@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { computePlayerProgression, useAppStore } from '../stores/useAppStore';
+import { resolveProgression, useAppStore } from '../stores/useAppStore';
 import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
@@ -13,6 +13,8 @@ import { coinTossFirst } from '../engine/coinToss';
 import { WasmEngineAdapter } from '../engine/wasmAdapter';
 import { rankedApi, type RankedChange } from '../engine/rankedClient';
 import { getSkinFilter } from '../engine/skinUtils';
+import { DEFAULT_PROGRESSION, resolveResultXp, viewFromXp } from '../engine/progression';
+import { cosmeticsToBoardFilters, opponentCosmetics, type SeatCosmeticsMap } from '../engine/seatCosmetics';
 import type { CardDef, GameEvent, GameState, HandCard, PlayTarget, StampDef } from '../engine/types';
 import { soundManager } from '../audio/soundManager';
 import { BattleFxOverlay, type BattleFxHandle } from '../pixi/BattleFxOverlay';
@@ -26,6 +28,9 @@ import { FramedAvatar } from '../components/ui/FramedAvatar';
 import { IDLE_CLAIM_MS, summarizeEvent, type MatchSummary } from './battle/battleHelpers';
 import { BattleMenuModal, HandoffCurtainModal, UpgradeShopModal, WaitingOpponentModal } from './battle/BattleModals';
 import styles from './BattleScreen.module.css';
+
+/** 決着してから、サーバーの経験値の知らせ（progressResult）を待つ時間 */
+const PROGRESS_WAIT_MS = 4000;
 
 export function BattleScreen() {
   const {
@@ -54,6 +59,10 @@ export function BattleScreen() {
     bgmMuted,
     toggleBgmMute,
     stats,
+    walletMode,
+    serverProgress,
+    lastLocalMatchXp,
+    refreshProgress,
     mulliganEnabled,
     reducedMotion,
     tutorialSeen,
@@ -66,6 +75,11 @@ export function BattleScreen() {
     setRankedLobbyRequested,
   } = useAppStore();
   const [rankedChange, setRankedChange] = useState<RankedChange | null>(null);
+  /** オンライン対戦の決着でサーバーが知らせた、自分の経験値（progressResult）。届くまでは null */
+  const [progressWaitOver, setProgressWaitOver] = useState(false);
+  const [progressChange, setProgressChange] = useState<{ xpGained: number; levelBefore: number; levelAfter: number } | null>(null);
+  /** 試合を始めたときのサーバーの経験値（4秒待っても progressResult が来ないとき、差から今回の経験値を出す） */
+  const startServerXpRef = useRef<number | null>(null);
   const [idleSince, setIdleSince] = useState(() => Date.now());
   const [idleNow, setIdleNow] = useState(() => Date.now());
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
@@ -88,6 +102,8 @@ export function BattleScreen() {
   /** 合言葉の部屋の「もう1回」：自分が押して待っているか・押した席 */
   const [rematchPending, setRematchPending] = useState(false);
   const [rematchVotes, setRematchVotes] = useState<string[]>([]);
+  // 試合が始まるたびにサーバーから来る、席ごとの装備（最後に来たものを使う。来ないときは null）
+  const [seatCosmetics, setSeatCosmetics] = useState<SeatCosmeticsMap | null>(null);
   /** 「もう1回」が断られた理由・相手が部屋を出たか */
   const [rematchError, setRematchError] = useState<string | null>(null);
   const [opponentLeft, setOpponentLeft] = useState(false);
@@ -159,16 +175,20 @@ export function BattleScreen() {
   useEffect(() => {
     if (!data) return;
     let cancelled = false;
+    setSeatCosmetics(null);
     let unsub: (() => void) | undefined;
     let unsubState: (() => void) | undefined;
     let created: GameEngineAdapter | null = null;
     statsAccRef.current = { damageDealt: 0, cardsPlayed: 0, monstersDefeated: 0 };
     recordedMatchRef.current = false;
+    startServerXpRef.current = useAppStore.getState().walletMode === 'server' ? (useAppStore.getState().serverProgress?.xp ?? null) : null;
     setOnlineError(null);
     setOnlineStatus(null);
     setConfirmedSide('p1');
     setBattleLog([]);
     setRankedChange(null);
+    setProgressChange(null);
+    setProgressWaitOver(false);
     setClaimMsg(null);
 
     const initEngine = async () => {
@@ -211,6 +231,7 @@ export function BattleScreen() {
             serverUrl: onlineServerUrl,
             onStatus: (st) => !cancelled && setOnlineStatus(st),
             onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
+            onSeatCosmetics: (seats) => !cancelled && setSeatCosmetics(seats),
           });
           adapter = online;
           online.setRejectHandler((reason) => !cancelled && showToast(reason));
@@ -235,6 +256,7 @@ export function BattleScreen() {
               onStatus: (st: OnlineConnStatus) => !cancelled && setOnlineStatus(st),
               onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
               onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
+              onSeatCosmetics: (seats: SeatCosmeticsMap) => !cancelled && setSeatCosmetics(seats),
             };
             const online = resume
               ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
@@ -377,6 +399,13 @@ export function BattleScreen() {
             setOpponentLeft(true);
             setRematchPending(false);
           }
+        } else if (ev.type === 'progressResult') {
+          const changes = (ev.changes || {}) as Record<string, { xpGained?: number; levelBefore?: number; levelAfter?: number }>;
+          const mine = changes[viewerSideRef.current];
+          if (mine) {
+            setProgressChange({ xpGained: Number(mine.xpGained) || 0, levelBefore: Number(mine.levelBefore) || 1, levelAfter: Number(mine.levelAfter) || 1 });
+            void useAppStore.getState().refreshProgress();
+          }
         } else if (ev.type === 'rankedResult') {
           const changes = (ev.changes || {}) as Record<string, RankedChange>;
           const mine = changes[viewerSideRef.current];
@@ -468,6 +497,25 @@ export function BattleScreen() {
     reportMatchReward,
     recordMatchResult,
   ]);
+
+  // 経験値の知らせ（progressResult）は試合ごと。決着していない間は消す。
+  // 決着して PROGRESS_WAIT_MS たっても来ないときは、サーバーのレベルを読み直して、試合の前との差を出す
+  const isGameOver = gameState?.phase === 'gameOver';
+  useEffect(() => {
+    if (!isGameOver) {
+      setProgressChange(null);
+      setProgressWaitOver(false);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      void refreshProgress().then(() => !cancelled && setProgressWaitOver(true));
+    }, PROGRESS_WAIT_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [isGameOver, refreshProgress]);
 
   // 合言葉の部屋の「もう1回」：新しい試合の盤面が届いたら、同じ席につなぎ直して画面を作り直す
   useEffect(() => {
@@ -621,18 +669,26 @@ export function BattleScreen() {
     );
   }, [pMe?.castleHp, pMe?.castleMaxHp, gameState?.monsters?.length, gameState?.time]);
 
+  // 自分の見た目も、席の色（p1 青・p2 橙）の filter にそろえる（CPU 対戦・同じ端末では自分は p1 のまま）
+  const mySkinSide: 'blue' | 'orange' = activeSide === 'p2' ? 'orange' : 'blue';
   const myCastleFilter = useMemo(
-    () => getSkinFilter(data, selectedCastleSkin, 'blue'),
-    [data, selectedCastleSkin]
+    () => getSkinFilter(data, selectedCastleSkin, mySkinSide),
+    [data, selectedCastleSkin, mySkinSide]
   );
   const mySoldierFilter = useMemo(
-    () => getSkinFilter(data, selectedSoldierSkin, 'blue'),
-    [data, selectedSoldierSkin]
+    () => getSkinFilter(data, selectedSoldierSkin, mySkinSide),
+    [data, selectedSoldierSkin, mySkinSide]
   );
   const myBackFilter = useMemo(
-    () => getSkinFilter(data, selectedBackSkin, 'blue'),
-    [data, selectedBackSkin]
+    () => getSkinFilter(data, selectedBackSkin, mySkinSide),
+    [data, selectedBackSkin, mySkinSide]
   );
+
+  // 相手側（城・兵士）は、サーバーから来た相手の席の装備で描く。来ない・端末に無い品は既定の見た目
+  const oppBoardFilters = useMemo(() => {
+    const oppSeat: 'p1' | 'p2' = activeSide === 'p2' ? 'p1' : 'p2';
+    return cosmeticsToBoardFilters(data, opponentCosmetics(seatCosmetics, activeSide), oppSeat);
+  }, [data, seatCosmetics, activeSide]);
 
   const highlightRoadIds = useMemo(
     () => targets.map((t) => t.roadId).filter((x): x is string => Boolean(x)),
@@ -1024,6 +1080,21 @@ export function BattleScreen() {
       ? Object.keys(data.upgrades).filter((uid) => adapterRef.current?.canBuyUpgrade(uid).ok).length
       : 0;
 
+
+  // 結果画面のレベル・経験値：判断は engine/progression.ts の resolveResultXp（テストあり）
+  const progressionCfg = data?.progression ?? DEFAULT_PROGRESSION;
+  const baseView = resolveProgression({ data, stats, walletMode, serverProgress, onlineServerUrl });
+  const xpResult = resolveResultXp(progressionCfg, {
+    debug: debugParams.debug,
+    walletMode,
+    online: activeEngine === 'online',
+    progressChange,
+    waitOver: progressWaitOver,
+    startXp: startServerXpRef.current,
+    currentServerXp: serverProgress?.xp ?? null,
+    local: lastLocalMatchXp,
+  });
+  const progressionView = xpResult.viewXp !== null ? viewFromXp(progressionCfg, xpResult.viewXp) : baseView;
   return (
     <section className={styles.battleRoot} aria-label="バトル画面">
       <header className={styles.topHud}>
@@ -1389,6 +1460,8 @@ export function BattleScreen() {
           viewerSide={activeSide}
           myCastleFilter={myCastleFilter}
           mySoldierFilter={mySoldierFilter}
+          oppCastleFilter={oppBoardFilters.castleFilter}
+          oppSoldierFilter={oppBoardFilters.soldierFilter}
           highlightRoadIds={highlightRoadIds}
           highlightSoldierIds={highlightSoldierIds}
           highlightMonsterIds={highlightMonsterIds}
@@ -1838,7 +1911,11 @@ export function BattleScreen() {
           damageDealt={summary.damageDealt}
           cardsPlayed={summary.cardsPlayed}
           monstersDefeated={summary.monstersDefeated}
-          progression={computePlayerProgression(stats)}
+          progression={progressionView}
+          xpGain={xpResult.gain}
+          xpNote={xpResult.note}
+          xpUnknown={xpResult.unknown}
+          leveledUpTo={xpResult.leveledUpTo}
           battleLog={battleLog}
           onRematch={() => {
             if (playMode === 'ranked') {

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { computePlayerProgression, useAppStore } from './stores/useAppStore';
+import { resolveProgression, useAppStore } from './stores/useAppStore';
+import { levelLabel, xpFraction, xpLabel } from './engine/progression';
 import { cardTypeToImagePath } from './engine/dataLoader';
 import { soundManager } from './audio/soundManager';
 import { TopBar, BottomNav } from './components/nav/NavChrome';
@@ -73,6 +74,12 @@ export function App() {
     data,
     onlineServerUrl,
     refreshWallet,
+    walletMode,
+    serverProgress,
+    levelRewards,
+    claimingLevel,
+    serverRecord,
+    claimLevelRewards,
     walletMessage,
     setWalletMessage,
     setPlayMode,
@@ -85,6 +92,7 @@ export function App() {
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(playerName);
+  const [claimNote, setClaimNote] = useState<string | null>(null);
   const shopItems = (data?.shop as { items?: Record<string, { name?: string; slot?: string }> } | undefined)?.items;
   const shopName = (id: string) => (shopItems && !Array.isArray(shopItems) && shopItems[id]?.name) || id;
   // 持っているアイコンフレーム（絵のあるものだけ）
@@ -110,9 +118,10 @@ export function App() {
     init();
   }, [init]);
 
-  // お財布をサーバーで持っているなら、起動したときに読み直す
+  // お財布をサーバーで持っているなら、起動したときに読み直し、装備もサーバーのものを使う（サーバーが正）
   useEffect(() => {
-    if (!loading) void refreshWallet();
+    if (loading) return;
+    void refreshWallet().then(() => useAppStore.getState().loadEquipmentFromServer());
   }, [loading, refreshWallet]);
 
   // お財布の知らせ（失敗の理由・上限）は少し出して消す
@@ -270,8 +279,10 @@ export function App() {
     );
   }
 
-  const prog = computePlayerProgression(stats);
-  const winRate = stats.matchesPlayed > 0 ? Math.round((stats.wins / stats.matchesPlayed) * 100) : 0;
+  const prog = resolveProgression({ data, stats, walletMode, serverProgress, onlineServerUrl });
+  // 勝率：サーバー保存のときはお財布の戦績（サーバーが数えたもの）
+  const record = walletMode === 'server' && serverRecord ? { played: serverRecord.matches, wins: serverRecord.wins } : { played: stats.matchesPlayed, wins: stats.wins };
+  const winRate = record.played > 0 ? Math.round((record.wins / record.played) * 100) : 0;
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -436,13 +447,13 @@ export function App() {
                     />
                   </span>
                   <div style={{ flex: 1, fontSize: 12, fontWeight: 900 }}>
-                    <div style={{ fontSize: 15 }}>Lv.{prog.level} {prog.title}</div>
-                    <div className="tabular">総XP: {prog.xp} ・ 勝率 {winRate}% ({stats.wins}/{stats.matchesPlayed})</div>
+                    <div style={{ fontSize: 15 }}>{levelLabel(prog)}</div>
+                    <div className="tabular">総XP: {prog.loading ? '–' : prog.xp} ・ {xpLabel(prog)} ・ 勝率 {winRate}% ({record.wins}/{record.played})</div>
                     <div style={{ marginTop: 4, height: 8, borderRadius: 999, background: '#dfca9f', border: '1.5px solid #4a2e1a', boxShadow: 'inset 0 1px 2px rgba(74, 46, 26, 0.22)', overflow: 'hidden' }}>
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{
-                          width: `${Math.min(100, Math.round((prog.currentLevelXp / Math.max(1, prog.nextLevelXp)) * 100))}%`,
+                          width: `${Math.round(xpFraction(prog) * 100)}%`,
                         }}
                         transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                         style={{ height: '100%', background: 'linear-gradient(90deg, #5b8ef2 0%, #3465cc 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.55)' }}
@@ -450,6 +461,27 @@ export function App() {
                     </div>
                   </div>
                 </div>
+
+                {walletMode === 'server' && levelRewards.length > 0 && (
+                  <GameButton
+                    variant="primary-gold"
+                    fullWidth
+                    disabled={claimingLevel}
+                    onClick={() => {
+                      void claimLevelRewards().then((r) => {
+                        if (r.ok && r.coinsGained) {
+                          setClaimNote(`コイン+${r.coinsGained}`);
+                          window.setTimeout(() => setClaimNote(null), 3000);
+                        }
+                      });
+                    }}
+                  >
+                    {claimingLevel ? '受け取り中…' : `レベル報酬を受け取る（${levelRewards.length}つ・コイン${levelRewards.reduce((n, r) => n + r.coins, 0)}）`}
+                  </GameButton>
+                )}
+                {claimNote && (
+                  <div role="status" style={{ textAlign: 'center', fontSize: 13, fontWeight: 900, color: '#b8860b' }}>{claimNote}</div>
+                )}
 
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 900 }}>
                   表示名

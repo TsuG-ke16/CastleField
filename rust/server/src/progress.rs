@@ -406,4 +406,52 @@ mod tests {
         assert_eq!(c.title_for(1), "見習い兵");
         assert_eq!(c.title_for(12), "一人前の騎士");
     }
+
+    /// JS（web/tests/progression.test.mjs）と同じ表：経験値 → レベル・称号、レベル → 報酬コイン
+    #[test]
+    fn matches_the_golden_table_shared_with_the_web() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../web/tests/fixtures/progression_golden.json"
+        ))
+        .unwrap();
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let cases = [
+            ("default", ProgressConfig::default()),
+            ("real", load_progress_config(&root.join("data")).unwrap()),
+        ];
+        for (name, cfg) in cases {
+            let g = &golden[name];
+            let rows = g["expect"].as_array().unwrap();
+            assert!(rows.len() > 100, "{name}");
+            for r in rows {
+                let xp = r["xp"].as_u64().unwrap();
+                let lv = cfg.level_info(xp);
+                let at = format!("{name} xp={xp}");
+                assert_eq!(u64::from(lv.level), r["level"].as_u64().unwrap(), "{at}");
+                assert_eq!(lv.xp_into_level, r["xpIntoLevel"].as_u64().unwrap(), "{at}");
+                assert_eq!(lv.xp_for_next, r["xpForNext"].as_u64().unwrap(), "{at}");
+                assert_eq!(lv.maxed, r["maxed"].as_bool().unwrap(), "{at}");
+                assert_eq!(
+                    cfg.title_for(lv.level),
+                    r["title"].as_str().unwrap(),
+                    "{at}"
+                );
+            }
+            let coins = g["rewardCoins"].as_array().unwrap();
+            assert_eq!(coins.len(), cfg.max_level as usize, "{name}");
+            for (i, c) in coins.iter().enumerate() {
+                assert_eq!(
+                    i64::from(cfg.reward_coins(i as u32 + 1)),
+                    c.as_i64().unwrap(),
+                    "{name} Lv{}",
+                    i + 1
+                );
+            }
+        }
+    }
 }

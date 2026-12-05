@@ -8,18 +8,11 @@ import { GameButton, RoundButton } from '../components/ui/GameButton';
 import { PaintedIcon } from '../components/ui/PaintedIcon';
 import { ParchmentSheet, RibbonBanner } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
-import { displayRates, gachaPool as poolFromShop, parseGachaRules } from '../engine/gachaRules';
+import { displayRates, gachaPool as poolFromShop, parseGachaRules, RARITY_LABEL } from '../engine/gachaRules';
+import { ServerGachaHistory } from './menu/ServerGachaHistory';
 import styles from './GachaScreen.module.css';
 
 type GachaRewardItem = { id: string; name: string; rarity: string; isNew: boolean };
-
-const RARITY_LABEL: Record<string, string> = {
-  common: 'コモン',
-  uncommon: 'アンコモン',
-  rare: 'レア',
-  epic: 'エピック',
-  legendary: 'レジェンド',
-};
 
 const SHOWCASE_FILTERS: Array<{ id: 'all' | 'legendary' | 'epic' | 'rare' | 'uncommon'; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -66,10 +59,11 @@ export function GachaScreen() {
 
   const shopMap = useMemo(() => getShopItemMap(data), [data]);
 
-  const gachaPool = useMemo(
-    () => Object.entries(shopMap).filter(([, it]) => !it.rankReward),
-    [shopMap]
-  );
+  const gachaPool = useMemo(() => {
+    // 景品は引くときと同じ決まり（バナーの includePriced・world）で決める
+    const ids = new Set(poolFromShop(data?.shop, parseGachaRules(data?.gacha)).map((x) => x.id));
+    return Object.entries(shopMap).filter(([id]) => ids.has(id));
+  }, [shopMap, data]);
 
   const ownedInPool = useMemo(
     () => gachaPool.filter(([id]) => ownedSkins.includes(id)).length,
@@ -129,7 +123,7 @@ export function GachaScreen() {
 
   // 値段・天井・提供割合は data/gacha.json から（サーバーのガチャも同じファイルを読む）
   const rules = useMemo(() => parseGachaRules(data?.gacha), [data]);
-  const rates = useMemo(() => displayRates(rules, poolFromShop(data?.shop)), [rules, data]);
+  const rates = useMemo(() => displayRates(rules, poolFromShop(data?.shop, rules)), [rules, data]);
   const epicAt = Math.max(1, rules.epicAt);
   const remainingPity = Math.max(1, epicAt - pityCount);
   const pityPct = Math.min(100, (pityCount / epicAt) * 100);
@@ -400,6 +394,8 @@ export function GachaScreen() {
                     すでに持っているスキンが出たときはポイントに変わります。
                   </div>
                 </div>
+              ) : walletMode === 'server' ? (
+                <ServerGachaHistory />
               ) : (
                 <div style={{ maxHeight: 240, overflowY: 'auto', fontSize: 13, fontWeight: 700 }}>
                   {gachaHistory.length === 0 ? 'まだ履歴がありません' : gachaHistory.map((h, i) => (

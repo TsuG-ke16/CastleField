@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { countClaimableMissions, useAppStore } from '../stores/useAppStore';
+import { countAllClaimable, useAppStore } from '../stores/useAppStore';
 import { runRustWasmBenchmark, type RustBenchmarkResult } from '../engine/wasmAdapter';
 import { getShopItemMap, getSkinFilter, getSkinPreviewImage } from '../engine/skinUtils';
 import { GameButton } from '../components/ui/GameButton';
@@ -9,6 +9,9 @@ import { ParchmentSheet } from '../components/ui/Surfaces';
 import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
 import { FriendsPanel } from './FriendsPanel';
+import { AccountPanel } from './menu/AccountPanel';
+import { PeriodMissions, usePeriodMissionsOnOpen } from './menu/PeriodMissions';
+import { WalletLedger } from './menu/WalletLedger';
 import { CardGuideScreen } from './CardGuideScreen';
 import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './MenuScreen.module.css';
@@ -76,7 +79,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [transferCode, setTransferCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [transferNote, setTransferNote] = useState<string | null>(null);
-  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide' | 'friends' | 'catalog'>('main');
+  const [subPage, setSubPage] = useState<'main' | 'skins' | 'missions' | 'history' | 'guide' | 'friends' | 'account' | 'catalog'>('main');
   const [skinFilter, setSkinFilter] = useState<'all' | 'castle' | 'soldier' | 'back' | 'frame'>('all');
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
   const [tutorialResetNote, setTutorialResetNote] = useState(false);
@@ -85,7 +88,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [benchError, setBenchError] = useState<string | null>(null);
 
   const shopMap = getShopItemMap(data);
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
+  usePeriodMissionsOnOpen();
+  const claimableMissions = useAppStore(countAllClaimable);
 
   const skinDisplayName = (sid: string): string => {
     if (sid === 'castle-blue' || sid === 'castle_default') return '標準の城';
@@ -118,6 +122,10 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
 
   if (subPage === 'friends') {
     return <FriendsPanel onBack={() => setSubPage('main')} />;
+  }
+
+  if (subPage === 'account') {
+    return <AccountPanel onBack={() => setSubPage('main')} onDeleted={() => setTransferCode(null)} />;
   }
 
   if (subPage === 'skins') {
@@ -509,6 +517,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
         )}
 
+        {walletMode === 'server' && <PeriodMissions onClaimed={setMissionToast} />}
+        {walletMode === 'server' && <div className={styles.sectionPill}>1回きりのミッション</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
           {missions.map((m) => {
             const done = m.cur >= m.goal;
@@ -777,6 +787,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
       action: () => setSubPage('missions'),
     },
     { label: 'フレンド', desc: 'フレンドコードで申請・承認・ブロック（サーバーが必要）', icon: 'friend', badge: friendRequestCount > 0 ? `申請 ${friendRequestCount}件` : undefined, action: () => setSubPage('friends') },
+    { label: 'アカウント', desc: 'プロフィール・公開設定・データの書き出し・アカウントの削除', icon: 'friend', action: () => setSubPage('account') },
     { label: '戦績・対戦履歴', desc: `直近のバトル結果とログを確認（${matchHistory.length}件）`, icon: 'mission', action: () => setSubPage('history') },
     { label: '図鑑', desc: 'カード・魔物のくわしい説明、ストーリー、排出率', icon: 'catalog', action: () => setSubPage('catalog') },
     { label: '遊び方ガイド', desc: '属性相性と城攻め・合成の基本ルール', icon: 'help', action: () => setSubPage('guide') },
@@ -835,7 +846,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
           {walletMode !== 'server' && (
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
-              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。別の端末へは、下の引き継ぎコードで移せます。
+              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。レベルはサーバーの値になります（オンライン対戦の経験値だけで上がります）。別の端末へは、下の引き継ぎコードで移せます。
             </div>
           )}
           <GameButton
@@ -858,6 +869,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             {walletBusy ? '切りかえ中…' : walletMode === 'server' ? 'この端末の保存に戻す' : 'サーバーに保存する'}
           </GameButton>
           {walletNote && <div style={{ fontSize: 12, fontWeight: 800 }}>{walletNote}</div>}
+          {walletMode === 'server' && <WalletLedger />}
 
           <div style={{ borderTop: '1.5px dashed #c9b075', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong style={{ fontSize: 13 }}>別の端末へ引き継ぐ</strong>
