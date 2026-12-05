@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { computePlayerProgression, countClaimableMissions, useAppStore } from '../../stores/useAppStore';
+import { countAllClaimable, resolveProgression, useAppStore } from '../../stores/useAppStore';
+import { levelLabel, xpFraction } from '../../engine/progression';
 import { FramedAvatar } from '../ui/FramedAvatar';
 import type { AppTab } from '../../engine/types';
 import { PaintedIcon, type PaintedIconName } from '../ui/PaintedIcon';
@@ -22,9 +23,11 @@ export function TopBar({
   onOpenNotice?: () => void;
   onOpenProfile?: () => void;
 }) {
-  const { coins, setTab, playerName, avatarCardType, stats, selectedIconFrame } = useAppStore();
-  const prog = computePlayerProgression(stats);
-  const xpPct = Math.min(100, Math.round((prog.currentLevelXp / Math.max(1, prog.nextLevelXp)) * 100));
+  const store = useAppStore();
+  const { coins, setTab, playerName, avatarCardType, selectedIconFrame, walletMode, levelRewards } = store;
+  const prog = resolveProgression(store);
+  const xpPct = Math.round(xpFraction(prog) * 100);
+  const rewardCount = walletMode === 'server' ? levelRewards.length : 0;
 
   const prevCoinsRef = useRef(coins);
   const [coinDelta, setCoinDelta] = useState<{ id: number; diff: number } | null>(null);
@@ -48,15 +51,16 @@ export function TopBar({
         type="button"
         className={styles.profilePill}
         onClick={onOpenProfile}
-        aria-label="プレイヤープロフィール"
+        aria-label={rewardCount > 0 ? `プレイヤープロフィール（受け取れるレベル報酬 ${rewardCount}件）` : 'プレイヤープロフィール'}
       >
+        {rewardCount > 0 && <span className={styles.levelBadge} aria-hidden="true">{rewardCount}</span>}
         {/* 枠はアイコンより大きいので、付けているときは名前とのあいだを空ける */}
         <span style={{ display: 'inline-flex', margin: selectedIconFrame ? '0 10px 0 6px' : 0 }}>
           <FramedAvatar cardType={avatarCardType} frameId={selectedIconFrame} size={38} className={styles.avatar} />
         </span>
         <div className={styles.playerMeta}>
           <span className={styles.playerName}>{playerName}</span>
-          <span className={styles.playerRank}>Lv.{prog.level} {prog.title}</span>
+          <span className={styles.playerRank}>{levelLabel(prog)}</span>
           <span className={styles.xpMiniTrack} aria-hidden="true">
             <span className={styles.xpMiniFill} style={{ width: `${xpPct}%` }} />
           </span>
@@ -103,8 +107,8 @@ export function TopBar({
 }
 
 export function BottomNav() {
-  const { tab, setTab, data, stats, ownedSkins, unlockedSkills, claimedMissions, friendRequestCount } = useAppStore();
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
+  const { tab, setTab, friendRequestCount } = useAppStore();
+  const claimableMissions = useAppStore(countAllClaimable);
 
   return (
     <nav className={styles.bottomDock} aria-label="メインナビゲーション">

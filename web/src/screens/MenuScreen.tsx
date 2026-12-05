@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { countClaimableMissions, useAppStore } from '../stores/useAppStore';
+import { countAllClaimable, useAppStore } from '../stores/useAppStore';
 import { runRustWasmBenchmark, type RustBenchmarkResult } from '../engine/wasmAdapter';
 import { getShopItemMap, getSkinFilter, getSkinPreviewImage } from '../engine/skinUtils';
 import { GameButton } from '../components/ui/GameButton';
@@ -10,6 +10,8 @@ import { iconFrameImage } from '../components/ui/FramedAvatar';
 import { transferApi } from '../engine/rankedClient';
 import { FriendsPanel } from './FriendsPanel';
 import { AccountPanel } from './menu/AccountPanel';
+import { PeriodMissions, usePeriodMissionsOnOpen } from './menu/PeriodMissions';
+import { WalletLedger } from './menu/WalletLedger';
 import { CardGuideScreen } from './CardGuideScreen';
 import { Card3DModal } from '../scene3d/Card3DModal';
 import styles from './MenuScreen.module.css';
@@ -86,7 +88,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   const [benchError, setBenchError] = useState<string | null>(null);
 
   const shopMap = getShopItemMap(data);
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
+  usePeriodMissionsOnOpen();
+  const claimableMissions = useAppStore(countAllClaimable);
 
   const skinDisplayName = (sid: string): string => {
     if (sid === 'castle-blue' || sid === 'castle_default') return '標準の城';
@@ -514,6 +517,8 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
         )}
 
+        {walletMode === 'server' && <PeriodMissions onClaimed={setMissionToast} />}
+        {walletMode === 'server' && <div className={styles.sectionPill}>1回きりのミッション</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
           {missions.map((m) => {
             const done = m.cur >= m.goal;
@@ -841,7 +846,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
           {walletMode !== 'server' && (
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
-              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。マイデッキもサーバーに保存されます（この端末にも残ります）。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。別の端末へは、下の引き継ぎコードで移せます。
+              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。マイデッキもサーバーに保存されます（この端末にも残ります）。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。レベルはサーバーの値になります（オンライン対戦の経験値だけで上がります）。別の端末へは、下の引き継ぎコードで移せます。
             </div>
           )}
           <GameButton
@@ -864,6 +869,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
             {walletBusy ? '切りかえ中…' : walletMode === 'server' ? 'この端末の保存に戻す' : 'サーバーに保存する'}
           </GameButton>
           {walletNote && <div style={{ fontSize: 12, fontWeight: 800 }}>{walletNote}</div>}
+          {walletMode === 'server' && <WalletLedger />}
 
           <div style={{ borderTop: '1.5px dashed #c9b075', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong style={{ fontSize: 13 }}>別の端末へ引き継ぐ</strong>

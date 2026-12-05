@@ -177,5 +177,6 @@ pub(crate) fn room_cosmetics(state: &AppState, room: &crate::Room) -> serde_json
 /// 試合が始まったとき：席の装備を全員に流す
 pub(crate) fn push_room_cosmetics(state: &AppState, room: &mut crate::Room) {
     let seats = room_cosmetics(state, room);
+    room.cosmetics = Some(seats.clone());
     room.push_raw(json!({ "type": "seatCosmetics", "seats": seats }));
 }

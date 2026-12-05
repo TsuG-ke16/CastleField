@@ -1,6 +1,7 @@
 import type { GameEngineAdapter } from './adapter';
 import { judgePlayable, readActionResult } from './onlineRules';
 import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type UpgradeAvailability } from './onlineClient';
+import { parseSeatCosmetics, type SeatCosmeticsMap } from './seatCosmetics';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
 export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
@@ -24,7 +25,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
     private serverUrl?: string,
     private onStatus?: (status: OnlineConnStatus) => void,
     private onOpponentConnection?: (connected: boolean) => void,
-    private onRematchVotes?: (votes: string[]) => void
+    private onRematchVotes?: (votes: string[]) => void,
+    private onSeatCosmetics?: (seats: SeatCosmeticsMap) => void
   ) {
     this.seatId = seatId === 'p2' ? 'p2' : 'p1';
     this.cachedState = initialState;
@@ -41,6 +43,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onOpponentConnection?: (connected: boolean) => void;
       /** 「もう1回」を押した席（サーバーの rematchVotes） */
       onRematchVotes?: (votes: string[]) => void;
+      /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
+      onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
     } = {}
   ): Promise<OnlineEngineAdapter> {
     options.onStatus?.('connecting');
@@ -59,7 +63,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.serverUrl,
       options.onStatus,
       options.onOpponentConnection,
-      options.onRematchVotes
+      options.onRematchVotes,
+      options.onSeatCosmetics
     );
     adapter.setPlayable(joined.playable, joined.upgrades);
     if (!joined.started && joined.state.phase === 'ready') {
@@ -79,6 +84,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       onStatus?: (status: OnlineConnStatus) => void;
       onOpponentConnection?: (connected: boolean) => void;
       onRematchVotes?: (votes: string[]) => void;
+      /** 試合が始まるたびに来る、席ごとの装備（サーバーの seatCosmetics） */
+      onSeatCosmetics?: (seats: SeatCosmeticsMap) => void;
     } = {}
   ): OnlineEngineAdapter {
     options.onStatus?.('connecting');
@@ -90,7 +97,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       options.serverUrl,
       options.onStatus,
       options.onOpponentConnection,
-      options.onRematchVotes
+      options.onRematchVotes,
+      options.onSeatCosmetics
     );
   }
 
@@ -131,6 +139,11 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
           const opp = this.seatId === 'p1' ? 'p2' : 'p1';
           if (ev.type === 'seatConnection') {
             if (ev.playerId === opp) this.onOpponentConnection?.(Boolean(ev.connected));
+            return;
+          }
+          if (ev.type === 'seatCosmetics') {
+            const seats = parseSeatCosmetics(pkt.event);
+            if (seats) this.onSeatCosmetics?.(seats);
             return;
           }
           if (ev.type === 'rematchVotes') {

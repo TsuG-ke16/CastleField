@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { countClaimableMissions, useAppStore, type FactionId } from '../stores/useAppStore';
+import { countAllClaimable, useAppStore, type FactionId } from '../stores/useAppStore';
 import type { CpuLevel, ModeId, PlayMode } from '../engine/types';
 import { cardTypeToImagePath } from '../engine/dataLoader';
 import { checkServerHealth } from '../engine/onlineClient';
@@ -60,9 +60,6 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
     onlineServerUrl,
     setOnlineServerUrl,
     unlockedSkills,
-    stats,
-    ownedSkins,
-    claimedMissions,
     data,
     startBattle,
     setTab,
@@ -158,7 +155,7 @@ export function HomeScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
   };
 
   const activeMode = MODES.find((m) => m.id === mode) || MODES[0];
-  const claimableMissions = countClaimableMissions(data, stats, ownedSkins, unlockedSkills, claimedMissions);
+  const claimableMissions = useAppStore(countAllClaimable);
   const deckEntry = selectedDeckId === 'custom' ? null : data?.decks?.[selectedDeckId];
   const activeCustomName = customDecks[activeCustomSlot]?.name || `デッキ${activeCustomSlot + 1}`;
   const deckName = selectedDeckId === 'custom' ? `★ ${activeCustomName}` : (deckEntry?.name || 'バランス（コスト制）');

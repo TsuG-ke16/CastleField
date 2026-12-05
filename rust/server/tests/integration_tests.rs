@@ -127,6 +127,91 @@ async fn guest(s: &Server, name: &str) -> Value {
     json!({ "userId": g["userId"], "secret": g["secret"] })
 }
 
+/// 席の装備を、買って付ける（castle_crimson は 300 コイン）
+async fn equip_crimson(s: &Server, u: &Value) {
+    let b = post(
+        s,
+        "/api/economy/buy",
+        json!({ "userId": u["userId"], "secret": u["secret"], "itemId": "castle_crimson" }),
+    )
+    .await;
+    assert_eq!(b["ok"], true, "{b}");
+    let r = post(s, "/api/collection/equip", json!({ "userId": u["userId"], "secret": u["secret"], "slot": "castle", "itemId": "castle_crimson" })).await;
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+#[tokio::test]
+async fn seat_cosmetics_reach_late_and_reconnecting_sockets() {
+    let s = start("cosmetics").await;
+    let a = guest(&s, "Alice").await;
+    let b = guest(&s, "Bob").await;
+    equip_crimson(&s, &a).await;
+    let ja = post(&s, "/api/join", json!({ "passphrase": "cos-room", "name": "Alice", "userId": a["userId"], "secret": a["secret"] })).await;
+    let jb = post(&s, "/api/join", json!({ "passphrase": "cos-room", "name": "Bob", "userId": b["userId"], "secret": b["secret"] })).await;
+    assert_eq!(jb["started"], true);
+    let (ta, tb) = (
+        ja["token"].as_str().unwrap().to_string(),
+        jb["token"].as_str().unwrap().to_string(),
+    );
+    let pa = ja["playerId"].as_str().unwrap().to_string();
+
+    // 試合が始まったあとに lastSeq=0 でつないでも、両方の席に届く（Bob の装備は空）
+    for t in [&ta, &tb] {
+        let mut w = connect(&s, t, 0).await;
+        let ev = read_until_event(&mut w, "seatCosmetics").await;
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
+        assert_eq!(ev["event"]["seats"].as_object().unwrap().len(), 2, "{ev}");
+    }
+
+    // 200件（リングの上限）を超える知らせのあとでも、lastSeq=0 でつなげば届く
+    let mut seq = 0;
+    for _ in 0..130 {
+        let mut w = connect(&s, &ta, 0).await;
+        let (_, st) = read_until_state(&mut w).await;
+        seq = st["seq"].as_u64().unwrap();
+        w.close(None).await.unwrap();
+    }
+    let mut w = connect(&s, &tb, 0).await;
+    let ev = read_until_event(&mut w, "seatCosmetics").await;
+    assert_eq!(
+        ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+        "{ev}"
+    );
+    assert!(seq > 200, "リングを超えるまで進めた: {seq}");
+}
+
+#[tokio::test]
+async fn seat_cosmetics_reach_both_ranked_seats() {
+    let s = start("cosmetics_ranked").await;
+    let a = guest(&s, "Alice").await;
+    let b = guest(&s, "Bob").await;
+    equip_crimson(&s, &a).await;
+    post(&s, "/api/ranked/queue", a.clone()).await;
+    let mut qb = post(&s, "/api/ranked/queue", b.clone()).await;
+    for _ in 0..20 {
+        if qb["state"] == "matched" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        qb = post(&s, "/api/ranked/status", b.clone()).await;
+    }
+    assert_eq!(qb["state"], "matched", "{qb}");
+    let sa = post(&s, "/api/ranked/status", a.clone()).await;
+    assert_eq!(sa["state"], "matched", "{sa}");
+    let pa = sa["playerId"].as_str().unwrap().to_string();
+    for t in [sa["token"].as_str().unwrap(), qb["token"].as_str().unwrap()] {
+        let mut w = connect(&s, t, 0).await;
+        let ev = read_until_event(&mut w, "seatCosmetics").await;
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn join_play_reconnect_finish_and_reward() {
     let s = start("main").await;
@@ -418,6 +503,17 @@ async fn join_play_reconnect_finish_and_reward() {
     .await;
     assert_eq!(r["result"]["reason"], "少し待ってから送ってください");
 
+    // もう1回の前に A が装備を付ける（新しい試合の seatCosmetics は、新しい装備に置き換わる）
+    {
+        let mut w = connect(&s, &tb, 0).await;
+        let ev = read_until_event(&mut w, "seatCosmetics").await;
+        assert!(
+            ev["event"]["seats"][&pa].as_object().unwrap().is_empty(),
+            "{ev}"
+        );
+    }
+    equip_crimson(&s, &a).await;
+
     // もう1回：片方だけでは始まらず、相手に票が知らされる。2人とも押すと、同じ部屋・同じ席で新しい試合
     let r = post(
         &s,
@@ -447,6 +543,15 @@ async fn join_play_reconnect_finish_and_reward() {
         "新しい試合はマリガンから"
     );
     assert_eq!(fresh["state"]["turn"], 0);
+    // つなぎ直した席には、最新（もう1回のあと）の装備が届く
+    {
+        let mut w = connect(&s, &tb, 0).await;
+        let ev = read_until_event(&mut w, "seatCosmetics").await;
+        assert_eq!(
+            ev["event"]["seats"][&pa]["castle"], "castle_crimson",
+            "{ev}"
+        );
+    }
     for p in [&pa, &pb] {
         assert_eq!(
             fresh["state"]["players"][p]["castleHp"],

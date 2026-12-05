@@ -1,3 +1,4 @@
+import { parseProgression } from './progression';
 import type { CardDef, LoadedGameData, ModeId, StampDef } from './types';
 // @ts-ignore - vanilla JS Setup helper
 import { factionDecks } from '@game/Setup.js';
@@ -30,6 +31,7 @@ export async function loadAllGameData(): Promise<LoadedGameData> {
       skillTree,
       stamps,
       economy,
+      progressionRaw,
     ] = await Promise.all([
       fetchJson<LoadedGameData['cards']>('/data/cards.json'),
       fetchJson<LoadedGameData['rules']>('/data/rules.json'),
@@ -45,6 +47,8 @@ export async function loadAllGameData(): Promise<LoadedGameData> {
       fetchJson<LoadedGameData['skillTree']>('/data/classic/skilltree.json'),
       fetchJson<StampDef[]>('/data/stamps.json').catch(() => [] as StampDef[]),
       fetchJson<LoadedGameData['economy']>('/data/v2/economy.json'),
+      // 無い・読めないときは既定の式（engine/progression.ts）
+      fetchJson<unknown>('/data/progression.json').catch(() => null),
     ]);
 
     cachedData = {
@@ -59,6 +63,7 @@ export async function loadAllGameData(): Promise<LoadedGameData> {
       weather,
       stamps,
       economy,
+      progression: parseProgression(progressionRaw),
       shop,
       gacha,
       skillTree,
