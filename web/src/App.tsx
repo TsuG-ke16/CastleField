@@ -152,6 +152,7 @@ export function App() {
           opponentName: ranked.opponentName,
           opponent: ranked.opponent ?? null,
           state: ranked.gameState,
+          resumed: true,
         });
       }
     })();

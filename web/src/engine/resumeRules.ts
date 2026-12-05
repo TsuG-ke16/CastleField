@@ -8,8 +8,10 @@
 //
 // サーバー（rust/server/src/stream.rs・room.rs）の決まり：
 //   - seq はリングに入る知らせ（push_event・push_raw）のたびに 1 ずつ増える
-//   - 盤面（kind:"state"）・接続のたびに送る seatCosmetics・seatConnections は、リングに入らず、今の seq を借りる
+//   - 盤面（kind:"state"）と seatConnections は、リングに入らず、今の seq を借りる
 //     （盤面は受け取った時点の部屋から作るので、まだ届いていない知らせより先の seq のことがある）
+//   - seatCosmetics は、接続時と Lagged 時に送るものは seq を借りる。試合開始時のものはリングに入るが、
+//     パケットからは見分けられないので、どちらも seq を進めない（1つ遅れても、送り直しで同じ装備がもう一度届くだけで害はない）
 //   - つないだときは「取りこぼした知らせ（lastSeq より後。リングにあれば）→ 盤面 → seatCosmetics → seatConnections」の順
 
 export interface ResumeMarks {
@@ -46,7 +48,8 @@ function validSeq(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0;
 }
 
-/** リングに入らない（接続のたびに今の seq を借りて送られる）知らせ */
+/** seq を進めない知らせ。seatConnections はいつも、seatCosmetics は接続時・Lagged 時に今の seq を借りて送られる
+ *  （試合開始時の seatCosmetics はリングに入るが、見分けられないので進めない。害はない） */
 const NOT_IN_RING = new Set(['seatCosmetics', 'seatConnections']);
 
 /** リングに入る知らせなら、その seq。盤面・接続のたびの知らせ・seq のないものは undefined（lastSeq を進めない） */
@@ -123,38 +126,70 @@ export function applyRecorded<T extends ResumeMarks>(saved: T, seq: number | und
 }
 
 /** 1つのパケットを処理し終えたときの、印の変化と「決着を記録するか」。
- *  record：'event' は gameOver の知らせから、'snapshot' はその接続で最初の盤面（送り直しが済んだ時点）から記録する。
- *  replay：送り直された、記録済みの gameOver（結果画面は出すが、戦績には入れない） */
+ *  record：'event' は gameOver の知らせから、'snapshot' は決着済みの盤面から（試合中を見たあと、まだ記録していないとき。
+ *          リングからあふれた・接続中に Lagged になって gameOver の知らせが来なかった決着）記録する。
+ *          盤面の seq は gameOver の知らせの seq 以上なので、あとからその知らせが届いても replay になる。
+ *  replay：送り直された、記録済みの gameOver（結果画面は出すが、戦績には入れない）。
+ *  mode：'record' はここで記録の印までつける（タブをまたいだ鍵が使えないとき）。
+ *        'defer' は「記録したい」だけ返し、印はつけない（タブをまたいだ鍵の中で confirmRecord する）。
+ *        'hold' は記録の判断をしない（鍵を待っている間。同じ決着をもう一度記録しようとしない） */
 export interface PacketStep<T extends ResumeMarks> {
   marks: T;
   record: 'event' | 'snapshot' | null;
   replay: boolean;
 }
 
+export type RecordMode = 'record' | 'defer' | 'hold';
+
 export function stepPacket<T extends ResumeMarks>(
   saved: T | null | undefined,
   token: string,
   pkt: PacketLike,
-  ctx: { firstStateOfConnection: boolean; now: number }
+  ctx: { now: number; mode?: RecordMode }
 ): PacketStep<T> {
+  const mode = ctx.mode ?? 'record';
   const base = saved && saved.token === token ? saved : null;
   let marks = (base ?? { token }) as T;
   let record: PacketStep<T>['record'] = null;
   let replay = false;
   if (isGameOverEvent(pkt)) {
-    if (shouldRecordGameOverEvent(base, token, pkt.seq)) {
+    if (!shouldRecordGameOverEvent(base, token, pkt.seq)) replay = true;
+    else if (mode !== 'hold') {
       record = 'event';
-      marks = applyRecorded(marks, pkt.seq, ctx.now);
-    } else {
-      replay = true;
+      if (mode === 'record') marks = applyRecorded(marks, pkt.seq, ctx.now);
     }
   }
   marks = applyPacket(marks, pkt);
-  if (pkt.state && ctx.firstStateOfConnection && record === null && shouldRecordFromSnapshot(marks, token, pkt.state.phase)) {
+  if (pkt.state && mode !== 'hold' && record === null && shouldRecordFromSnapshot(marks, token, pkt.state.phase)) {
     record = 'snapshot';
-    marks = applyRecorded(marks, pkt.seq, ctx.now);
+    if (mode === 'record') marks = applyRecorded(marks, pkt.seq, ctx.now);
   }
   return { marks, record, replay };
+}
+
+/** タブをまたいだ鍵の中で、記録してよいかを読み直した印で確かめる。よければ記録の印をつけた印、だめ（別のタブが先に記録した）なら null */
+export function confirmRecord<T extends ResumeMarks>(
+  saved: T | null | undefined,
+  token: string,
+  kind: 'event' | 'snapshot',
+  seq: number | undefined,
+  now: number
+): T | null {
+  const base = saved && saved.token === token ? saved : null;
+  const ok = kind === 'event' ? shouldRecordGameOverEvent(base, token, seq) : shouldRecordFromSnapshot(base, token, 'gameOver');
+  return ok ? applyRecorded((base ?? { token }) as T, seq, now) : null;
+}
+
+/** つないで最初の盤面が決着済みで、記録済みなのに送り直しの gameOver が無かった（リングからあふれた）とき、
+ *  結果画面の経験値の行を、記録済みの戦績から出し直すか */
+export function shouldRecallOnResync(
+  saved: ResumeMarks | null | undefined,
+  token: string,
+  phase: unknown,
+  ctx: { sawGameOver: boolean; record: PacketStep<ResumeMarks>['record'] }
+): boolean {
+  if (phase !== 'gameOver' || ctx.sawGameOver || ctx.record !== null) return false;
+  return !!saved && saved.token === token && saved.inGame !== true && validSeq(saved.recordedOverSeq);
 }
 
 /** 起動したとき、決着済みの盤面でも結果画面へつなぎ直すか（まだ記録していない、または記録した直後） */

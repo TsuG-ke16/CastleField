@@ -4,7 +4,7 @@ import { resolveProgression, useAppStore } from '../stores/useAppStore';
 import type { GameEngineAdapter } from '../engine/adapter';
 import { cardTypeToImagePath, loadModeBundle } from '../engine/dataLoader';
 import { JsLegacyAdapter } from '../engine/jsLegacyAdapter';
-import { OnlineEngineAdapter, type OnlineConnStatus } from '../engine/onlineAdapter';
+import { OnlineEngineAdapter, type MatchOverInfo, type OnlineConnStatus } from '../engine/onlineAdapter';
 import { saveOnlineRoom } from '../engine/onlineResume';
 import { CHAT_INTERVAL_MS, CHAT_MAX, cpuReplyStamps, sanitizeChat } from '../engine/chatRules';
 import { settleRematch, isWaitingMulligan } from '../engine/onlineRules';
@@ -173,14 +173,15 @@ export function BattleScreen() {
 
   /** 決着を端末の戦績・履歴・報酬に入れて、結果画面の材料を作る。1試合に1回だけ（recordedMatchRef）。
    *  gameOver の知らせからも、盤面だけ届いた決着（読み直しの間にサーバーのリングからあふれた）からも使う。
-   *  record が false（読み直しのあと送り直された、記録済みの決着）なら、戦績には入れず、結果画面の材料だけ作る */
-  const finishMatch = (w: string, myS: 'p1' | 'p2', finalSt: GameState, record: boolean) => {
+   *  how：record は戦績に入れる。show は結果画面の材料だけ作る（オンラインは、記録するかを adapter が決めてから onMatchOver で知らせる）。
+   *  replay は読み直しのあと送り直された記録済みの決着（戦績には入れず、経験値の行を出し直す） */
+  const finishMatch = (w: string, myS: 'p1' | 'p2', finalSt: GameState, how: 'record' | 'show' | 'replay') => {
     const won = w === myS;
     summaryFilledRef.current = true;
-    if (!record) {
+    if (how === 'replay') {
       // 端末保存の経験値の行（lastLocalMatchXp）は読み直しで消えるので、記録済みの戦績から出し直す
       if (!debugParams.debug) recallLocalMatchXp(won);
-    } else if (!recordedMatchRef.current) {
+    } else if (how === 'record' && !recordedMatchRef.current) {
       recordedMatchRef.current = true;
       if (debugParams.debug) {
         // デバッグで動かした試合（城HP・手札・山札を変えている）は、戦績・履歴・報酬・ミッションに入れない
@@ -227,6 +228,11 @@ export function BattleScreen() {
   };
   const finishMatchRef = useRef(finishMatch);
   finishMatchRef.current = finishMatch;
+  /** オンライン：adapter が決めた決着の扱い（記録する・出し直す・別のタブが記録した） */
+  const onMatchOverRef = useRef((info: MatchOverInfo) => {
+    if (info.outcome === 'elsewhere') return;
+    finishMatchRef.current(info.winner, viewerSideRef.current, info.state, info.outcome);
+  });
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -293,7 +299,7 @@ export function BattleScreen() {
             onStatus: (st) => !cancelled && setOnlineStatus(st),
             onOpponentConnection: (on) => !cancelled && setOpponentAway(!on),
             onSeatCosmetics: (seats) => !cancelled && setSeatCosmetics(seats),
-            onResynced: (st, fromSnapshot) => !cancelled && fromSnapshot && finishMatchRef.current(String(st.winner || ''), viewerSideRef.current, st, true),
+            onMatchOver: (info) => !cancelled && onMatchOverRef.current(info),
           });
           adapter = online;
           online.setRejectHandler((reason) => !cancelled && showToast(reason));
@@ -301,8 +307,8 @@ export function BattleScreen() {
           seat = online.seatId;
           // 読み直したときに、同じタブならこの試合へつなぎ直せるように覚える
           saveOnlineRoom({ token: rankedTicket.token, playerId: online.seatId, passphrase: '', serverUrl: onlineServerUrl, ranked: true });
-          // 決着済みの試合へつなぎ直したとき、端末に覚えたサーバーの経験値はもう今回の分を含むことがあるので、試合の前の値として使わない
-          if (rankedTicket.state.phase === 'gameOver') startServerXpRef.current = null;
+          // 読み直してからのつなぎ直しでは、端末に覚えたサーバーの経験値が試合の前の値とは限らない（今回の分を含むことがある）ので使わない
+          if (rankedTicket.resumed) startServerXpRef.current = null;
           unsubState = online.onStateUpdate((nextSt) => {
             if (!cancelled) setGameState(nextSt);
           });
@@ -321,14 +327,14 @@ export function BattleScreen() {
               onOpponentConnection: (on: boolean) => !cancelled && setOpponentAway(!on),
               onRematchVotes: (v: string[]) => !cancelled && setRematchVotes(v),
               onSeatCosmetics: (seats: SeatCosmeticsMap) => !cancelled && setSeatCosmetics(seats),
-              onResynced: (st: GameState, fromSnapshot: boolean) =>
-                !cancelled && fromSnapshot && finishMatchRef.current(String(st.winner || ''), viewerSideRef.current, st, true),
+              onMatchOver: (info: MatchOverInfo) => !cancelled && onMatchOverRef.current(info),
             };
             const online = resume
               ? OnlineEngineAdapter.attach(data, resume.token, resume.playerId, resume.state, opts)
               : await OnlineEngineAdapter.connect(data, onlinePassphrase.trim(), opts);
             saveOnlineRoom({ token: online.roomToken, playerId: online.seatId, passphrase: onlinePassphrase.trim(), serverUrl: onlineServerUrl });
-            if (resume?.state.phase === 'gameOver') startServerXpRef.current = null;
+            // 読み直してからのつなぎ直しでは、端末に覚えたサーバーの経験値を試合の前の値として使わない（「もう1回」の作り直しは除く）
+            if (resume?.reloaded) startServerXpRef.current = null;
             adapter = online;
             online.setRejectHandler((reason) => !cancelled && showToast(reason));
             resolvedMode = 'online';
@@ -480,9 +486,8 @@ export function BattleScreen() {
         } else if (ev.type === 'gameOver') {
           const w = String(ev.winner || '');
           const finalSt = adapter.getState(myS);
-          // 読み直しのあと送り直された決着で、すでに端末の戦績に入れた試合は、二重に入れない（画面だけ出す。判断は adapter の stepPacket）
-          const record = adapter instanceof OnlineEngineAdapter ? adapter.recordThisGameOver : true;
-          finishMatchRef.current(w, myS, finalSt, record);
+          // オンラインは、ここでは結果画面の材料だけ作る。戦績に入れるか（送り直し・別のタブの記録で二重にしない）は adapter が決めて onMatchOver で知らせる
+          finishMatchRef.current(w, myS, finalSt, adapter instanceof OnlineEngineAdapter ? 'show' : 'record');
         }
       });
 
@@ -565,7 +570,7 @@ export function BattleScreen() {
   // オンラインの試合が終わっても、部屋の記録はすぐには消さない（読み直しの間に届かなかった知らせを、つなぎ直しで受け取るため）。
   // 消すのは、ホームへ戻るとき（exitBattle・leave）と、つなぎ直しのとき決着済みで記録も済んでいたとき。
   // 読み直しの間に決着して、サーバーのリングから gameOver の知らせがあふれていた（盤面だけ届いた）ときは、
-  // 送り直しが済んだ時点（その接続で最初の盤面。adapter の onResynced）で、まだ記録していなければ盤面から記録する
+  // 試合中を見たあとに決着済みの盤面が届いた時点で、まだ記録していなければ盤面から記録する（adapter の onMatchOver）
 
   // ランクマッチ：相手が長く動かないとき、待っている側は勝ちを申し出られる（サーバーが時間を確かめる）
   useEffect(() => {
