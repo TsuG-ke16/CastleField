@@ -846,7 +846,7 @@ export function MenuScreen({ onOpenSkillTree }: { onOpenSkillTree: () => void })
           </div>
           {walletMode !== 'server' && (
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cf-ink-muted)', lineHeight: 1.5 }}>
-              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。レベルはサーバーの値になります（オンライン対戦の経験値だけで上がります）。別の端末へは、下の引き継ぎコードで移せます。
+              切りかえると、この端末のスキンはサーバーに移ります（1回だけ。ランク報酬は除く）。コインはサーバーの初期値から始まります。マイデッキもサーバーに保存されます（この端末にも残ります）。CPU対戦の報酬は1日{data?.economy?.matchReward.dailyLimit ?? 10}回までです。レベルはサーバーの値になります（オンライン対戦の経験値だけで上がります）。別の端末へは、下の引き継ぎコードで移せます。
             </div>
           )}
           <GameButton

@@ -10,6 +10,17 @@ import { DEFAULT_PROGRESSION, localMatchXp, resolveProgressionView, type CachedS
 import { countClaimable } from '../engine/walletView';
 import { EQUIP_KIND_TO_SLOT, localEquipmentToServerSlots, serverEquippedToLocal, serverItemFor } from '../engine/seatCosmetics';
 import { clearIdentity, loadIdentity, transferApi } from '../engine/rankedClient';
+import {
+  DECK_SLOT_PRESETS,
+  markPresetSlots,
+  sameLocalDecks,
+  type DeckBackupEntry,
+  type DeckRules,
+  type DeckSyncStatus,
+  type LocalDecks,
+} from '../engine/deckSync';
+import { deckApiFor } from '../engine/deckSyncClient';
+import { createDeckSync } from '../engine/deckSyncRunner';
 
 /** お財布（コイン・交換pt・所持品）をどこで持つか。server はサーバーが正（端末の値は表示用の写し） */
 export type WalletMode = 'local' | 'server';
@@ -96,7 +107,17 @@ export function countClaimableMissions(
 export interface CustomDeckSlot {
   name: string;
   cards: Record<string, number>;
+  /** 見本のまま（data/decks.json のキー）。手で変えたら外す。クラウドの同期は、使用中でない見本の枠を送らない */
+  preset?: string;
 }
+
+/** 手で変えた枠：見本の印を外す */
+function edited(slot: CustomDeckSlot, patch: Partial<CustomDeckSlot>): CustomDeckSlot {
+  const { preset: _preset, ...rest } = slot;
+  return { ...rest, ...patch };
+}
+
+export type { DeckSyncStatus } from '../engine/deckSync';
 
 export interface MatchHistoryEntry {
   id: string;
@@ -161,8 +182,26 @@ function loadSaved(): SavedSlice {
   }
 }
 
-function persistState(s: AppStoreState): void {
+/** マイデッキの欄（書いてよいのは、デッキを変える・入れかえる操作だけ） */
+const DECK_FIELDS = ['customDeck', 'customDecks', 'activeCustomSlot'] as const;
+
+/**
+ * 端末に保存する。マイデッキの欄は decksFromMemory のときだけこのタブのメモリから書き、それ以外は端末に今ある値のまま書く
+ * （デッキ以外の保存で、ほかのタブが書いた新しいデッキを、このタブの古いデッキで上書きしないように）
+ */
+function persistState(s: AppStoreState, decksFromMemory: boolean): void {
   try {
+    let decks: Pick<SavedSlice, 'customDeck' | 'customDecks' | 'activeCustomSlot'> = {
+      customDeck: s.customDeck,
+      customDecks: s.customDecks,
+      activeCustomSlot: s.activeCustomSlot,
+    };
+    if (!decksFromMemory) {
+      const stored = loadSaved();
+      if (Array.isArray(stored.customDecks) && stored.customDecks.length === 4) {
+        decks = { customDeck: stored.customDeck, customDecks: stored.customDecks, activeCustomSlot: stored.activeCustomSlot };
+      }
+    }
     const payload: SavedSlice = {
       playerName: s.playerName,
       avatarCardType: s.avatarCardType,
@@ -178,9 +217,7 @@ function persistState(s: AppStoreState): void {
       selectedDeckId: s.selectedDeckId,
       selectedStageId: s.selectedStageId,
       selectedFactionId: s.selectedFactionId,
-      customDeck: s.customDeck,
-      customDecks: s.customDecks,
-      activeCustomSlot: s.activeCustomSlot,
+      ...decks,
       unlockedSkills: s.unlockedSkills,
       quality: s.quality,
       muted: s.muted,
@@ -197,6 +234,15 @@ function persistState(s: AppStoreState): void {
       serverProgress: s.serverProgress,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+}
+
+/** マイデッキの欄だけを書く（端末に今ある保存を読み、デッキの3つの欄だけを入れかえる） */
+function persistDecksOnly(decks: Pick<SavedSlice, 'customDeck' | 'customDecks' | 'activeCustomSlot'>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...loadSaved(), ...decks }));
   } catch {
     // Ignore storage quota or private mode failures
   }
@@ -253,6 +299,21 @@ interface AppStoreState {
   lastLocalMatchXp: LocalMatchXp | null;
   /** お財布の操作の結果の知らせ（失敗の理由・上限など）。画面が出して消す */
   walletMessage: string | null;
+  deckSync: DeckSyncStatus;
+  /** マイデッキをクラウドと合わせる。start＝起動・切りかえ（読む／初めてなら取り込む）、push＝変えたので送る */
+  syncDecks: (trigger?: 'start' | 'push') => Promise<void>;
+  /** ほかのタブが localStorage を書いた（storage イベント） */
+  deckStorageChanged: (key: string | null) => void;
+  /** ページを閉じる前に、待っているデッキの送信を送る */
+  flushDecksOnHide: () => void;
+  /** bfcache から戻った（pageshow persisted） */
+  resumeDecksOnShow: () => void;
+  /** 使用中の枠から、data/cards.json にないカードを外す（押したときだけ） */
+  removeUnknownCards: () => void;
+  /** デッキの控え（ふつう・競合。新しい順） */
+  listDeckBackups: () => DeckBackupEntry[];
+  /** 控えに戻す（ふつうの編集として扱い、同期される。戻す前の今の内容も控えにとる） */
+  restoreDeckBackup: (key: string) => 'ok' | 'gone' | 'full';
   rankedTicket: RankedTicket | null;
   /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
   /** reloaded：ページを読み直したあとのつなぎ直し（「もう1回」の作り直しではない。試合の前の経験値が分からない） */
@@ -353,6 +414,13 @@ interface AppStoreState {
 }
 
 const initial = loadSaved();
+
+/** 枠 i の見本デッキのカード（起動時に空の枠へ入れるもの。見本がなければバランス・最初のデッキ） */
+function slotPresetCards(data: LoadedGameData, i: number): Record<string, number> | null {
+  const decks = data.decks || {};
+  return decks[DECK_SLOT_PRESETS[i]]?.cards || decks['costBalance']?.cards || Object.values(decks)[0]?.cards || null;
+}
+
 if (initial.muted) {
   soundManager.setMuted(true);
 }
@@ -372,9 +440,68 @@ function enqueueEquip(get: () => AppStoreState, slot: string, itemId: string | n
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => {
+  /** 変えて端末に保存する。マイデッキの欄を含むときだけ、デッキもメモリから書く（含むのは saveDecks・同期の入れかえ・起動の手入れ） */
   const savePatch = (patch: Partial<AppStoreState>) => {
     set(patch);
-    persistState(get());
+    persistState(
+      get(),
+      DECK_FIELDS.some((k) => k in patch)
+    );
+  };
+
+  // マイデッキとクラウドのデッキの同期（お財布をサーバーに保存しているときだけ。流れは engine/deckSyncRunner.ts）
+  const deckSyncer = createDeckSync({
+    storage: typeof localStorage !== 'undefined' ? localStorage : null,
+    api: deckApiFor(() => get().onlineServerUrl),
+    loadIdentity: () => loadIdentity(get().onlineServerUrl),
+    isServerMode: () => get().walletMode === 'server',
+    rules: (): DeckRules | null => {
+      const d = get().data;
+      if (!d) return null;
+      return {
+        knownCards: new Set(Object.keys(d.cards || {})),
+        presets: DECK_SLOT_PRESETS.map((_, i) => slotPresetCards(d, i)),
+      };
+    },
+    getLocal: (): LocalDecks => ({ active: get().activeCustomSlot, slots: get().customDecks }),
+    readStoredLocal: (): LocalDecks | null => {
+      const saved = loadSaved();
+      if (!Array.isArray(saved.customDecks) || saved.customDecks.length !== 4) return null;
+      const a = saved.activeCustomSlot;
+      return { active: typeof a === 'number' && a >= 0 && a < 4 ? a : 0, slots: saved.customDecks };
+    },
+    setLocal: (next) => {
+      const decks = {
+        customDecks: next.slots,
+        activeCustomSlot: next.active,
+        customDeck: { ...(next.slots[next.active]?.cards || {}) },
+      };
+      set(decks);
+      // デッキの欄だけを書く：同期の入れかえ・書き戻しで、ほかのタブが書いたデッキ以外の値（コイン・戦績など）を巻き戻さない
+      persistDecksOnly(decks);
+    },
+    reloadLocal: () => {
+      const saved = loadSaved();
+      if (!Array.isArray(saved.customDecks) || saved.customDecks.length !== 4) return;
+      const active =
+        typeof saved.activeCustomSlot === 'number' && saved.activeCustomSlot >= 0 && saved.activeCustomSlot < 4
+          ? saved.activeCustomSlot
+          : 0;
+      // ほかのタブがすでに保存した内容なので、書き戻さない
+      set({ customDecks: saved.customDecks, activeCustomSlot: active, customDeck: { ...(saved.customDecks[active]?.cards || {}) } });
+    },
+    setStatus: (deckSync) => set({ deckSync }),
+    now: () => Date.now(),
+    lock:
+      typeof navigator !== 'undefined' && navigator.locks
+        ? <T,>(fn: () => Promise<T>) => navigator.locks.request('castlefield-deck-sync', fn) as Promise<T>
+        : undefined,
+  });
+
+  /** マイデッキを変えた：系譜の印を付けてから端末に保存し、サーバー保存なら 600ms まとめて送る（端末保存なら送らない） */
+  const saveDecks = (patch: Partial<AppStoreState>) => {
+    deckSyncer.noteEdit();
+    savePatch(patch);
   };
 
   /** サーバーのレベルの返事を、store と端末に写す（userId つき） */
@@ -443,6 +570,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     inBattle: false,
     walletMode: initial.walletMode ?? 'local',
     walletMessage: null,
+    deckSync: { status: 'idle', message: null },
     serverProgress: initial.walletMode === 'server' ? (initial.serverProgress ?? null) : null,
     levelRewards: [],
     claimingLevel: false,
@@ -474,28 +602,48 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               ? 'costBalance'
               : deckKeys[0] || 'balanced';
         const fallbackCards = data.decks?.['costBalance']?.cards || data.decks?.[firstDeckKey]?.cards || {};
-        const slotPresets = ['costBalance', 'costAssault', 'costDefense', 'costSpell'];
-        const existingCustom = get().customDeck;
-        const currentSlots = get().customDecks;
+        // 読み込みのあいだに、ほかのタブがデッキを書いたかもしれない：端末に今ある値から作る
+        const nowSaved = loadSaved();
+        const storedOk = Array.isArray(nowSaved.customDecks) && nowSaved.customDecks.length === 4;
+        const existingCustom = storedOk ? (nowSaved.customDeck ?? {}) : get().customDeck;
+        const currentSlots = storedOk ? nowSaved.customDecks! : get().customDecks;
+        const storedActive = nowSaved.activeCustomSlot;
+        const slotIdx =
+          storedOk && typeof storedActive === 'number' && storedActive >= 0 && storedActive < 4 ? storedActive : get().activeCustomSlot;
         const seededSlots: CustomDeckSlot[] = [0, 1, 2, 3].map((i) => {
           const cur = currentSlots[i];
           if (cur && Object.keys(cur.cards || {}).length > 0) return cur;
           if (i === 0 && existingCustom && Object.keys(existingCustom).length > 0) {
             return { name: cur?.name || 'デッキ1', cards: { ...existingCustom } };
           }
-          const presetKey = slotPresets[i];
-          const src = data.decks?.[presetKey]?.cards || fallbackCards;
-          return { name: cur?.name || `デッキ${i + 1}`, cards: { ...src } };
+          // 見本（印を付ける。クラウドの同期は、使用中でない見本の枠を送らない）
+          const preset = slotPresetCards(data, i);
+          const name = cur?.name || `デッキ${i + 1}`;
+          return preset && name === `デッキ${i + 1}`
+            ? { name, cards: { ...preset }, preset: DECK_SLOT_PRESETS[i] }
+            : { name, cards: { ...(preset || fallbackCards) } };
         });
-        const slotIdx = get().activeCustomSlot;
-        const seededCustom = { ...(seededSlots[slotIdx]?.cards || fallbackCards) };
-        savePatch({
-          data,
-          loading: false,
-          selectedDeckId: firstDeckKey,
-          customDecks: seededSlots,
-          customDeck: seededCustom,
-        });
+        // 前の保存（印がない）：名前もカードも見本と同じ枠に印を付ける
+        const markedSlots = markPresetSlots(seededSlots, DECK_SLOT_PRESETS.map((_, i) => slotPresetCards(data, i)));
+        const seededCustom = { ...(markedSlots[slotIdx]?.cards || fallbackCards) };
+        const decksChanged =
+          !storedOk ||
+          !sameLocalDecks({ active: slotIdx, slots: markedSlots }, { active: slotIdx, slots: nowSaved.customDecks! });
+        if (decksChanged) {
+          // 見本を入れた・印を直した：デッキを書く（系譜の印を付けてから）
+          deckSyncer.noteWrite();
+          savePatch({
+            data,
+            loading: false,
+            selectedDeckId: firstDeckKey,
+            customDecks: markedSlots,
+            activeCustomSlot: slotIdx,
+            customDeck: seededCustom,
+          });
+        } else {
+          set({ customDecks: markedSlots, activeCustomSlot: slotIdx, customDeck: seededCustom });
+          savePatch({ data, loading: false, selectedDeckId: firstDeckKey });
+        }
       } catch (e) {
         set({ loading: false, error: e instanceof Error ? e.message : String(e) });
       }
@@ -555,8 +703,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (!src) return;
       soundManager.play('tap');
       const idx = get().activeCustomSlot;
-      const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: { ...src } } : s));
-      savePatch({ customDecks: nextSlots, customDeck: { ...src }, selectedDeckId: 'custom' });
+      const nextSlots = get().customDecks.map((s, i) => (i === idx ? edited(s, { cards: { ...src } }) : s));
+      saveDecks({ customDecks: nextSlots, customDeck: { ...src }, selectedDeckId: 'custom' });
     },
     updateCustomDeckCard: (cardKey, delta) => {
       const next = { ...get().customDeck };
@@ -566,32 +714,40 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       else next[cardKey] = updated;
       soundManager.play('tap');
       const idx = get().activeCustomSlot;
-      const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: next } : s));
-      savePatch({ customDecks: nextSlots, customDeck: next, selectedDeckId: 'custom' });
+      const nextSlots = get().customDecks.map((s, i) => (i === idx ? edited(s, { cards: next }) : s));
+      saveDecks({ customDecks: nextSlots, customDeck: next, selectedDeckId: 'custom' });
     },
     resetCustomDeck: () => {
-      const decks = get().data?.decks || {};
-      const slotPresets = ['costBalance', 'costAssault', 'costDefense', 'costSpell'];
+      const data = get().data;
       const idx = get().activeCustomSlot;
-      const base = decks[slotPresets[idx]]?.cards || decks['costBalance']?.cards || Object.values(decks)[0]?.cards || {};
+      const base = (data && slotPresetCards(data, idx)) || {};
       soundManager.play('tap');
-      const nextSlots = get().customDecks.map((s, i) => (i === idx ? { ...s, cards: { ...base } } : s));
-      savePatch({ customDecks: nextSlots, customDeck: { ...base }, selectedDeckId: 'custom' });
+      // 初期に戻す＝見本に戻す。名前も「デッキN」なら見本の印を付ける（送らない）
+      const nextSlots = get().customDecks.map((s, i) => {
+        if (i !== idx) return s;
+        const plain = edited(s, { cards: { ...base } });
+        return plain.name === `デッキ${idx + 1}` ? { ...plain, preset: DECK_SLOT_PRESETS[idx] } : plain;
+      });
+      saveDecks({ customDecks: nextSlots, customDeck: { ...base }, selectedDeckId: 'custom' });
     },
     selectCustomSlot: (slot) => {
       const idx = Math.max(0, Math.min(3, slot));
       const slots = get().customDecks;
       const picked = slots[idx]?.cards || {};
       soundManager.play('tap');
-      savePatch({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
+      if (idx === get().activeCustomSlot) {
+        // デッキは変えない（選び直しただけ）：デッキの欄は書かない
+        set({ customDeck: { ...picked } });
+        savePatch({ selectedDeckId: 'custom' });
+      } else saveDecks({ activeCustomSlot: idx, customDeck: { ...picked }, selectedDeckId: 'custom' });
     },
     renameCustomDeck: (slot, name) => {
       const idx = Math.max(0, Math.min(3, slot));
       const cleaned = name.slice(0, 14);
       const nextSlots = get().customDecks.map((s, i) =>
-        i === idx ? { ...s, name: cleaned || `デッキ${idx + 1}` } : s
+        i === idx ? edited(s, { name: cleaned || `デッキ${idx + 1}` }) : s
       );
-      savePatch({ customDecks: nextSlots });
+      saveDecks({ customDecks: nextSlots });
     },
     importCustomDeck: (cards, name) => {
       soundManager.play('tap');
@@ -601,7 +757,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const nextSlots = get().customDecks.map((s, i) =>
         i === idx ? { name: cleanedName || s.name || `デッキ${idx + 1}`, cards: nextCards } : s
       );
-      savePatch({ customDecks: nextSlots, customDeck: nextCards, selectedDeckId: 'custom' });
+      saveDecks({ customDecks: nextSlots, customDeck: nextCards, selectedDeckId: 'custom' });
     },
     setQuality: (quality) => {
       soundManager.play('tap');
@@ -871,6 +1027,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (!w.ok) return { ok: false, reason: w.reason };
         get().applyWallet(w);
         savePatch({ walletMode: 'server' });
+        void get().syncDecks('start');
         void get().syncEquipmentToServer();
         void get().refreshProgress();
         void get().loadPeriodMissions();
@@ -885,8 +1042,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       try {
         const r = await transferApi.redeem(onlineServerUrl, code.trim());
         if (!r.ok) return { ok: false, reason: r.reason || '引き継げませんでした' };
+        // 別のアカウントになった：動いている同期を取り消し、同期の記録を消す（控えは残す）。このあと取り込みから
+        deckSyncer.reset();
         savePatch({ walletMode: 'server', rankedSummary: null, ...(r.name ? { playerName: r.name } : {}) });
         await get().refreshWallet();
+        void get().syncDecks('start');
         await get().loadEquipmentFromServer();
         return { ok: true };
       } catch (e) {
@@ -896,11 +1056,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     disableServerWallet: () => {
       // 端末のお財布に戻す（今の写しから続ける。サーバーの値はそのまま残る）
+      deckSyncer.cancel();
       savePatch({ walletMode: 'local', serverProgress: null });
       set({ periodMissions: null, levelRewards: [], serverRecord: null });
     },
 
     forgetServerAccount: () => {
+      deckSyncer.reset();
       clearIdentity();
       savePatch({ walletMode: 'local', rankedSummary: null, friendRequestCount: 0, serverProgress: null });
       set({ periodMissions: null, levelRewards: [], serverRecord: null });
@@ -1044,5 +1206,35 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     setWalletMessage: (walletMessage) => set({ walletMessage }),
+
+    syncDecks: (trigger = 'start') => deckSyncer.sync(trigger),
+    deckStorageChanged: (key) => deckSyncer.storageChanged(key, STORAGE_KEY),
+    flushDecksOnHide: () => deckSyncer.flushOnHide(),
+    resumeDecksOnShow: () => deckSyncer.resumeAfterShow(),
+    removeUnknownCards: () => {
+      const known = get().data?.cards || {};
+      const idx = get().activeCustomSlot;
+      const slot = get().customDecks[idx];
+      if (!slot) return;
+      const cards = Object.fromEntries(Object.entries(slot.cards || {}).filter(([k]) => Object.prototype.hasOwnProperty.call(known, k)));
+      if (Object.keys(cards).length === Object.keys(slot.cards || {}).length) return;
+      soundManager.play('tap');
+      const nextSlots = get().customDecks.map((s, i) => (i === idx ? edited(s, { cards }) : s));
+      saveDecks({ customDecks: nextSlots, customDeck: { ...cards } });
+    },
+    listDeckBackups: () => deckSyncer.listBackups(),
+    restoreDeckBackup: (key) => {
+      const taken = deckSyncer.takeBackup(key);
+      if (!taken.ok) return taken.reason;
+      const decks = taken.decks;
+      soundManager.play('tap');
+      saveDecks({
+        customDecks: decks.slots,
+        activeCustomSlot: decks.active,
+        customDeck: { ...(decks.slots[decks.active]?.cards || {}) },
+        selectedDeckId: 'custom',
+      });
+      return 'ok';
+    },
   };
 });
