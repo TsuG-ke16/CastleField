@@ -342,16 +342,24 @@ fn action_log_replays_to_the_same_board() {
             let ids = castlefield_core::ai::mulligan_choice(&game, pid);
             let _ = game.mulligan(pid, &ids);
         }
-        // 人が出せないカードを出そうとした（ok: false）のも記録して、当て直しても ok: false になる
+        // 断られて盤面も変わらない操作（ok: false）・始まったあとの start は記録しない（記録が限りなく増えないように）
+        let n = game.take_action_log();
         assert!(!game.play_card("no_such_card", None).ok);
+        assert!(!game.mulligan("p1", &[]).ok);
+        let _ = game.start();
+        assert!(game.take_action_log().is_empty());
+        assert!(game.action_log_intact());
+        let mut log_head = n;
         let mut steps = 0;
         while game.phase() != "gameOver" && steps < 400 {
             let pid = game.acting_player_id().to_string();
             run_cpu_turn(&mut game, &pid, CpuStrategy::Smart, &mut rng);
             steps += 1;
         }
-        let log = game.take_action_log();
+        log_head.extend(game.take_action_log());
+        let log = log_head;
         assert!(log.len() > 10, "{}", log.len());
+        // 断られても盤面が変わった操作（手札が多すぎるときの end_turn は、捨てる場面に進む）は ok: false のまま残り、当て直しでも同じ結果になる
         assert!(game.take_action_log().is_empty(), "出したら空になる");
 
         let mut again = Game::new(cfg).unwrap();

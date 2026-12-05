@@ -5,12 +5,13 @@
 //! 起動したら、作り方から Game を作り、記録した操作を順に当て直す（AI は動かさない）。
 //! 部屋のほかの情報（席・席の鍵・seq・経験値やランクを反映したかの印など）も一緒に置く。
 //!
-//! - `live_rooms`：部屋のキー（合言葉 / `ranked:…`）→ 部屋の情報（JSON）
-//! - `live_room_ops`：(部屋のキー, 何番目) → 操作1つ（JSON）。操作のたびに、増えたぶんだけ足す
+//! - `live_rooms`：部屋のキー（合言葉 / `ranked:…`）→ 部屋の情報（JSON。`gameId` はその試合の ID）
+//! - `live_room_ops`：(試合の ID, 何番目) → 操作1つ（JSON）。操作のたびに、増えたぶんだけ足す。
+//!   試合の ID で分けるので、同じ合言葉で作り直した部屋や「もう1回」の新しい試合の記録を、古い部屋の後片付けで消さない
 //!
 //! 送り直し用の知らせ（ring）と WebSocket の接続の数は置かない（つなぎ直した人には盤面を送る）。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use redb::{Database, ReadableTable, TableDefinition};
@@ -23,7 +24,7 @@ use castlefield_core::game::Game;
 use castlefield_core::rng::Mulberry32;
 
 use crate::ranked::MatchResult;
-use crate::{missions, AppState, RankedMeta, Room, ROOM_EXPIRE_MS};
+use crate::{missions, util, AppState, RankedMeta, Room, ROOM_EXPIRE_MS};
 
 pub(crate) const LIVE_ROOMS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("live_rooms");
 pub(crate) const LIVE_OPS_TABLE: TableDefinition<(&str, u64), &str> =
@@ -31,6 +32,14 @@ pub(crate) const LIVE_OPS_TABLE: TableDefinition<(&str, u64), &str> =
 
 /// 保存の形の版（形を変えたら上げる。違う版の部屋は作り直さずに捨てる）
 const LIVE_VERSION: u32 = 1;
+
+/// 1試合で保存する操作の数の上限（ゲームの数値ではなく、保存の上限。ふつうの試合は数百）。
+/// 超えたら、その部屋は保存をやめる（記録を消してログに出す。試合はメモリのまま続く）
+pub const MAX_OPS_PER_GAME: usize = 10_000;
+
+/// seq・最後に人がいた時刻だけが変わったときは、前の保存からこれだけたつまで書かない
+/// （getState・WebSocket のつなぎ直しのたびに書かないように）
+pub const SOFT_SAVE_MS: i64 = 60_000;
 
 /// 足すデッキ（ランクマッチのクラウドのデッキ）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -108,8 +117,10 @@ struct LiveRanked {
 #[serde(rename_all = "camelCase")]
 struct LiveRoom {
     version: u32,
+    /// 今の試合の ID（`live_room_ops` のキー）
+    game_id: String,
     recipe: GameRecipe,
-    /// この試合の操作の数（`live_room_ops` の 0..opsLen）
+    /// この試合の操作の数（`live_room_ops` の (gameId, 0..opsLen)）
     ops_len: u64,
     /// 当て直したあとの盤面が同じかを確かめる値（`board_digest`）
     digest: String,
@@ -163,44 +174,126 @@ fn dberr<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-fn delete_in(txn: &redb::WriteTransaction, key: &str) -> Result<(), String> {
-    txn.open_table(LIVE_ROOMS_TABLE)
-        .map_err(dberr)?
-        .remove(key)
-        .map_err(dberr)?;
+/// その試合の操作を消す
+fn delete_ops_in(txn: &redb::WriteTransaction, game_id: &str) -> Result<(), String> {
     txn.open_table(LIVE_OPS_TABLE)
         .map_err(dberr)?
-        .retain_in((key, 0u64)..=(key, u64::MAX), |_, _| false)
+        .retain_in((game_id, 0u64)..=(game_id, u64::MAX), |_, _| false)
         .map_err(dberr)?;
     Ok(())
 }
 
-/// 部屋の記録を消す（後片付け・全員が出たとき・作り直せなかったとき）
-pub(crate) fn delete_room(db: &Database, key: &str) {
-    let r = (|| -> Result<(), String> {
-        let txn = db.begin_write().map_err(dberr)?;
-        delete_in(&txn, key)?;
-        txn.commit().map_err(dberr)?;
-        Ok(())
-    })();
-    if let Err(e) = r {
-        eprintln!("live rooms: {} を消せませんでした: {e}", key_for_log(key));
+/// 部屋の情報を消す。`game_id` があれば、その試合の記録のときだけ消す（同じキーの新しい部屋の記録は残す）
+fn delete_meta_in(
+    txn: &redb::WriteTransaction,
+    key: &str,
+    game_id: Option<&str>,
+) -> Result<(), String> {
+    let mut rooms = txn.open_table(LIVE_ROOMS_TABLE).map_err(dberr)?;
+    if let Some(gid) = game_id {
+        let current = rooms
+            .get(key)
+            .map_err(dberr)?
+            .and_then(|v| serde_json::from_str::<Value>(v.value()).ok())
+            .and_then(|v| v["gameId"].as_str().map(String::from));
+        if current.as_deref() != Some(gid) {
+            return Ok(());
+        }
+    }
+    rooms.remove(key).map_err(dberr)?;
+    Ok(())
+}
+
+/// 部屋の記録を消す（部屋のキー, 試合の ID）。まとめて1つのトランザクションで
+pub(crate) fn delete_rooms(db: &Database, items: &[(String, String)]) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let txn = db.begin_write().map_err(dberr)?;
+    for (key, gid) in items {
+        delete_meta_in(&txn, key, Some(gid))?;
+        delete_ops_in(&txn, gid)?;
+    }
+    txn.commit().map_err(dberr)
+}
+
+/// 後片付けで消した部屋の記録を消す（rooms の鍵を離してから呼ぶ）。失敗したらログに出す
+pub(crate) fn delete_swept(state: &AppState, items: &[(String, String)]) {
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = delete_rooms(&db, items) {
+        let keys: Vec<String> = items.iter().map(|(k, _)| key_for_log(k)).collect();
+        eprintln!(
+            "live rooms: 後片付けした部屋の記録を消せませんでした（{}）: {e}",
+            keys.join("・")
+        );
     }
 }
 
 impl Room {
+    /// この部屋を保存する部屋にする（部屋のキーと、今の試合の作り方を覚える）
+    pub fn start_saving(&mut self, key: String, recipe: GameRecipe) {
+        self.key = key;
+        self.recipe = Some(recipe);
+        self.game_id = format!("g_{}", util::random_hex(8));
+    }
+
+    /// 新しい試合にする（「もう1回」）。作り方と Game を入れかえ、前の試合の操作は次の保存で消す
+    pub fn replace_game(&mut self, recipe: GameRecipe, game: Game) {
+        self.game = game;
+        self.recipe = Some(recipe);
+        if !self.game_id.is_empty() {
+            self.stale_game_ids.push(std::mem::take(&mut self.game_id));
+        }
+        self.game_id = format!("g_{}", util::random_hex(8));
+        self.ops.clear();
+        self.saved_ops = 0;
+        self.saved_digest.clear();
+    }
+
+    /// 保存をやめる（記録を消してログに出す）。試合はメモリのまま続く
+    fn stop_saving(&mut self, state: &AppState, why: &str) {
+        self.persist_off = true;
+        let mut items = vec![(self.key.clone(), self.game_id.clone())];
+        items.extend(self.stale_game_ids.drain(..).map(|g| (self.key.clone(), g)));
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        let r = delete_rooms(&db, &items);
+        eprintln!(
+            "live rooms: {} の保存をやめました: {why}{}",
+            key_for_log(&self.key),
+            r.err()
+                .map(|e| format!("（記録も消せませんでした: {e}）"))
+                .unwrap_or_default()
+        );
+    }
+
     /// 部屋を保存する（状態を変えたあとに、部屋の鍵を持ったまま呼ぶ）。Game の操作の記録のうち、まだ置いていないぶんを足し、
-    /// 部屋の情報を書きかえる（1つの書き込みのトランザクション）。席の鍵が1つも残っていなければ（全員が出た）、記録を消す。
-    /// 作り方のない部屋（テストで直に作ったもの）・片付けた部屋は保存しない
-    pub fn persist(&mut self, state: &AppState) {
-        if self.removed || self.key.is_empty() {
-            return;
+    /// 部屋の情報を書きかえる（1つの書き込みのトランザクション）。
+    /// - 席の鍵が1つも残っていなければ（全員が出た）、記録を消す
+    /// - 何も変わっていなければ書かない。seq・最後に人がいた時刻だけが変わったときは `SOFT_SAVE_MS` ごとに書く
+    /// - 作り方のない部屋（テストで直に作ったもの）・片付けた部屋・保存をやめた部屋は何もしない（Ok）
+    ///
+    /// 書けなかったら Err（反映した印の保存に失敗したら、反映しないために使う）
+    pub fn persist(&mut self, state: &AppState) -> Result<(), String> {
+        if self.removed || self.persist_off || self.key.is_empty() {
+            return Ok(());
         }
         let Some(recipe) = self.recipe.clone() else {
-            return;
+            return Ok(());
         };
+        if !self.game.action_log_intact() {
+            // 操作の途中で panic した：記録が信じられないので、保存をやめる
+            self.stop_saving(state, "操作の記録が途中で切れました");
+            return Ok(());
+        }
         for a in self.game.take_action_log() {
             self.ops.push(a.to_json_string());
+        }
+        if self.ops.len() > MAX_OPS_PER_GAME {
+            self.stop_saving(
+                state,
+                &format!("1試合の操作が {MAX_OPS_PER_GAME} を超えました"),
+            );
+            return Ok(());
         }
         let tokens: BTreeMap<String, String> = state
             .tokens
@@ -210,18 +303,37 @@ impl Room {
             .filter(|(_, (k, _))| *k == self.key)
             .map(|(t, (_, seat))| (t.clone(), seat.clone()))
             .collect();
-        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         if tokens.is_empty() {
-            delete_room(&db, &self.key);
+            let mut items = vec![(self.key.clone(), self.game_id.clone())];
+            items.extend(
+                self.stale_game_ids
+                    .iter()
+                    .map(|g| (self.key.clone(), g.clone())),
+            );
+            let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+            delete_rooms(&db, &items).map_err(|e| {
+                eprintln!(
+                    "live rooms: {} を消せませんでした: {e}",
+                    key_for_log(&self.key)
+                );
+                e
+            })?;
+            self.stale_game_ids.clear();
             self.saved_ops = 0;
-            self.ops_reset = false;
-            return;
+            self.saved_meta.clear();
+            self.saved_digest.clear();
+            return Ok(());
         }
-        let meta = LiveRoom {
+        let new_ops = self.ops.len() != self.saved_ops;
+        if new_ops || self.saved_digest.is_empty() {
+            self.saved_digest = board_digest(&self.game);
+        }
+        let mut meta = LiveRoom {
             version: LIVE_VERSION,
+            game_id: self.game_id.clone(),
             recipe,
             ops_len: self.ops.len() as u64,
-            digest: board_digest(&self.game),
+            digest: self.saved_digest.clone(),
             ai_rng: self.ai_rng.state(),
             seats: self.seats.clone().into_iter().collect(),
             cpu_seats: self.cpu_seats.clone(),
@@ -233,36 +345,38 @@ impl Room {
                 applied: m.applied.clone(),
             }),
             tokens,
-            seq: self.seq,
+            seq: 0,
             progress_recorded: self.progress_recorded,
             match_stats: self.match_stats.clone().into_iter().collect(),
             rematch_votes: self.rematch_votes.clone(),
             left: self.left.clone(),
             cosmetics: self.cosmetics.clone(),
             last_action_at: self.last_action_at,
-            last_seen_at: self.last_seen_at,
+            last_seen_at: 0,
         };
-        let Ok(meta_json) = serde_json::to_string(&meta) else {
-            return;
-        };
+        // seq と最後に人がいた時刻を除いた中身で、変わったかを比べる
+        let hard = serde_json::to_string(&meta).map_err(dberr)?;
+        let now = (state.clock)();
+        let hard_changed = new_ops || !self.stale_game_ids.is_empty() || hard != self.saved_meta;
+        let soft_changed = self.seq != self.saved_seq || self.last_seen_at != self.saved_seen;
+        if !hard_changed && !(soft_changed && now - self.saved_at >= SOFT_SAVE_MS) {
+            return Ok(());
+        }
+        meta.seq = self.seq;
+        meta.last_seen_at = self.last_seen_at;
+        let meta_json = serde_json::to_string(&meta).map_err(dberr)?;
         let key = self.key.clone();
-        let (reset, from) = if self.ops_reset {
-            (true, 0)
-        } else {
-            (false, self.saved_ops)
-        };
+        let gid = self.game_id.clone();
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let r = (|| -> Result<(), String> {
             let txn = db.begin_write().map_err(dberr)?;
+            for old in &self.stale_game_ids {
+                delete_ops_in(&txn, old)?;
+            }
             {
                 let mut ops = txn.open_table(LIVE_OPS_TABLE).map_err(dberr)?;
-                if reset {
-                    ops.retain_in((key.as_str(), 0u64)..=(key.as_str(), u64::MAX), |_, _| {
-                        false
-                    })
-                    .map_err(dberr)?;
-                }
-                for (i, op) in self.ops.iter().enumerate().skip(from) {
-                    ops.insert((key.as_str(), i as u64), op.as_str())
+                for (i, op) in self.ops.iter().enumerate().skip(self.saved_ops) {
+                    ops.insert((gid.as_str(), i as u64), op.as_str())
                         .map_err(dberr)?;
                 }
                 txn.open_table(LIVE_ROOMS_TABLE)
@@ -276,22 +390,21 @@ impl Room {
         match r {
             Ok(()) => {
                 self.saved_ops = self.ops.len();
-                self.ops_reset = false;
+                self.stale_game_ids.clear();
+                self.saved_meta = hard;
+                self.saved_seq = self.seq;
+                self.saved_seen = self.last_seen_at;
+                self.saved_at = now;
+                Ok(())
             }
-            Err(e) => eprintln!(
-                "live rooms: {} を保存できませんでした: {e}",
-                key_for_log(&self.key)
-            ),
+            Err(e) => {
+                eprintln!(
+                    "live rooms: {} を保存できませんでした: {e}",
+                    key_for_log(&self.key)
+                );
+                Err(e)
+            }
         }
-    }
-
-    /// 新しい試合にする（「もう1回」）。作り方と Game を入れかえ、保存してある前の試合の操作は次の保存で消す
-    pub fn replace_game(&mut self, recipe: GameRecipe, game: Game) {
-        self.game = game;
-        self.recipe = Some(recipe);
-        self.ops.clear();
-        self.saved_ops = 0;
-        self.ops_reset = true;
     }
 }
 
@@ -312,12 +425,26 @@ fn rebuild(
     if meta.tokens.is_empty() {
         return Err("席の鍵がありません".into());
     }
+    if meta.ops_len > MAX_OPS_PER_GAME as u64 {
+        return Err(format!("操作の数が多すぎます（{}）", meta.ops_len));
+    }
+    let gid = meta.game_id.as_str();
+    let rows = ops_table
+        .range((gid, 0u64)..=(gid, u64::MAX))
+        .map_err(dberr)?
+        .count() as u64;
+    if rows != meta.ops_len {
+        return Err(format!(
+            "操作の数が合いません（記録 {}・実際 {rows}）",
+            meta.ops_len
+        ));
+    }
     let mut game = meta.recipe.build(&state.base_config)?;
-    let mut ops: Vec<String> = Vec::with_capacity(meta.ops_len as usize);
+    let mut ops: Vec<String> = Vec::with_capacity(rows as usize);
     for i in 0..meta.ops_len {
         let text = ops_table
-            .get((key, i))
-            .map_err(|e| e.to_string())?
+            .get((gid, i))
+            .map_err(dberr)?
             .ok_or_else(|| format!("{i}番目の操作がありません"))?
             .value()
             .to_string();
@@ -331,14 +458,17 @@ fn rebuild(
     }
     let _ = game.drain_events();
     let _ = game.take_action_log();
-    if board_digest(&game) != meta.digest {
+    let digest = board_digest(&game);
+    if digest != meta.digest {
         return Err("やり直した盤面が、保存した盤面と違います（データが変わった？）".into());
     }
     let mut room = Room::new(game, 0);
     room.key = key.to_string();
     room.recipe = Some(meta.recipe);
+    room.game_id = meta.game_id;
     room.saved_ops = ops.len();
     room.ops = ops;
+    room.saved_digest = digest;
     room.ai_rng = Mulberry32::new(meta.ai_rng);
     room.seats = meta.seats.into_iter().collect();
     room.cpu_seats = meta.cpu_seats;
@@ -362,15 +492,23 @@ fn rebuild(
         meta.last_action_at
     };
     room.last_seen_at = meta.last_seen_at;
+    // 次の保存で、変わっていなければ書かないように（seq・時刻は作り直した値）
+    room.saved_seq = room.seq;
+    room.saved_seen = room.last_seen_at;
+    room.saved_at = now;
     Ok(room)
 }
 
+/// 作り直した部屋（部屋のキー, 部屋, 席の鍵, 保存していた最後の操作の時刻）
+type Restored = (String, Room, BTreeMap<String, String>, i64);
+
 /// 起動のとき：保存してある部屋を全部作り直して、部屋・席の鍵・ランクマッチの「対戦が決まった」知らせに入れる。
-/// 作り直せなかった部屋（記録が壊れている・データが変わった・古すぎる）は、記録を消してログに出す（サーバーは止めない）。
+/// 作り直せなかった部屋（記録が壊れている・データが変わった・古すぎる・作り直しの途中で panic した）は、
+/// 記録を消してログに出す（サーバーは止めない）。どの部屋にも属さない操作の記録も消す。
 /// 返り値は（作り直した数, 捨てた数）
 pub(crate) fn restore_rooms(state: &AppState) -> (usize, usize) {
     let now = (state.clock)();
-    let mut restored: Vec<(String, Room, BTreeMap<String, String>)> = Vec::new();
+    let mut restored: Vec<Restored> = Vec::new();
     let mut dropped: Vec<(String, String)> = Vec::new();
     {
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -389,9 +527,15 @@ pub(crate) fn restore_rooms(state: &AppState) -> (usize, usize) {
                     }
                 };
                 let tokens = meta.tokens.clone();
-                match rebuild(state, &ops, &key, meta, now) {
-                    Ok(room) => restored.push((key, room, tokens)),
-                    Err(e) => dropped.push((key, e)),
+                let last_action_at = meta.last_action_at;
+                // 記録がおかしくて作り直しの途中で panic しても、その部屋を捨てるだけにする（起動を止めない）
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    rebuild(state, &ops, &key, meta, now)
+                }));
+                match r {
+                    Ok(Ok(room)) => restored.push((key, room, tokens, last_action_at)),
+                    Ok(Err(e)) => dropped.push((key, e)),
+                    Err(_) => dropped.push((key, "作り直しの途中で止まりました（panic）".into())),
                 }
             }
             Ok(())
@@ -401,30 +545,64 @@ pub(crate) fn restore_rooms(state: &AppState) -> (usize, usize) {
         }
         for (key, why) in &dropped {
             eprintln!("live rooms: {} を捨てました: {why}", key_for_log(key));
-            delete_room(&db, key);
+        }
+        // 捨てた部屋の情報と、どの部屋の今の試合でもない操作の記録を消す
+        let keep: HashSet<String> = restored.iter().map(|r| r.1.game_id.clone()).collect();
+        let clean = (|| -> Result<(), String> {
+            let txn = db.begin_write().map_err(dberr)?;
+            for (key, _) in &dropped {
+                delete_meta_in(&txn, key, None)?;
+            }
+            txn.open_table(LIVE_OPS_TABLE)
+                .map_err(dberr)?
+                .retain(|(gid, _), _| keep.contains(gid))
+                .map_err(dberr)?;
+            txn.commit().map_err(dberr)
+        })();
+        if let Err(e) = clean {
+            eprintln!("live rooms: 捨てた部屋の記録を消せませんでした: {e}");
         }
     }
     let n = restored.len();
+    // ランクマッチ：待合室で「対戦が決まった」を聞き直せるように（ページを読み直した人がつなぎ直すため）。
+    // 決着した試合は入れない。同じ人の試合がいくつかあれば、最後に操作があったものにする
+    let mut matched: HashMap<String, (i64, MatchResult)> = HashMap::new();
+    for (key, room, tokens, last_action_at) in &restored {
+        let Some(meta) = &room.ranked else { continue };
+        if room.game.phase() == "gameOver" {
+            continue;
+        }
+        for (seat, uid) in meta.users.iter() {
+            let Some((t, _)) = tokens.iter().find(|(_, s)| *s == seat) else {
+                continue;
+            };
+            if matched
+                .get(uid)
+                .is_some_and(|(at, _)| *at >= *last_action_at)
+            {
+                continue;
+            }
+            matched.insert(
+                uid.clone(),
+                (
+                    *last_action_at,
+                    MatchResult::Matched {
+                        room_key: key.clone(),
+                        token: t.clone(),
+                        player_id: seat.clone(),
+                        at: now,
+                    },
+                ),
+            );
+        }
+    }
     let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
     let mut toks = state.tokens.write().unwrap_or_else(|e| e.into_inner());
     let mut mm = state.matchmaker.lock().unwrap_or_else(|e| e.into_inner());
-    for (key, room, tokens) in restored {
-        // ランクマッチ：待合室で「対戦が決まった」を聞き直せるように（ページを読み直した人がつなぎ直すため）
-        if let Some(meta) = &room.ranked {
-            for (seat, uid) in meta.users.iter() {
-                if let Some((t, _)) = tokens.iter().find(|(_, s)| *s == seat) {
-                    mm.results.insert(
-                        uid.clone(),
-                        MatchResult::Matched {
-                            room_key: key.clone(),
-                            token: t.clone(),
-                            player_id: seat.clone(),
-                            at: now,
-                        },
-                    );
-                }
-            }
-        }
+    for (uid, (_, m)) in matched {
+        mm.results.insert(uid, m);
+    }
+    for (key, room, tokens, _) in restored {
         for (t, seat) in tokens {
             toks.insert(t, (key.clone(), seat));
         }
@@ -496,8 +674,7 @@ mod tests {
             extra_decks: Vec::new(),
         };
         let mut room = Room::new(recipe.build(&st.base_config).unwrap(), 5);
-        room.key = "unit-cpu".into();
-        room.recipe = Some(recipe);
+        room.start_saving("unit-cpu".into(), recipe);
         room.seats.insert("p1".into(), "人".into());
         room.seats.insert("p2".into(), "CPU".into());
         room.cpu_seats.push("p2".into());
@@ -515,7 +692,7 @@ mod tests {
         }
         // 作り直したときの初めの値（Room::new の 777 ^ seq）とは違う値にしておく（保存した値が使われるのを確かめる）
         room.ai_rng = Mulberry32::new(0x1234_5678);
-        room.persist(&st);
+        room.persist(&st).unwrap();
         let start_rng = room.ai_rng.state();
         drop(st);
 
@@ -538,6 +715,49 @@ mod tests {
         drop(again);
         drop(restored);
         drop(st2);
+        let _ = std::fs::remove_file(db);
+    }
+
+    /// 1試合の操作が上限を超えたら、保存をやめて記録を消す（試合はメモリのまま続く）
+    #[test]
+    fn too_many_ops_stop_saving_and_drop_the_record() {
+        let db = std::env::temp_dir().join(format!("cf_live_cap_{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let st = crate::create_state(&data_dir(), &db).unwrap();
+        let recipe = GameRecipe {
+            seed: 7,
+            deck_mode: "cost".into(),
+            first_player: Some("p1".into()),
+            setup_decks: None,
+            extra_decks: Vec::new(),
+        };
+        let mut room = Room::new(recipe.build(&st.base_config).unwrap(), 1);
+        room.start_saving("unit-cap".into(), recipe);
+        room.seats.insert("p1".into(), "A".into());
+        st.tokens
+            .write()
+            .unwrap()
+            .insert("tok".into(), ("unit-cap".into(), "p1".into()));
+        room.persist(&st).unwrap();
+        let has_record = |st: &AppState| {
+            let db = st.db.lock().unwrap();
+            let txn = db.begin_read().unwrap();
+            let t = txn.open_table(LIVE_ROOMS_TABLE).unwrap();
+            t.get("unit-cap").unwrap().is_some()
+        };
+        assert!(has_record(&st));
+        room.ops.extend(std::iter::repeat_n(
+            String::from("{}"),
+            MAX_OPS_PER_GAME + 1,
+        ));
+        room.persist(&st).unwrap();
+        assert!(room.persist_off);
+        assert!(!has_record(&st), "記録を消す");
+        // そのあとは保存しない
+        room.seq += 1;
+        room.persist(&st).unwrap();
+        assert!(!has_record(&st));
+        drop(st);
         let _ = std::fs::remove_file(db);
     }
 }

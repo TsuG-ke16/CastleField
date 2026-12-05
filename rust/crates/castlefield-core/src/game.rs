@@ -126,8 +126,10 @@ pub struct Game {
     march_resume: Option<(String, Vec<String>)>,
     events: Vec<GameEvent>,
     /// 呼ばれた操作の記録（`enable_action_log` で始める。サーバーが部屋を保存して、再起動のあとにやり直すため）。
-    /// None なら記録しない。操作の中から呼ぶ操作（play_card → defend など）は記録しない（外から呼んだものだけ）
+    /// None なら記録しない。断られて盤面も変わらなかった操作は残さない。操作の中から呼ぶ操作（play_card → defend など）は記録しない（外から呼んだものだけ）
     action_log: Option<Vec<LoggedAction>>,
+    /// いま中にいる、記録つきの操作の深さ（0 なら外）。操作の途中で panic すると 0 に戻らないので、記録が壊れたと分かる
+    log_depth: u32,
 }
 
 fn beats_element(a: &str, b: &str) -> bool {
@@ -351,6 +353,7 @@ impl Game {
             march_resume: None,
             events: Vec::new(),
             action_log: None,
+            log_depth: 0,
         })
     }
 
@@ -5521,31 +5524,109 @@ impl Game {
         }
     }
 
+    /// 操作の記録が信じられるか（記録していて、途中で panic した操作がない）。false なら、記録を保存してはいけない
+    pub fn action_log_intact(&self) -> bool {
+        self.action_log.is_some() && self.log_depth == 0
+    }
+
     fn logged<R>(
         &mut self,
         action: impl FnOnce() -> GameAction,
         ok_of: impl FnOnce(&R) -> bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        // 記録を外してから中身を呼ぶ（中から呼ばれた操作は記録しない）
-        let Some(mut log) = self.action_log.take() else {
+        if self.action_log.is_none() {
             return f(self);
-        };
+        }
+        // 中から呼ばれた操作は深さが 1 以上なので記録しない。途中で panic したら深さが戻らず、action_log_intact が false になる
+        let outer = self.log_depth == 0;
+        let before = if outer { self.state_fingerprint() } else { 0 };
+        self.log_depth += 1;
         let r = f(self);
-        log.push(LoggedAction {
-            action: action(),
-            ok: ok_of(&r),
-        });
-        self.action_log = Some(log);
+        self.log_depth -= 1;
+        if outer {
+            // 断られた操作（ok: false）は、盤面が変わらなければ残さない（記録が限りなく増えないように）。
+            // 断られても盤面が変わる操作がある（手札が多すぎるときの end_turn は、捨てる場面に進んで ok: false）ので、そのときは残す
+            let ok = ok_of(&r);
+            if ok || self.state_fingerprint() != before {
+                if let Some(log) = self.action_log.as_mut() {
+                    log.push(LoggedAction {
+                        action: action(),
+                        ok,
+                    });
+                }
+            }
+        }
         r
     }
 
-    /// 記録した操作を、もう一度当てる（再起動のあとに部屋を作り直す）。当てた結果の ok を返す
+    /// 盤面（設定・イベント・記録を除く、変わりうる中身すべて）の指紋。同じプロセスの中で、操作の前とあとを比べるだけに使う
+    fn state_fingerprint(&self) -> u64 {
+        use std::fmt::Write as _;
+        use std::hash::Hasher as _;
+        struct H(std::collections::hash_map::DefaultHasher);
+        impl std::fmt::Write for H {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                self.0.write(s.as_bytes());
+                Ok(())
+            }
+        }
+        // フィールドを足したら、ここで止まる（指紋に入れ忘れないように）
+        let Game {
+            config: _,
+            rng,
+            player_order,
+            first_idx,
+            ninja_owner,
+            players,
+            roads,
+            monsters,
+            shared_deck,
+            shared_discard,
+            shared_exhausted,
+            round,
+            turn,
+            current_idx,
+            phase,
+            winner,
+            stage,
+            time,
+            night_rounds_left,
+            weather,
+            pending_defense,
+            next_card_seq,
+            next_soldier_seq,
+            next_monster_seq,
+            monster_cooldown,
+            mulligan_done,
+            march_resume,
+            events: _,
+            action_log: _,
+            log_depth: _,
+        } = self;
+        let mut h = H(std::collections::hash_map::DefaultHasher::new());
+        let _ = write!(
+            h,
+            "{rng:?}|{player_order:?}|{first_idx}|{ninja_owner:?}|{players:?}|{roads:?}|{monsters:?}|{shared_deck:?}|{shared_discard:?}|{shared_exhausted:?}"
+        );
+        let _ = write!(
+            h,
+            "|{round}|{turn}|{current_idx}|{phase}|{winner:?}|{stage}|{time}|{night_rounds_left}|{weather:?}|{pending_defense:?}"
+        );
+        let _ = write!(
+            h,
+            "|{next_card_seq}|{next_soldier_seq}|{next_monster_seq}|{monster_cooldown:?}|{mulligan_done:?}|{march_resume:?}"
+        );
+        h.0.finish()
+    }
+
+    /// 記録した操作を、もう一度当てる（再起動のあとに部屋を作り直す）。当てた結果の ok を返す（記録したときと違えば、データが変わった）
     pub fn apply_action(&mut self, action: &GameAction) -> bool {
         match action {
             GameAction::Start => {
+                let was_ready = self.phase == "ready";
                 let _ = self.start();
-                true
+                was_ready
             }
             GameAction::PlayCard { card_id, target } => self.play_card(card_id, target.as_ref()).ok,
             GameAction::Defend { card_id, target } => self.defend(card_id, target.as_ref()).ok,
@@ -5563,7 +5644,13 @@ impl Game {
     }
 
     pub fn start(&mut self) -> Vec<GameEvent> {
-        self.logged(|| GameAction::Start, |_| true, |g| g.start_inner())
+        // 始まる前（ready）でなければ何もしないので、記録もしない
+        let was_ready = self.phase == "ready";
+        self.logged(
+            || GameAction::Start,
+            move |_| was_ready,
+            |g| g.start_inner(),
+        )
     }
 
     pub fn play_card(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {

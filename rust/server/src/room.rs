@@ -194,10 +194,20 @@ pub struct Room {
     pub ops: Vec<String>,
     /// ops のうち、もう保存したものの数
     pub saved_ops: usize,
-    /// 保存してある操作を、次の保存で消してから書く（「もう1回」で試合が変わった）
-    pub ops_reset: bool,
+    /// 今の試合の ID（保存の `live_room_ops` のキー。「もう1回」で変わる）
+    pub game_id: String,
+    /// 前の試合の ID（「もう1回」のあと。次の保存で、その操作の記録を消す）
+    pub stale_game_ids: Vec<String>,
     /// 後片付けで消した部屋（まだ持っているリクエストがあっても、もう保存しない）
     pub removed: bool,
+    /// 保存をやめた部屋（操作が多すぎる・記録が途中で切れた）
+    pub persist_off: bool,
+    /// 前に保存した部屋の情報（seq・時刻を除く）・盤面の指紋・seq・最後に人がいた時刻・書いた時刻（変わっていなければ書かないため）
+    pub saved_meta: String,
+    pub saved_digest: String,
+    pub saved_seq: u64,
+    pub saved_seen: i64,
+    pub saved_at: i64,
 }
 
 impl Room {
@@ -227,8 +237,15 @@ impl Room {
             recipe: None,
             ops: Vec::new(),
             saved_ops: 0,
-            ops_reset: false,
+            game_id: String::new(),
+            stale_game_ids: Vec::new(),
             removed: false,
+            persist_off: false,
+            saved_meta: String::new(),
+            saved_digest: String::new(),
+            saved_seq: 0,
+            saved_seen: 0,
+            saved_at: 0,
         }
     }
 
@@ -461,9 +478,15 @@ pub fn settle_ranked(state: &AppState, room: &mut Room) {
     }
     let seats = meta.users.clone();
     let match_id = meta.match_id.clone();
-    // 反映する前に「反映した」印を保存する（反映のあとで落ちても、再起動のあとに二重に反映しない。落ちたら反映されないほうを選ぶ）
+    // 反映する前に「反映した」印を保存する（反映のあとで落ちても、再起動のあとに二重に反映しない。落ちたら反映されないほうを選ぶ）。
+    // 印を保存できなければ反映しない（印を戻して、次の操作のときにもう一度試す）
     meta.applied = Some(HashMap::new());
-    room.persist(state);
+    if room.persist(state).is_err() {
+        if let Some(m) = room.ranked.as_mut() {
+            m.applied = None;
+        }
+        return;
+    }
     let winner = room.game.get_state(None).winner.unwrap_or_default();
     let users = [
         (seats[0].1.as_str(), seats[0].0 == winner),
@@ -542,7 +565,8 @@ pub const CHAT_INTERVAL_MS: i64 = 600;
 
 pub const ROOM_RECREATE_MS: i64 = 30 * 1000;
 
-/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す
+/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す。
+/// 返り値は、消した部屋の保存の記録（部屋のキー, 試合の ID）：rooms の鍵を離してから `live::delete_swept` で消す
 /// （残すと、同じ合言葉で作り直した部屋の席を古い鍵で操作できてしまう）。
 /// `joining` は今入ろうとしている合言葉：その部屋が始まる前か決着したあとで、30秒だれもいなければ作り直すために消す
 pub fn sweep_rooms(
@@ -550,7 +574,7 @@ pub fn sweep_rooms(
     rooms: &mut HashMap<String, Arc<Mutex<Room>>>,
     now: i64,
     joining: Option<&str>,
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let removed: Vec<String> = rooms
         .iter()
         .filter(|(key, r)| {
@@ -568,12 +592,20 @@ pub fn sweep_rooms(
         .map(|(k, _)| k.clone())
         .collect();
     if removed.is_empty() {
-        return removed;
+        return Vec::new();
     }
+    let mut records = Vec::new();
     for k in &removed {
         if let Some(r) = rooms.remove(k) {
             // まだこの部屋を持っているリクエストがあっても、もう保存しない（同じ合言葉の新しい部屋の記録を上書きしないように）
-            r.lock().unwrap_or_else(|e| e.into_inner()).removed = true;
+            let mut room = r.lock().unwrap_or_else(|e| e.into_inner());
+            room.removed = true;
+            if !room.game_id.is_empty() {
+                records.push((k.clone(), room.game_id.clone()));
+            }
+            for g in &room.stale_game_ids {
+                records.push((k.clone(), g.clone()));
+            }
         }
     }
     state
@@ -581,14 +613,7 @@ pub fn sweep_rooms(
         .write()
         .unwrap()
         .retain(|_, (pass, _)| !removed.contains(pass));
-    // 保存した記録も消す（再起動のあとに作り直さない）
-    {
-        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        for k in &removed {
-            crate::live::delete_room(&db, k);
-        }
-    }
-    removed
+    records
 }
 
 pub(crate) async fn api_join(
@@ -632,10 +657,15 @@ pub(crate) async fn api_join(
     };
 
     let now = (state.clock)();
+    // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す。
+    // 保存の記録は、rooms の鍵を離してから消す（消すのに時間がかかっても、ほかの部屋を止めないように）
+    let swept = {
+        let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
+        sweep_rooms(&state, &mut rooms, now, Some(&pass))
+    };
+    crate::live::delete_swept(&state, &swept);
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
-        // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す
-        sweep_rooms(&state, &mut rooms, now, Some(&pass));
         if let Some(existing) = rooms.get(&pass) {
             if existing
                 .lock()
@@ -681,8 +711,7 @@ pub(crate) async fn api_join(
                 }
             };
             let mut room = Room::new(game, seq);
-            room.key = pass.clone();
-            room.recipe = Some(recipe);
+            room.start_saving(pass.clone(), recipe);
             room.seen(now);
             let r = Arc::new(Mutex::new(room));
             rooms.insert(pass.clone(), r.clone());
@@ -745,7 +774,7 @@ pub(crate) async fn api_join(
         .unwrap()
         .insert(token.clone(), (pass, seat_id.clone()));
     // 席の鍵ができてから保存する（鍵のない部屋の記録は消す決まりなので）
-    room_arc
+    let _ = room_arc
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .persist(&state);
@@ -1107,8 +1136,8 @@ pub(crate) async fn api_action(
     settle_ranked(&state, &mut room);
     progress::record_match(&state, &mut room);
     room.push_sync();
-    // 操作のたびに保存する（再起動しても、同じ盤面から続けられるように。live.rs）
-    room.persist(&state);
+    // 操作のたびに保存する（再起動しても、同じ盤面から続けられるように。何も変わっていなければ書かない。live.rs）
+    let _ = room.persist(&state);
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
     let playable = playable_for(&room.game, &seat_id);

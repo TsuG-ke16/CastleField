@@ -475,6 +475,28 @@ async fn rematch_survives_restart() {
 const ROOMS: redb::TableDefinition<&str, &str> = redb::TableDefinition::new("live_rooms");
 const OPS: redb::TableDefinition<(&str, u64), &str> = redb::TableDefinition::new("live_room_ops");
 
+/// 部屋の今の試合の ID（操作の記録のキー）
+fn game_id(txn: &redb::WriteTransaction, key: &str) -> String {
+    let rooms = txn.open_table(ROOMS).unwrap();
+    let meta = rooms.get(key).unwrap().unwrap().value().to_string();
+    let m: Value = serde_json::from_str(&meta).unwrap();
+    m["gameId"].as_str().unwrap().to_string()
+}
+
+/// その部屋の操作の記録の行の数
+fn ops_rows(db: &redb::Database, key: &str) -> usize {
+    let txn = db.begin_write().unwrap();
+    let gid = game_id(&txn, key);
+    let ops = txn.open_table(OPS).unwrap();
+    let n = ops
+        .range((gid.as_str(), 0u64)..=(gid.as_str(), u64::MAX))
+        .unwrap()
+        .count();
+    drop(ops);
+    txn.abort().unwrap();
+    n
+}
+
 /// 6. 記録が壊れている部屋は捨てられ、ほかの部屋は作り直される。全員が出た部屋・古すぎる部屋も作り直さない
 #[tokio::test]
 async fn broken_or_stale_rooms_are_dropped_others_restored() {
@@ -485,8 +507,12 @@ async fn broken_or_stale_rooms_are_dropped_others_restored() {
     let bad_op = join2(&e, "live-bad-op", &a, &b).await;
     let bad_board = join2(&e, "live-bad-board", &a, &b).await;
     let bad_json = join2(&e, "live-bad-json", &a, &b).await;
+    let bad_len = join2(&e, "live-bad-len", &a, &b).await;
+    let huge_len = join2(&e, "live-huge-len", &a, &b).await;
     let gone = join2(&e, "live-gone", &a, &b).await;
-    for s in [&good, &bad_op, &bad_board, &bad_json, &gone] {
+    for s in [
+        &good, &bad_op, &bad_board, &bad_json, &bad_len, &huge_len, &gone,
+    ] {
         steps(&e, s, 6).await;
     }
     // 全員が出た部屋は、記録を消す
@@ -507,27 +533,37 @@ async fn broken_or_stale_rooms_are_dropped_others_restored() {
                 .map(|r| r.unwrap().0.value().to_string())
                 .collect();
             assert!(!keys.contains(&"live-gone".to_string()), "{keys:?}");
-            assert_eq!(keys.len(), 4, "{keys:?}");
+            assert_eq!(keys.len(), 6, "{keys:?}");
         }
+        let edit = |key: &str, f: &dyn Fn(&mut Value)| {
+            let mut rooms = txn.open_table(ROOMS).unwrap();
+            let meta = rooms.get(key).unwrap().unwrap().value().to_string();
+            let mut m: Value = serde_json::from_str(&meta).unwrap();
+            f(&mut m);
+            rooms.insert(key, m.to_string().as_str()).unwrap();
+        };
+        // 当て直した盤面が、保存したときと違う（データが変わったのと同じ）
+        edit("live-bad-board", &|m| {
+            m["digest"] = json!("0000000000000000")
+        });
+        // 操作の数が、実際の行の数と合わない
+        edit("live-bad-len", &|m| {
+            m["opsLen"] = json!(m["opsLen"].as_u64().unwrap() + 1)
+        });
+        // 操作の数がとても大きい（そのまま確保すると落ちる）
+        edit("live-huge-len", &|m| {
+            m["opsLen"] = json!(1_000_000_000_000_000u64)
+        });
         {
+            let gid = game_id(&txn, "live-bad-op");
             let mut ops = txn.open_table(OPS).unwrap();
             // 操作の JSON が壊れている
-            ops.insert(("live-bad-op", 1u64), "{ broken").unwrap();
+            ops.insert((gid.as_str(), 1u64), "{ broken").unwrap();
+            // どの部屋にも属さない操作の記録（起動のときに消える）
+            ops.insert(("g_orphan", 0u64), "{}").unwrap();
         }
         {
             let mut rooms = txn.open_table(ROOMS).unwrap();
-            // 当て直した盤面が、保存したときと違う（データが変わったのと同じ）
-            let meta = rooms
-                .get("live-bad-board")
-                .unwrap()
-                .unwrap()
-                .value()
-                .to_string();
-            let mut m: Value = serde_json::from_str(&meta).unwrap();
-            m["digest"] = json!("0000000000000000");
-            rooms
-                .insert("live-bad-board", m.to_string().as_str())
-                .unwrap();
             // 部屋の情報が読めない
             rooms.insert("live-bad-json", "not json").unwrap();
         }
@@ -538,7 +574,7 @@ async fn broken_or_stale_rooms_are_dropped_others_restored() {
     assert_eq!(snapshot(&e, &toks(&good)).await, before);
     steps(&e, &good, 4).await;
     // 捨てた部屋・全員が出た部屋の鍵は、もう使えない
-    for s in [&bad_op, &bad_board, &bad_json, &gone] {
+    for s in [&bad_op, &bad_board, &bad_json, &bad_len, &huge_len, &gone] {
         for t in toks(s) {
             let (st, r) = req(
                 &e,
@@ -578,4 +614,73 @@ async fn broken_or_stale_rooms_are_dropped_others_restored() {
         let ops = txn.open_table(OPS).unwrap();
         assert_eq!(ops.iter().unwrap().count(), 0, "操作の記録も消える");
     });
+}
+
+/// 断られた操作・何も変えない操作（getState）は記録しない。何度送っても、操作の記録は増えない
+#[tokio::test]
+async fn refused_actions_do_not_grow_the_record() {
+    let mut e = env("refused");
+    let j = post(
+        &e,
+        "/api/join",
+        &json!({ "passphrase": "live-refused", "name": "A", "cpu": true }),
+    )
+    .await;
+    let t = j["token"].as_str().unwrap().to_string();
+    let r = act(&e, &t, "mulligan", json!([[]])).await;
+    assert_eq!(r["result"]["ok"], true);
+    let mut rows0 = 0;
+    e.with_db_stopped(|db| rows0 = ops_rows(db, "live-refused"));
+    for _ in 0..300 {
+        let r = act(&e, &t, "mulligan", json!([[]])).await;
+        assert_eq!(r["result"]["ok"], false);
+        let r = act(&e, &t, "start", json!([])).await;
+        assert_eq!(r["result"]["ok"], true);
+        let _ = act(&e, &t, "getState", json!([])).await;
+    }
+    let mut rows1 = 0;
+    e.with_db_stopped(|db| rows1 = ops_rows(db, "live-refused"));
+    assert_eq!(
+        rows0, rows1,
+        "断られた操作・始まったあとの start は増えない"
+    );
+    assert!(rows0 > 0);
+    let r = act(&e, &t, "getState", json!([])).await;
+    assert_eq!(r["result"]["ok"], true, "作り直せる");
+}
+
+/// 決着したランクの試合（鍵が残っている）と、同じ人の次の試合があるとき、再起動のあとの「対戦が決まった」は次の試合
+#[tokio::test]
+async fn ranked_restore_points_to_the_unfinished_match() {
+    let mut e = env("ranked2");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    // 部屋のキーの並び（rm_9・rm_10）で古い試合が後になるように、番号を進める
+    for i in 0..8 {
+        let j = post(
+            &e,
+            "/api/join",
+            &json!({ "passphrase": format!("pad{i}"), "name": "x" }),
+        )
+        .await;
+        assert_eq!(j["ok"], true);
+    }
+    let s1 = match_ranked(&e, &a, &b).await;
+    let first = s1.values().next().unwrap().clone();
+    let r = act(&e, &first, "surrender", json!([])).await;
+    assert_eq!(r["state"]["phase"], "gameOver");
+    // 画面が leave を送らずに待合室へ戻った → 次の試合
+    let s2 = match_ranked(&e, &a, &b).await;
+    steps(&e, &s2, 6).await;
+    let st = post(&e, "/api/ranked/status", &a).await;
+    assert_eq!(st["finished"], false);
+    e.restart();
+    for u in [&a, &b] {
+        let st2 = post(&e, "/api/ranked/status", u).await;
+        assert_eq!(st2["state"], "matched", "{st2}");
+        assert_eq!(st2["finished"], false, "{st2}");
+        assert!(s2.values().any(|t| st2["token"] == t.as_str()), "{st2}");
+    }
+    let q = post(&e, "/api/ranked/queue", &a).await;
+    assert_eq!(q["state"], "matched", "試合中なのに待ち行列に入らない");
 }
