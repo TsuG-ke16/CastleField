@@ -193,6 +193,8 @@ pub fn record_match(state: &AppState, room: &mut Room) {
         return;
     }
     room.progress_recorded = true;
+    // 経験値を書く前に「記録した」印を保存する（書いたあとで落ちても、再起動のあとに二重に入らない。落ちたら入らないほうを選ぶ）
+    room.persist(state);
     let st = room.game.get_state(None);
     let winner = st.winner.clone().unwrap_or_default();
     let turns = st.turn;

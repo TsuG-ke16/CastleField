@@ -422,36 +422,45 @@ fn create_ranked_room(
     let n = state.next_token_seq.fetch_add(1, Ordering::Relaxed);
     let match_id = format!("rm_{}_{}", n, random_hex(4));
     let room_key = format!("ranked:{match_id}");
-    let mut cfg = state.base_config.clone();
-    cfg.seed = (u32::from_str_radix(&random_hex(4), 16).unwrap_or(1)) | 1;
-    cfg.rules.deck_mode = "cost".into();
+    let seed = (u32::from_str_radix(&random_hex(4), 16).unwrap_or(1)) | 1;
     // 先攻・後攻はサーバーが決める（コイントス）
-    let swap = cfg.seed & 2 == 2;
+    let swap = seed & 2 == 2;
     let (first, second) = if swap { (b, a) } else { (a, b) };
+    let mut recipe = crate::live::GameRecipe {
+        seed,
+        deck_mode: "cost".into(),
+        first_player: None,
+        setup_decks: None,
+        extra_decks: Vec::new(),
+    };
     // デッキ：それぞれのクラウドの使用中のデッキが、コスト制の決まりに合えばそれ。合わなければ見本のデッキ（docs/accounts.md）
+    let mut setup_decks: Option<Vec<String>> = state
+        .base_config
+        .setup
+        .as_ref()
+        .and_then(|s| s.decks.clone());
     for (i, who) in [first, second].into_iter().enumerate() {
         let Some(deck) = crate::decks::ranked_deck(state, &who.user_id) else {
             continue;
         };
         let id = format!("cloud_p{}", i + 1);
-        if let Some(decks) = cfg.decks.as_mut() {
-            decks.insert(
-                id.clone(),
-                castlefield_core::data::DeckDef {
-                    name: deck.name.clone(),
-                    cards: deck.list.into_iter().collect(),
-                    cost_deck: true,
-                },
-            );
-        }
-        if let Some(list) = cfg.setup.as_mut().and_then(|s| s.decks.as_mut()) {
-            if let Some(slot) = list.get_mut(i) {
-                *slot = id;
-            }
+        recipe.extra_decks.push(crate::live::ExtraDeck {
+            id: id.clone(),
+            name: deck.name.clone(),
+            cards: deck.list.into_iter().collect(),
+            cost_deck: true,
+        });
+        if let Some(slot) = setup_decks.as_mut().and_then(|l| l.get_mut(i)) {
+            *slot = id;
         }
     }
-    let game = castlefield_core::game::Game::new(cfg)?;
+    if !recipe.extra_decks.is_empty() {
+        recipe.setup_decks = setup_decks;
+    }
+    let game = recipe.build(&state.base_config)?;
     let mut room = Room::new(game, n as u32);
+    room.key = room_key.clone();
+    room.recipe = Some(recipe);
     room.seats.insert("p1".into(), first.name.clone());
     room.seats.insert("p2".into(), second.name.clone());
     room.ranked = Some(crate::RankedMeta {
@@ -474,6 +483,7 @@ fn create_ranked_room(
         toks.insert(t1.clone(), (room_key.clone(), "p1".into()));
         toks.insert(t2.clone(), (room_key.clone(), "p2".into()));
     }
+    room.persist(state);
     state
         .rooms
         .write()
@@ -1019,6 +1029,7 @@ pub async fn api_ranked_claim_idle(
     crate::settle_ranked(&state, &mut room);
     crate::progress::record_match(&state, &mut room);
     room.push_sync();
+    room.persist(&state);
     (
         StatusCode::OK,
         Json(json!({ "ok": r.ok, "state": state_to_value(&room.game.get_state(Some(&seat))) })),
