@@ -2,6 +2,7 @@ import { gachaPool, parseGachaRules, rollMany, shopPrice } from '../engine/gacha
 import { clearOnlineRoom } from '../engine/onlineResume';
 import { create } from 'zustand';
 import type { AppTab, CpuLevel, LoadedGameData, ModeId, PlayMode, QualityMode } from '../engine/types';
+import { trimPlayerName } from '../engine/nameRules';
 import { loadAllGameData } from '../engine/dataLoader';
 import { soundManager } from '../audio/soundManager';
 import type { PublicProfile, RankedSummary } from '../engine/rankedClient';
@@ -666,7 +667,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       set({ cpuLevel });
     },
     setPlayerName: (playerName) => {
-      const cleaned = playerName.trim() || '王国の領主';
+      const cleaned = trimPlayerName(playerName) || '王国の領主';
       savePatch({ playerName: cleaned });
     },
     setAvatarCardType: (avatarCardType) => {
