@@ -139,7 +139,8 @@ async fn snapshot(e: &Env, tokens: &[&str]) -> Vec<Value> {
     out
 }
 
-/// 再起動の前とあとで、盤面・出せるカード・強化が同じ。seq は大きく進んでいる（戻らない。live.rs の RESTORE_SEQ_GAP）
+/// 再起動の前とあとで、盤面・出せるカード・強化が同じ。seq は大きく進んでいる（戻らない。live.rs の RESTORE_SEQ_GAP）。
+/// チャットだけで進んだ seq は SOFT_SAVE_MS ごとにしか書かないので、保存済みの seq ＋ RESTORE_SEQ_GAP から数えて、少し手前のこともある
 fn same_board(before: &[Value], after: &[Value]) {
     assert_eq!(before.len(), after.len());
     for (b, a) in before.iter().zip(after) {
@@ -147,7 +148,7 @@ fn same_board(before: &[Value], after: &[Value]) {
             assert_eq!(b[k], a[k], "{k}");
         }
         assert!(
-            a["seq"].as_u64().unwrap() >= b["seq"].as_u64().unwrap() + 10_000,
+            a["seq"].as_u64().unwrap() >= b["seq"].as_u64().unwrap() + 10_000 - 100,
             "{} → {}",
             b["seq"],
             a["seq"]
@@ -761,4 +762,43 @@ async fn pending_rewards_are_applied_when_the_room_is_rebuilt() {
     e.restart();
     let _ = act(&e, &seats["p1"], "getState", json!([])).await;
     assert_eq!(xp_of(&e, &a).await, xa * 2, "もう反映しない");
+}
+
+/// チャット・スタンプは試合を進めないので、放置の時計を戻さない（放置している人が送り続けても、相手は勝ちを申し出られる）
+#[tokio::test]
+async fn chat_and_stamps_do_not_reset_the_idle_clock() {
+    let e = env("idlechat");
+    let a = guest(&e, "Alice").await;
+    let b = guest(&e, "Bob").await;
+    let seats = match_ranked(&e, &a, &b).await;
+    steps(&e, &seats, 2).await;
+    // 対戦の種は毎回変わるので、main になるまで1手ずつ進める
+    let mut st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    for _ in 0..50 {
+        if st["phase"] == "main" {
+            break;
+        }
+        steps(&e, &seats, 1).await;
+        st = act(&e, &seats["p1"], "getState", json!([])).await["state"].clone();
+    }
+    assert_eq!(st["phase"], "main");
+    let cur = st["currentPlayer"].as_str().unwrap().to_string();
+    let other = seats.iter().find(|(s, _)| **s != cur).unwrap().1.clone();
+    let stamp: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("data").join("stamps.json")).unwrap(),
+    )
+    .unwrap();
+    let stamp_id = stamp[0]["id"].as_str().unwrap().to_string();
+    // 手番の人が、手を打たずにチャットとスタンプだけを送り続ける（act は1回ごとに1秒進める）
+    for i in 0..200 {
+        let r = if i % 2 == 0 {
+            act(&e, &seats[&cur], "chat", json!([format!("まだ{i}")])).await
+        } else {
+            act(&e, &seats[&cur], "stamp", json!([stamp_id])).await
+        };
+        assert_eq!(r["result"]["ok"], true, "{r}");
+    }
+    let c = post(&e, "/api/ranked/claimIdle", &json!({ "token": other })).await;
+    assert_eq!(c["ok"], true, "{c}");
+    assert_eq!(c["state"]["phase"], "gameOver");
 }

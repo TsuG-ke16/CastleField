@@ -535,6 +535,20 @@ pub const CPU_LEVELS: [&str; 3] = ["easy", "normal", "hard"];
 /// 操作がこれだけないと、対戦中とみなさない（放置された部屋がずっと「対戦中」にならないように）
 pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
 
+/// 試合を進める操作（うまくいったら、放置の時計 last_action_at を進める）
+pub const GAME_METHODS: [&str; 10] = [
+    "start",
+    "playCard",
+    "defend",
+    "passDefense",
+    "fuse",
+    "buyUpgrade",
+    "discard",
+    "endTurn",
+    "surrender",
+    "mulligan",
+];
+
 /// いま対戦中（始まっていて、終わっていなくて、最近操作がある部屋にいる）の userId
 pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     let now = (state.clock)();
@@ -1130,9 +1144,12 @@ pub(crate) async fn api_action(
 
     room.run_cpus();
 
-    // getState は何も変えないので、操作に数えない（放置している人が getState を送り続けても、ランクマッチの「勝ちの申し出」の時計を戻さない。
-    // 保存も、何も変わっていなければ書かない）。部屋の後片付けは last_seen_at（seen）で見るので、見ているだけの部屋は消えない
-    if req.method != "getState" && result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+    // 放置の時計（last_action_at）を進めるのは、試合を進める操作がうまくいったときだけ。
+    // chat・stamp・getState・もう1回の投票・leave は数えない（放置している人がチャットやスタンプを送り続けても、
+    // ランクマッチの「勝ちの申し出」の時計を戻さない）。部屋の後片付けは last_seen_at（seen）で見るので、話しているだけの部屋は消えない
+    if GAME_METHODS.contains(&req.method.as_str())
+        && result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+    {
         room.touch((state.clock)());
     }
     settle_ranked(&state, &mut room);
