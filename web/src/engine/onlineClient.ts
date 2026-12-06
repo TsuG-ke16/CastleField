@@ -1,5 +1,6 @@
 import type { ActionResult, GameEvent, GameState } from './types';
 import { loadIdentity } from './rankedClient';
+import { ringSeq } from './resumeRules';
 
 /** サーバーが state と一緒に送る、手札の各カードを今出せるか（rust/server の playable_for） */
 export interface PlayableEntry {
@@ -101,7 +102,9 @@ export async function sendOnlineAction(
 export class OnlineRoomSocket {
   private ws: WebSocket | null = null;
   private closedByCaller = false;
-  private lastSeq = 0;
+  private lastSeq: number;
+  /** 一度でもつながったか（読み直し直後の最初の接続は「つなぎ直し中」ではなく「接続中」と見せる） */
+  private openedOnce = false;
   private retryDelayMs = 500;
   private retryTimer: number | null = null;
 
@@ -109,8 +112,14 @@ export class OnlineRoomSocket {
     private token: string,
     private onPacket: (packet: StreamPacket) => void,
     private onStatus?: (status: 'connecting' | 'open' | 'reconnecting' | 'closed') => void,
-    private serverUrl?: string
-  ) {}
+    private serverUrl?: string,
+    /** 読み直したあとのつなぎ直しなら、画面が処理し終えた seq（そこから先の知らせを送り直してもらう） */
+    initialSeq = 0,
+    /** つながりが切れた（こちらから閉じたときは呼ばない）。部屋がまだあるかを確かめるのに使う */
+    private onDropped?: () => void
+  ) {
+    this.lastSeq = initialSeq;
+  }
 
   connect(): void {
     this.closedByCaller = false;
@@ -129,11 +138,12 @@ export class OnlineRoomSocket {
 
   private openSocket(): void {
     if (this.closedByCaller) return;
-    this.onStatus?.(this.lastSeq > 0 ? 'reconnecting' : 'connecting');
+    this.onStatus?.(this.openedOnce ? 'reconnecting' : 'connecting');
     const ws = new WebSocket(this.buildWsUrl());
     this.ws = ws;
 
     ws.onopen = () => {
+      this.openedOnce = true;
       this.retryDelayMs = 500;
       this.onStatus?.('open');
     };
@@ -141,8 +151,10 @@ export class OnlineRoomSocket {
     ws.onmessage = (ev) => {
       try {
         const pkt = JSON.parse(String(ev.data)) as StreamPacket;
-        if (typeof pkt.seq === 'number' && pkt.seq > this.lastSeq) {
-          this.lastSeq = pkt.seq;
+        // lastSeq はリングに入る知らせだけで進める（盤面・接続の知らせは今の seq を借りるので、まだ届いていない知らせを飛び越えることがある）
+        const seq = ringSeq(pkt);
+        if (seq !== undefined && seq > this.lastSeq) {
+          this.lastSeq = seq;
         }
         this.onPacket(pkt);
       } catch {
@@ -156,6 +168,8 @@ export class OnlineRoomSocket {
         return;
       }
       this.onStatus?.('reconnecting');
+      this.onDropped?.();
+      if (this.closedByCaller) return;
       const delay = this.retryDelayMs;
       this.retryDelayMs = Math.min(8000, this.retryDelayMs * 2);
       this.retryTimer = window.setTimeout(() => this.openSocket(), delay);

@@ -23,6 +23,8 @@ export interface RankedTicket {
   /** 相手のアバター・フレーム・ランク（サーバーから） */
   opponent: PublicProfile | null;
   state: GameState;
+  /** ページを読み直したあと、続いている試合へつなぎ直すために作った（試合の前の経験値が分からない） */
+  resumed?: boolean;
 }
 
 export interface GachaRecord {
@@ -253,7 +255,8 @@ interface AppStoreState {
   walletMessage: string | null;
   rankedTicket: RankedTicket | null;
   /** ページを読み直したあと、合言葉の部屋の元の席へつなぎ直すための鍵（sessionStorage から） */
-  casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState } | null;
+  /** reloaded：ページを読み直したあとのつなぎ直し（「もう1回」の作り直しではない。試合の前の経験値が分からない） */
+  casualResume: { token: string; playerId: 'p1' | 'p2'; state: GameState; reloaded?: boolean } | null;
   resumeCasualBattle: (r: { token: string; playerId: 'p1' | 'p2'; passphrase: string; state: GameState }) => void;
   rankedSummary: RankedSummary | null;
   /** ホームに戻ったら、ランクマッチの待合室を開く */
@@ -316,6 +319,8 @@ interface AppStoreState {
   resetSkills: () => void;
   grantRewardCoins: (amount: number) => void;
   recordMatchResult: (won: boolean, cardsPlayed: number) => void;
+  /** 記録済みの試合の経験値（lastLocalMatchXp）を、今の戦績から出し直す（読み直しのあと、記録済みの決着の結果画面を出すとき） */
+  recallLocalMatchXp: (won: boolean) => void;
   claimMissionReward: (missionId: string, rewardCoins: number) => boolean;
   /** サーバーのお財布をこの端末に写す */
   applyWallet: (w: ServerWallet) => void;
@@ -648,7 +653,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       set({
         playMode: 'casual',
         onlinePassphrase: r.passphrase,
-        casualResume: { token: r.token, playerId: r.playerId, state: r.state },
+        casualResume: { token: r.token, playerId: r.playerId, state: r.state, reloaded: true },
         inBattle: true,
         tab: 'battle',
       });
@@ -798,6 +803,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     grantRewardCoins: (amount) => {
       savePatch({ coins: get().coins + amount });
+    },
+
+    recallLocalMatchXp: (won) => {
+      // 今の戦績にはこの試合がもう入っているので、入れる前の戦績に戻してから、recordMatchResult と同じ式で出す
+      const st = get().stats;
+      const before = { matchesPlayed: Math.max(0, st.matchesPlayed - 1), wins: Math.max(0, st.wins - (won ? 1 : 0)) };
+      set({ lastLocalMatchXp: localMatchXp(get().data?.progression ?? DEFAULT_PROGRESSION, before, won) });
     },
 
     recordMatchResult: (won, cardsPlayed) => {

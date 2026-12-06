@@ -46,7 +46,7 @@ test('「もう1回」が断られたら、待たせたままにせず押せる�
   assert.deepEqual(settleRematch({ ok: false, left: true }), { pending: false, opponentLeft: true, message: '相手が部屋を出ました' });
 });
 
-test('つなぎ直しの記録：通信の失敗では残し、はっきり断られた（403 など）・試合が終わったときだけ消す', async () => {
+test('つなぎ直しの記録：通信の失敗では残し、はっきり断られた（403 など）ときだけ消す。試合が終わっていたら finished', async () => {
   const alive = { result: { ok: true }, state: { phase: 'main' }, httpStatus: 200 };
   assert.deepEqual(await judgeResume(async () => alive), { kind: 'alive', state: { phase: 'main' } });
   // 回線が切れた（fetch が投げる）→ 消さない
@@ -58,8 +58,8 @@ test('つなぎ直しの記録：通信の失敗では残し、はっきり断�
   // 知らない鍵（403）・部屋がない（404）→ 消す
   assert.deepEqual(await judgeResume(async () => ({ ok: false, reason: '知らない鍵です', httpStatus: 403 })), { kind: 'gone' });
   assert.deepEqual(await judgeResume(async () => ({ ok: false, httpStatus: 404 })), { kind: 'gone' });
-  // 試合が終わっている → 消す
-  assert.deepEqual(await judgeResume(async () => ({ result: { ok: true }, state: { phase: 'gameOver' }, httpStatus: 200 })), { kind: 'gone' });
+  // 試合が終わっている → finished（盤面つき。つなぎ直すか消すかは resumeRules.ts の decideRoomResume が決める）
+  assert.deepEqual(await judgeResume(async () => ({ result: { ok: true }, state: { phase: 'gameOver' }, httpStatus: 200 })), { kind: 'finished', state: { phase: 'gameOver' } });
 });
 
 test('マリガンの相手待ち：自分が pending から消えたら待ち。pending を送らないサーバーでは待ちにしない', () => {
