@@ -1,12 +1,22 @@
 import type { GameEngineAdapter } from './adapter';
 import { judgePlayable, readActionResult } from './onlineRules';
 import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry, type StreamPacket, type UpgradeAvailability } from './onlineClient';
-import { loadOnlineRoom, shareRecord, storeMarks } from './onlineResume';
-import { confirmRecord, resumeLastSeq, shouldRecallOnResync, stepPacket, type RecordMode } from './resumeRules';
+import { forgetOnlineRoom, loadOnlineRoom, shareRecord, storeMarks } from './onlineResume';
+import {
+  ROOM_GONE_CONFIRMATIONS,
+  confirmRecord,
+  nextRoomGoneCount,
+  resumeLastSeq,
+  roomProbeVerdict,
+  shouldRecallOnResync,
+  stepPacket,
+  type RecordMode,
+} from './resumeRules';
 import { parseSeatCosmetics, type SeatCosmeticsMap } from './seatCosmetics';
 import type { ActionResult, CpuLevel, GameEvent, GameState, LoadedGameData, PlayTarget } from './types';
 
-export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting';
+/** gone：部屋がサーバーからなくなった（再起動・後片付け）。つなぎ直しはやめている */
+export type OnlineConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed' | 'waiting' | 'gone';
 
 /** 決着をどう扱うか。record：このタブで端末の戦績に入れる／replay：記録済みの決着（結果画面と経験値の行だけ出し直す）／
  *  elsewhere：別のタブ（同じ席の複製）が記録した（結果画面だけ出す。経験値の行は出さない） */
@@ -43,6 +53,10 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
   /** 決着の記録を、タブをまたいだ鍵の中で確かめている間（その間は同じ決着をもう一度記録しようとしない） */
   private recording = false;
   private disposed = false;
+  /** 切れたあと getState で確かめて、続けて「部屋がない」と言われた回数 */
+  private goneCount = 0;
+  private probing = false;
+  private roomGone = false;
 
   private constructor(
     private data: LoadedGameData,
@@ -193,6 +207,8 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         }
       },
       (st) => {
+        // 部屋がないと確かめたあとは、ソケットを閉じた知らせ（closed）などで 'gone' を上書きしない
+        if (this.roomGone) return;
         if (st === 'connecting' || st === 'reconnecting') {
           this.awaitingResync = true;
           this.sawGameOverThisConnection = false;
@@ -204,9 +220,40 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         }
       },
       this.serverUrl,
-      resumeLastSeq(loadOnlineRoom(), this.token, { phase: this.cachedState.phase, now: Date.now() })
+      resumeLastSeq(loadOnlineRoom(), this.token, { phase: this.cachedState.phase, now: Date.now() }),
+      () => void this.probeRoom()
     );
     this.socket.connect();
+  }
+
+  /** 切れたとき、部屋がまだあるかを確かめる。はっきり「ない」と ROOM_GONE_CONFIRMATIONS 回続けて言われたら、
+   *  つなぎ直しをやめ、覚えている部屋を忘れて、画面に 'gone' を知らせる（一時的な切れ・サーバーの停止では止めない） */
+  private async probeRoom(): Promise<void> {
+    if (this.probing || this.roomGone || this.disposed) return;
+    this.probing = true;
+    try {
+      let resp: Awaited<ReturnType<typeof sendOnlineAction>> | null = null;
+      try {
+        resp = await sendOnlineAction(this.token, 'getState', [], this.serverUrl);
+      } catch {
+        resp = null;
+      }
+      if (this.disposed) return;
+      this.goneCount = nextRoomGoneCount(this.goneCount, roomProbeVerdict(resp));
+      if (this.goneCount < ROOM_GONE_CONFIRMATIONS) return;
+      this.roomGone = true;
+      this.socket?.dispose();
+      this.socket = null;
+      forgetOnlineRoom(this.token);
+      this.onStatus?.('gone');
+    } finally {
+      this.probing = false;
+    }
+  }
+
+  /** 部屋がサーバーからなくなったと確かめた */
+  get isRoomGone(): boolean {
+    return this.roomGone;
   }
 
   private emitMatchOver(winner: string, outcome: MatchOverInfo['outcome']): void {
@@ -362,7 +409,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       })
       .catch(() => {
         // 回線が切れた：盤面はつなぎ直したときに届く
-        this.onStatus?.('reconnecting');
+        if (!this.roomGone) this.onStatus?.('reconnecting');
       });
     return { ok: true };
   }

@@ -1054,6 +1054,24 @@ export function BattleScreen() {
     );
   }
 
+  // 部屋がサーバーからなくなった（再起動・後片付け）：つなぎ直しはやめているので、案内を出してホームへ戻ってもらう。
+  // 決着のあと（結果画面）なら、結果画面のまま（ホームへのボタンがある）
+  if (activeEngine === 'online' && onlineStatus === 'gone' && gameState?.phase !== 'gameOver') {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', padding: 20 }}>
+        <ParchmentSheet style={{ maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <strong style={{ fontSize: 17 }}>この対戦は終わりました</strong>
+          <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
+            この対戦の部屋は、もうありません（サーバーの更新などで終わりました）。この試合は記録されません。
+          </p>
+          <GameButton variant="primary-gold" fullWidth onClick={exitBattle}>
+            ホームへ戻る
+          </GameButton>
+        </ParchmentSheet>
+      </div>
+    );
+  }
+
   if (!gameState || !pMe || !pOpp) {
     return (
       <div
@@ -1167,6 +1185,8 @@ export function BattleScreen() {
                 <>⏳<span className={styles.engineText}> 相手待ち</span></>
               ) : onlineStatus === 'reconnecting' ? (
                 <>🟡<span className={styles.engineText}> 再接続中</span></>
+              ) : onlineStatus === 'gone' ? (
+                <>⚪<span className={styles.engineText}> 部屋なし</span></>
               ) : onlineStatus === 'closed' ? (
                 <>🔴<span className={styles.engineText}> 切断</span></>
               ) : (
