@@ -114,7 +114,9 @@ export class OnlineRoomSocket {
     private onStatus?: (status: 'connecting' | 'open' | 'reconnecting' | 'closed') => void,
     private serverUrl?: string,
     /** 読み直したあとのつなぎ直しなら、画面が処理し終えた seq（そこから先の知らせを送り直してもらう） */
-    initialSeq = 0
+    initialSeq = 0,
+    /** つながりが切れた（こちらから閉じたときは呼ばない）。部屋がまだあるかを確かめるのに使う */
+    private onDropped?: () => void
   ) {
     this.lastSeq = initialSeq;
   }
@@ -166,6 +168,8 @@ export class OnlineRoomSocket {
         return;
       }
       this.onStatus?.('reconnecting');
+      this.onDropped?.();
+      if (this.closedByCaller) return;
       const delay = this.retryDelayMs;
       this.retryDelayMs = Math.min(8000, this.retryDelayMs * 2);
       this.retryTimer = window.setTimeout(() => this.openSocket(), delay);

@@ -89,6 +89,11 @@ export function clearOnlineRoom(): void {
   }
 }
 
+/** この部屋の記録だけを消す（別の部屋の記録は残す）。部屋がサーバーからなくなったときに使う */
+export function forgetOnlineRoom(token: string): void {
+  if (loadOnlineRoom()?.token === token) clearOnlineRoom();
+}
+
 export function loadOnlineRoom(): SavedOnlineRoom | null {
   try {
     const raw = sessionStorage.getItem(KEY);

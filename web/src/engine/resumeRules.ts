@@ -246,3 +246,29 @@ export function addSharedRecord(records: unknown, rec: SharedRecord): SharedReco
   const next = keepOld ? rest : [...rest, rec];
   return next.slice(-SHARED_RECORD_LIMIT);
 }
+
+// ---- 部屋がサーバーからなくなった（再起動で捨てた・後片付けで消えた）かの判定 ----
+// サーバー（rust/server/src/room.rs の api_action・ranked.rs）は、知らない席の鍵には 403 {ok:false,"部屋に入っていません"}、
+// 鍵はあるが部屋がないときは 404 {ok:false,"部屋が見つかりません"} を JSON で返す。
+// WebSocket（/api/ws）も 403・404 で断るが、ブラウザからは理由の見えない「切れた」にしか見えないので、切れたら getState で確かめる。
+// 中継（プロキシ）の 404 ページなどは JSON でないので届かない（sendOnlineAction が投げて unknown になる）。5xx・通信の失敗も unknown。
+
+/** 「部屋がない」と何回続けて言われたら、つなぎ直しをやめるか（1回だけなら、念のためもう一度確かめる） */
+export const ROOM_GONE_CONFIRMATIONS = 2;
+
+/** getState の返事の見立て。gone：サーバーがはっきり「その鍵・部屋は知らない」と言った／alive：盤面が返った／unknown：それ以外 */
+export function roomProbeVerdict(
+  resp: { ok?: unknown; httpStatus?: number; state?: unknown } | null | undefined
+): 'gone' | 'alive' | 'unknown' {
+  if (!resp) return 'unknown';
+  if ((resp.httpStatus === 403 || resp.httpStatus === 404) && resp.ok === false) return 'gone';
+  if (resp.httpStatus === 200 && resp.state && typeof resp.state === 'object') return 'alive';
+  return 'unknown';
+}
+
+/** 続けて「部屋がない」と言われた回数。盤面が返ったら 0 に戻す。通信の失敗（unknown）は数えも戻しもしない */
+export function nextRoomGoneCount(count: number, verdict: 'gone' | 'alive' | 'unknown'): number {
+  if (verdict === 'gone') return count + 1;
+  if (verdict === 'alive') return 0;
+  return count;
+}

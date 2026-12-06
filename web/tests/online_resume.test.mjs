@@ -3,6 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RESUME_FINISHED_WINDOW_MS,
+  ROOM_GONE_CONFIRMATIONS,
+  nextRoomGoneCount,
+  roomProbeVerdict,
   SHARED_RECORD_LIMIT,
   addSharedRecord,
   applyPacket,
@@ -352,4 +355,39 @@ test('保存し直し：同じ部屋なら印を引き継ぎ、別の部屋な�
   assert.deepEqual(carryMarks(prev, 't'), { processedSeq: 7, recordedOverSeq: 3, inGame: false, inGameSeq: 2, overAt: 9 });
   assert.deepEqual(carryMarks(prev, 'other'), {});
   assert.deepEqual(carryMarks(null, 't'), {});
+});
+
+test('部屋がなくなったかの見立て：サーバーの JSON の 403・404（ok:false）だけを「ない」とみなす', () => {
+  // rust/server の api_action：知らない鍵 403、部屋がない 404（どちらも JSON の ok:false）
+  assert.equal(roomProbeVerdict({ ok: false, reason: '部屋に入っていません', httpStatus: 403 }), 'gone');
+  assert.equal(roomProbeVerdict({ ok: false, reason: '部屋が見つかりません', httpStatus: 404 }), 'gone');
+  assert.equal(roomProbeVerdict({ result: { ok: true }, state: { phase: 'main' }, httpStatus: 200 }), 'alive');
+  // 通信の失敗（fetch が投げた・中継の 404 ページで JSON でない）・5xx・その他の断りは「ない」とみなさない
+  assert.equal(roomProbeVerdict(null), 'unknown');
+  assert.equal(roomProbeVerdict({ ok: false, httpStatus: 502 }), 'unknown');
+  assert.equal(roomProbeVerdict({ ok: false, httpStatus: 503 }), 'unknown');
+  assert.equal(roomProbeVerdict({ ok: false, httpStatus: 429 }), 'unknown');
+  assert.equal(roomProbeVerdict({ httpStatus: 404 }), 'unknown');
+  assert.equal(roomProbeVerdict({ result: { ok: false }, httpStatus: 200 }), 'unknown');
+});
+
+test('部屋がなくなった：続けて「ない」と言われたときだけ、つなぎ直しをやめる', () => {
+  const run = (verdicts) => {
+    let n = 0;
+    for (const v of verdicts) {
+      n = nextRoomGoneCount(n, v);
+      if (n >= ROOM_GONE_CONFIRMATIONS) return true;
+    }
+    return false;
+  };
+  // サーバーを止めて（つながらない）、部屋を捨てて起動し直した
+  assert.equal(run(['unknown', 'unknown', 'gone', 'gone']), true);
+  // 1 回だけ「ない」と言われても、まだやめない
+  assert.equal(run(['gone']), false);
+  // 間に盤面が返ったら、数え直す
+  assert.equal(run(['gone', 'alive', 'gone']), false);
+  // サーバーが止まっているだけ（何度つながらなくても）やめない
+  assert.equal(run(['unknown', 'unknown', 'unknown', 'unknown', 'unknown']), false);
+  // 通信の失敗をはさんでも、「ない」が続けばやめる
+  assert.equal(run(['gone', 'unknown', 'gone']), true);
 });
