@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::action::{GameAction, LoggedAction};
 use crate::data::{CardDef, GameConfig, RulesDef};
 use crate::events::GameEvent;
 use crate::model::{
@@ -124,6 +125,11 @@ pub struct Game {
     /// 兵士が城に着いて防御を聞いているあいだ、まだ動いていない兵士（進軍する人・兵士の順）。返事のあとで続きを進める（JS の advanceSoldiers(player, queue)）
     march_resume: Option<(String, Vec<String>)>,
     events: Vec<GameEvent>,
+    /// 呼ばれた操作の記録（`enable_action_log` で始める。サーバーが部屋を保存して、再起動のあとにやり直すため）。
+    /// None なら記録しない。断られて盤面も変わらなかった操作は残さない。操作の中から呼ぶ操作（play_card → defend など）は記録しない（外から呼んだものだけ）
+    action_log: Option<Vec<LoggedAction>>,
+    /// いま中にいる、記録つきの操作の深さ（0 なら外）。操作の途中で panic すると 0 に戻らないので、記録が壊れたと分かる
+    log_depth: u32,
 }
 
 fn beats_element(a: &str, b: &str) -> bool {
@@ -346,6 +352,8 @@ impl Game {
             mulligan_done: Vec::new(),
             march_resume: None,
             events: Vec::new(),
+            action_log: None,
+            log_depth: 0,
         })
     }
 
@@ -389,7 +397,7 @@ impl Game {
         &self.phase
     }
 
-    pub fn start(&mut self) -> Vec<GameEvent> {
+    fn start_inner(&mut self) -> Vec<GameEvent> {
         if self.phase != "ready" {
             return Vec::new();
         }
@@ -906,7 +914,7 @@ impl Game {
         }
     }
 
-    pub fn play_card(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
+    fn play_card_inner(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
         if self.phase == "defend" {
             return self.defend(card_id, target);
         }
@@ -1104,7 +1112,7 @@ impl Game {
         }
     }
 
-    pub fn defend(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
+    fn defend_inner(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
         let check = self.can_defend(card_id, target);
         if !check.ok {
             return check;
@@ -1238,7 +1246,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn pass_defense(&mut self) -> ActionResult {
+    fn pass_defense_inner(&mut self) -> ActionResult {
         if self.phase != "defend" {
             return ActionResult::err("防御の場面ではありません");
         }
@@ -1333,7 +1341,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn fuse(&mut self, card_a: &str, card_b: &str) -> ActionResult {
+    fn fuse_inner(&mut self, card_a: &str, card_b: &str) -> ActionResult {
         let check = self.can_fuse(card_a, card_b);
         if !check.ok {
             return check;
@@ -1460,7 +1468,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn buy_upgrade(&mut self, upgrade_id: &str) -> ActionResult {
+    fn buy_upgrade_inner(&mut self, upgrade_id: &str) -> ActionResult {
         let check = self.can_buy_upgrade(upgrade_id);
         if !check.ok {
             return check;
@@ -1558,7 +1566,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn discard(&mut self, card_ids: &[String]) -> ActionResult {
+    fn discard_inner(&mut self, card_ids: &[String]) -> ActionResult {
         if self.phase != "discard" {
             return ActionResult::err("捨てる場面ではありません");
         }
@@ -1615,7 +1623,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn end_turn(&mut self) -> ActionResult {
+    fn end_turn_inner(&mut self) -> ActionResult {
         if self.phase != "main" {
             return ActionResult::err("今はターンを終えられません");
         }
@@ -1637,7 +1645,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn surrender(&mut self, player_id: &str) -> ActionResult {
+    fn surrender_inner(&mut self, player_id: &str) -> ActionResult {
         if self.phase == "gameOver" {
             return ActionResult::err("試合はすでに終了しています");
         }
@@ -1655,7 +1663,7 @@ impl Game {
         ActionResult::ok()
     }
 
-    pub fn mulligan(&mut self, player_id: &str, card_ids: &[String]) -> ActionResult {
+    fn mulligan_inner(&mut self, player_id: &str, card_ids: &[String]) -> ActionResult {
         // マリガンのないルールで始める前に呼ばれたら、そのまま先攻のターン1を始める（画面の互換のため。JS にはない）
         if self.phase == "ready" {
             self.begin_turn(self.first_idx);
@@ -5498,5 +5506,240 @@ fn draw_from_piles(
 impl RulesDef {
     pub fn default_test_rules() -> Self {
         Self::default()
+    }
+}
+
+/// 外から呼ぶ操作（記録つき）。中身は `*_inner`。記録は `action_log` が Some のときだけ、いちばん外の呼び出しだけ残す
+impl Game {
+    /// 操作の記録を始める（それまでの記録は捨てる）
+    pub fn enable_action_log(&mut self) {
+        self.action_log = Some(Vec::new());
+    }
+
+    /// たまった操作の記録を出す（記録は続ける。記録していなければ空）
+    pub fn take_action_log(&mut self) -> Vec<LoggedAction> {
+        match self.action_log.as_mut() {
+            Some(log) => std::mem::take(log),
+            None => Vec::new(),
+        }
+    }
+
+    /// 操作の記録が信じられるか（記録していて、途中で panic した操作がない）。false なら、記録を保存してはいけない
+    pub fn action_log_intact(&self) -> bool {
+        self.action_log.is_some() && self.log_depth == 0
+    }
+
+    fn logged<R>(
+        &mut self,
+        action: impl FnOnce() -> GameAction,
+        ok_of: impl FnOnce(&R) -> bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if self.action_log.is_none() {
+            return f(self);
+        }
+        // 中から呼ばれた操作は深さが 1 以上なので記録しない。途中で panic したら深さが戻らず、action_log_intact が false になる
+        let outer = self.log_depth == 0;
+        let before = if outer { self.state_fingerprint() } else { 0 };
+        self.log_depth += 1;
+        let r = f(self);
+        self.log_depth -= 1;
+        if outer {
+            // 断られた操作（ok: false）は、盤面が変わらなければ残さない（記録が限りなく増えないように）。
+            // 断られても盤面が変わる操作がある（手札が多すぎるときの end_turn は、捨てる場面に進んで ok: false）ので、そのときは残す
+            let ok = ok_of(&r);
+            if ok || self.state_fingerprint() != before {
+                if let Some(log) = self.action_log.as_mut() {
+                    log.push(LoggedAction {
+                        action: action(),
+                        ok,
+                    });
+                }
+            }
+        }
+        r
+    }
+
+    /// 盤面（設定・イベント・記録を除く、変わりうる中身すべて）の指紋。同じプロセスの中で、操作の前とあとを比べるだけに使う
+    fn state_fingerprint(&self) -> u64 {
+        use std::fmt::Write as _;
+        use std::hash::Hasher as _;
+        struct H(std::collections::hash_map::DefaultHasher);
+        impl std::fmt::Write for H {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                self.0.write(s.as_bytes());
+                Ok(())
+            }
+        }
+        // フィールドを足したら、ここで止まる（指紋に入れ忘れないように）
+        let Game {
+            config: _,
+            rng,
+            player_order,
+            first_idx,
+            ninja_owner,
+            players,
+            roads,
+            monsters,
+            shared_deck,
+            shared_discard,
+            shared_exhausted,
+            round,
+            turn,
+            current_idx,
+            phase,
+            winner,
+            stage,
+            time,
+            night_rounds_left,
+            weather,
+            pending_defense,
+            next_card_seq,
+            next_soldier_seq,
+            next_monster_seq,
+            monster_cooldown,
+            mulligan_done,
+            march_resume,
+            events: _,
+            action_log: _,
+            log_depth: _,
+        } = self;
+        let mut h = H(std::collections::hash_map::DefaultHasher::new());
+        let _ = write!(
+            h,
+            "{rng:?}|{player_order:?}|{first_idx}|{ninja_owner:?}|{players:?}|{roads:?}|{monsters:?}|{shared_deck:?}|{shared_discard:?}|{shared_exhausted:?}"
+        );
+        let _ = write!(
+            h,
+            "|{round}|{turn}|{current_idx}|{phase}|{winner:?}|{stage}|{time}|{night_rounds_left}|{weather:?}|{pending_defense:?}"
+        );
+        let _ = write!(
+            h,
+            "|{next_card_seq}|{next_soldier_seq}|{next_monster_seq}|{monster_cooldown:?}|{mulligan_done:?}|{march_resume:?}"
+        );
+        h.0.finish()
+    }
+
+    /// 記録した操作を、もう一度当てる（再起動のあとに部屋を作り直す）。当てた結果の ok を返す（記録したときと違えば、データが変わった）
+    pub fn apply_action(&mut self, action: &GameAction) -> bool {
+        match action {
+            GameAction::Start => {
+                let was_ready = self.phase == "ready";
+                let _ = self.start();
+                was_ready
+            }
+            GameAction::PlayCard { card_id, target } => self.play_card(card_id, target.as_ref()).ok,
+            GameAction::Defend { card_id, target } => self.defend(card_id, target.as_ref()).ok,
+            GameAction::PassDefense => self.pass_defense().ok,
+            GameAction::Fuse { card_a, card_b } => self.fuse(card_a, card_b).ok,
+            GameAction::BuyUpgrade { upgrade_id } => self.buy_upgrade(upgrade_id).ok,
+            GameAction::Discard { card_ids } => self.discard(card_ids).ok,
+            GameAction::EndTurn => self.end_turn().ok,
+            GameAction::Surrender { player_id } => self.surrender(player_id).ok,
+            GameAction::Mulligan {
+                player_id,
+                card_ids,
+            } => self.mulligan(player_id, card_ids).ok,
+        }
+    }
+
+    pub fn start(&mut self) -> Vec<GameEvent> {
+        // 始まる前（ready）でなければ何もしないので、記録もしない
+        let was_ready = self.phase == "ready";
+        self.logged(
+            || GameAction::Start,
+            move |_| was_ready,
+            |g| g.start_inner(),
+        )
+    }
+
+    pub fn play_card(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
+        self.logged(
+            || GameAction::PlayCard {
+                card_id: card_id.to_string(),
+                target: target.cloned(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.play_card_inner(card_id, target),
+        )
+    }
+
+    pub fn defend(&mut self, card_id: &str, target: Option<&PlayTarget>) -> ActionResult {
+        self.logged(
+            || GameAction::Defend {
+                card_id: card_id.to_string(),
+                target: target.cloned(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.defend_inner(card_id, target),
+        )
+    }
+
+    pub fn pass_defense(&mut self) -> ActionResult {
+        self.logged(
+            || GameAction::PassDefense,
+            |r: &ActionResult| r.ok,
+            |g| g.pass_defense_inner(),
+        )
+    }
+
+    pub fn fuse(&mut self, card_a: &str, card_b: &str) -> ActionResult {
+        self.logged(
+            || GameAction::Fuse {
+                card_a: card_a.to_string(),
+                card_b: card_b.to_string(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.fuse_inner(card_a, card_b),
+        )
+    }
+
+    pub fn buy_upgrade(&mut self, upgrade_id: &str) -> ActionResult {
+        self.logged(
+            || GameAction::BuyUpgrade {
+                upgrade_id: upgrade_id.to_string(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.buy_upgrade_inner(upgrade_id),
+        )
+    }
+
+    pub fn discard(&mut self, card_ids: &[String]) -> ActionResult {
+        self.logged(
+            || GameAction::Discard {
+                card_ids: card_ids.to_vec(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.discard_inner(card_ids),
+        )
+    }
+
+    pub fn end_turn(&mut self) -> ActionResult {
+        self.logged(
+            || GameAction::EndTurn,
+            |r: &ActionResult| r.ok,
+            |g| g.end_turn_inner(),
+        )
+    }
+
+    pub fn surrender(&mut self, player_id: &str) -> ActionResult {
+        self.logged(
+            || GameAction::Surrender {
+                player_id: player_id.to_string(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.surrender_inner(player_id),
+        )
+    }
+
+    pub fn mulligan(&mut self, player_id: &str, card_ids: &[String]) -> ActionResult {
+        self.logged(
+            || GameAction::Mulligan {
+                player_id: player_id.to_string(),
+                card_ids: card_ids.to_vec(),
+            },
+            |r: &ActionResult| r.ok,
+            |g| g.mulligan_inner(player_id, card_ids),
+        )
     }
 }

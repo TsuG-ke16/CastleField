@@ -17,6 +17,7 @@ use castlefield_core::game::Game;
 use castlefield_core::model::{GameStateView, PlayTarget};
 use castlefield_core::rng::Mulberry32;
 
+use crate::live::GameRecipe;
 use crate::{
     collection, gacha, missions, progress, ranked, util, AppState, MAX_PASSPHRASE_LEN, MAX_ROOMS,
     ROOM_EXPIRE_MS,
@@ -185,6 +186,28 @@ pub struct Room {
     pub last_chat_at: HashMap<String, i64>,
     /// 最新の席の装備（seatCosmetics の seats）。試合が始まるたびに置き換え、接続のたびに送る
     pub cosmetics: Option<serde_json::Value>,
+    /// 部屋のキー（合言葉、ランクマッチは `ranked:…`）。保存に使う。空なら保存しない
+    pub key: String,
+    /// 今の試合の作り方（live.rs。再起動のあとに Game を作り直す）。None なら保存しない
+    pub recipe: Option<crate::live::GameRecipe>,
+    /// 今の試合で Game に呼んだ操作（人も CPU も。LoggedAction の JSON）。保存して、再起動のあとに当て直す
+    pub ops: Vec<String>,
+    /// ops のうち、もう保存したものの数
+    pub saved_ops: usize,
+    /// 今の試合の ID（保存の `live_room_ops` のキー。「もう1回」で変わる）
+    pub game_id: String,
+    /// 前の試合の ID（「もう1回」のあと。次の保存で、その操作の記録を消す）
+    pub stale_game_ids: Vec<String>,
+    /// 後片付けで消した部屋（まだ持っているリクエストがあっても、もう保存しない）
+    pub removed: bool,
+    /// 保存をやめた部屋（操作が多すぎる・記録が途中で切れた）
+    pub persist_off: bool,
+    /// 前に保存した部屋の情報（seq・時刻を除く）・盤面の指紋・seq・最後に人がいた時刻・書いた時刻（変わっていなければ書かないため）
+    pub saved_meta: String,
+    pub saved_digest: String,
+    pub saved_seq: u64,
+    pub saved_seen: i64,
+    pub saved_at: i64,
 }
 
 impl Room {
@@ -210,6 +233,19 @@ impl Room {
             left: std::collections::BTreeSet::new(),
             last_chat_at: HashMap::new(),
             cosmetics: None,
+            key: String::new(),
+            recipe: None,
+            ops: Vec::new(),
+            saved_ops: 0,
+            game_id: String::new(),
+            stale_game_ids: Vec::new(),
+            removed: false,
+            persist_off: false,
+            saved_meta: String::new(),
+            saved_digest: String::new(),
+            saved_seq: 0,
+            saved_seen: 0,
+            saved_at: 0,
         }
     }
 
@@ -434,20 +470,31 @@ pub fn settle_ranked(state: &AppState, room: &mut Room) {
     if room.game.phase() != "gameOver" {
         return;
     }
-    let Some(meta) = room.ranked.as_ref() else {
+    let Some(meta) = room.ranked.as_mut() else {
         return;
     };
     if meta.applied.is_some() {
         return;
     }
+    let seats = meta.users.clone();
+    let match_id = meta.match_id.clone();
+    // 反映する前に「反映した」印を保存する（反映のあとで落ちても、再起動のあとに二重に反映しない。落ちたら反映されないほうを選ぶ）。
+    // 印を保存できなければ反映しない（印を戻して、次の操作のときにもう一度試す）
+    meta.applied = Some(HashMap::new());
+    if room.persist(state).is_err() {
+        if let Some(m) = room.ranked.as_mut() {
+            m.applied = None;
+        }
+        return;
+    }
     let winner = room.game.get_state(None).winner.unwrap_or_default();
     let users = [
-        (meta.users[0].1.as_str(), meta.users[0].0 == winner),
-        (meta.users[1].1.as_str(), meta.users[1].0 == winner),
+        (seats[0].1.as_str(), seats[0].0 == winner),
+        (seats[1].1.as_str(), seats[1].0 == winner),
     ];
-    let by_user = ranked::apply_match(state, users, &meta.match_id);
+    let by_user = ranked::apply_match(state, users, &match_id);
     let mut by_seat = HashMap::new();
-    for (seat, uid) in meta.users.iter() {
+    for (seat, uid) in seats.iter() {
         if let Some(c) = by_user.get(uid) {
             by_seat.insert(seat.clone(), c.clone());
         }
@@ -488,6 +535,20 @@ pub const CPU_LEVELS: [&str; 3] = ["easy", "normal", "hard"];
 /// 操作がこれだけないと、対戦中とみなさない（放置された部屋がずっと「対戦中」にならないように）
 pub const BUSY_IDLE_MS: i64 = 10 * 60_000;
 
+/// 試合を進める操作（うまくいったら、放置の時計 last_action_at を進める）
+pub const GAME_METHODS: [&str; 10] = [
+    "start",
+    "playCard",
+    "defend",
+    "passDefense",
+    "fuse",
+    "buyUpgrade",
+    "discard",
+    "endTurn",
+    "surrender",
+    "mulligan",
+];
+
 /// いま対戦中（始まっていて、終わっていなくて、最近操作がある部屋にいる）の userId
 pub fn busy_users(state: &AppState) -> std::collections::HashSet<String> {
     let now = (state.clock)();
@@ -518,7 +579,8 @@ pub const CHAT_INTERVAL_MS: i64 = 600;
 
 pub const ROOM_RECREATE_MS: i64 = 30 * 1000;
 
-/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す
+/// 部屋の後片付け（rooms の書き込みの鍵を持ったまま呼ぶ）。消した部屋の席の鍵も消す。
+/// 返り値は、消した部屋の保存の記録（部屋のキー, 試合の ID）：rooms の鍵を離してから `live::delete_swept` で消す
 /// （残すと、同じ合言葉で作り直した部屋の席を古い鍵で操作できてしまう）。
 /// `joining` は今入ろうとしている合言葉：その部屋が始まる前か決着したあとで、30秒だれもいなければ作り直すために消す
 pub fn sweep_rooms(
@@ -526,7 +588,7 @@ pub fn sweep_rooms(
     rooms: &mut HashMap<String, Arc<Mutex<Room>>>,
     now: i64,
     joining: Option<&str>,
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let removed: Vec<String> = rooms
         .iter()
         .filter(|(key, r)| {
@@ -544,17 +606,28 @@ pub fn sweep_rooms(
         .map(|(k, _)| k.clone())
         .collect();
     if removed.is_empty() {
-        return removed;
+        return Vec::new();
     }
+    let mut records = Vec::new();
     for k in &removed {
-        rooms.remove(k);
+        if let Some(r) = rooms.remove(k) {
+            // まだこの部屋を持っているリクエストがあっても、もう保存しない（同じ合言葉の新しい部屋の記録を上書きしないように）
+            let mut room = r.lock().unwrap_or_else(|e| e.into_inner());
+            room.removed = true;
+            if !room.game_id.is_empty() {
+                records.push((k.clone(), room.game_id.clone()));
+            }
+            for g in &room.stale_game_ids {
+                records.push((k.clone(), g.clone()));
+            }
+        }
     }
     state
         .tokens
         .write()
         .unwrap()
         .retain(|_, (pass, _)| !removed.contains(pass));
-    removed
+    records
 }
 
 pub(crate) async fn api_join(
@@ -598,10 +671,15 @@ pub(crate) async fn api_join(
     };
 
     let now = (state.clock)();
+    // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す。
+    // 保存の記録は、rooms の鍵を離してから消す（消すのに時間がかかっても、ほかの部屋を止めないように）
+    let swept = {
+        let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
+        sweep_rooms(&state, &mut rooms, now, Some(&pass))
+    };
+    crate::live::delete_swept(&state, &swept);
     let room_arc = {
         let mut rooms = state.rooms.write().unwrap_or_else(|e| e.into_inner());
-        // 後片付け：30分だれもつないでいない部屋を消す。始まる前・決着したあとの部屋は、30秒だれもいなければ作り直す
-        sweep_rooms(&state, &mut rooms, now, Some(&pass));
         if let Some(existing) = rooms.get(&pass) {
             if existing
                 .lock()
@@ -628,15 +706,16 @@ pub(crate) async fn api_join(
                 Json(json!({ "ok": false, "reason": "その合言葉は使えません" })),
             );
         } else {
-            let mut cfg = state.base_config.clone();
             let seq = state.next_token_seq.load(Ordering::Relaxed) as u32;
-            cfg.seed = cfg.seed.wrapping_add(seq.wrapping_mul(97));
-            cfg.rules.deck_mode = "cost".into();
             // 先攻はコイントスで決める（CLAUDE.md「コイントス・後攻の補正」：オンラインはサーバーが部屋の乱数で）
-            if let Some(setup) = cfg.setup.as_mut() {
-                setup.first_player = Some(coin_toss_first().into());
-            }
-            let game = match Game::new(cfg) {
+            let recipe = GameRecipe {
+                seed: state.base_config.seed.wrapping_add(seq.wrapping_mul(97)),
+                deck_mode: "cost".into(),
+                first_player: Some(coin_toss_first().into()),
+                setup_decks: None,
+                extra_decks: Vec::new(),
+            };
+            let game = match recipe.build(&state.base_config) {
                 Ok(g) => g,
                 Err(e) => {
                     return (
@@ -646,6 +725,7 @@ pub(crate) async fn api_join(
                 }
             };
             let mut room = Room::new(game, seq);
+            room.start_saving(pass.clone(), recipe);
             room.seen(now);
             let r = Arc::new(Mutex::new(room));
             rooms.insert(pass.clone(), r.clone());
@@ -707,6 +787,11 @@ pub(crate) async fn api_join(
         .write()
         .unwrap()
         .insert(token.clone(), (pass, seat_id.clone()));
+    // 席の鍵ができてから保存する（鍵のない部屋の記録は消す決まりなので）
+    let _ = room_arc
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .persist(&state);
 
     (
         StatusCode::OK,
@@ -970,15 +1055,16 @@ pub(crate) async fn api_action(
                 .cloned()
                 .collect();
             if humans.iter().all(|h| room.rematch_votes.contains(h)) {
-                let mut cfg = state.base_config.clone();
-                cfg.seed = gacha::random_seed() | 1;
-                cfg.rules.deck_mode = "cost".into();
-                if let Some(setup) = cfg.setup.as_mut() {
-                    setup.first_player = Some(coin_toss_first().into());
-                }
-                match Game::new(cfg) {
+                let recipe = GameRecipe {
+                    seed: gacha::random_seed() | 1,
+                    deck_mode: "cost".into(),
+                    first_player: Some(coin_toss_first().into()),
+                    setup_decks: None,
+                    extra_decks: Vec::new(),
+                };
+                match recipe.build(&state.base_config) {
                     Ok(g) => {
-                        room.game = g;
+                        room.replace_game(recipe, g);
                         room.rematch_votes.clear();
                         room.progress_recorded = false;
                         room.match_stats.clear();
@@ -1058,12 +1144,19 @@ pub(crate) async fn api_action(
 
     room.run_cpus();
 
-    if result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+    // 放置の時計（last_action_at）を進めるのは、試合を進める操作がうまくいったときだけ。
+    // chat・stamp・getState・もう1回の投票・leave は数えない（放置している人がチャットやスタンプを送り続けても、
+    // ランクマッチの「勝ちの申し出」の時計を戻さない）。部屋の後片付けは last_seen_at（seen）で見るので、話しているだけの部屋は消えない
+    if GAME_METHODS.contains(&req.method.as_str())
+        && result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+    {
         room.touch((state.clock)());
     }
     settle_ranked(&state, &mut room);
     progress::record_match(&state, &mut room);
     room.push_sync();
+    // 操作のたびに保存する（再起動しても、同じ盤面から続けられるように。何も変わっていなければ書かない。live.rs）
+    let _ = room.persist(&state);
 
     let state_view = state_to_value(&room.game.get_state(Some(&seat_id)));
     let playable = playable_for(&room.game, &seat_id);
