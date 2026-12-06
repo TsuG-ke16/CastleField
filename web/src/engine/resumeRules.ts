@@ -272,3 +272,16 @@ export function nextRoomGoneCount(count: number, verdict: 'gone' | 'alive' | 'un
   if (verdict === 'alive') return 0;
   return count;
 }
+
+/** 操作（fire・rematch）の返事を見たあとの判断。WebSocket が開いたままでも部屋が消えることがある（後片付けで同じ合言葉の部屋が作り直されたなど）ので、
+ *  返事が「部屋がない」なら1回と数え、まだ確かめきっていなければ getState でもう一度だけ確かめる（probe）。
+ *  盤面つきの返事は「ある」として数え直す。通信の失敗などは何もしない */
+export function afterActionResponse(
+  count: number,
+  resp: { ok?: unknown; httpStatus?: number; state?: unknown } | null | undefined
+): { count: number; gone: boolean; probe: boolean } {
+  const verdict = roomProbeVerdict(resp);
+  const next = nextRoomGoneCount(count, verdict);
+  const gone = next >= ROOM_GONE_CONFIRMATIONS;
+  return { count: next, gone, probe: verdict === 'gone' && !gone };
+}
