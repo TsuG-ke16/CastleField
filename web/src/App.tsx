@@ -13,6 +13,7 @@ import { FramedAvatar, iconFrameImage } from './components/ui/FramedAvatar';
 import { rankedApi } from './engine/rankedClient';
 import { FriendInviteToast } from './screens/FriendInviteToast';
 import { findResumableRanked, findResumableRoom } from './engine/onlineResume';
+import { PLAYER_NAME_MAX } from './engine/nameRules';
 
 const BattleScreen = lazy(() => import('./screens/BattleScreen').then((m) => ({ default: m.BattleScreen })));
 const DeckScreen = lazy(() => import('./screens/DeckScreen').then((m) => ({ default: m.DeckScreen })));
@@ -455,7 +456,7 @@ export function App() {
                   表示名
                   <input
                     type="text"
-                    maxLength={18}
+                    maxLength={PLAYER_NAME_MAX}
                     value={nameDraft}
                     onChange={(e) => setNameDraft(e.target.value)}
                     style={{ padding: '8px 10px', borderRadius: 10, border: '2px solid #4a2e1a', background: '#fffdf7', fontSize: 14, fontWeight: 800 }}

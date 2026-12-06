@@ -1,4 +1,4 @@
-// デバッグモード（?debug=1）の操作パネル。対戦メニューの中に出す。JS のエンジンのときだけ（Rust のコアには操作がない）
+// デバッグモード（?debug=1）の操作パネル。対戦メニューの中に出す。エンジン（JS・Rust の wasm）が DebugControls を持つときだけ出る
 import { useState } from 'react';
 import type { DebugControls } from '../engine/adapter';
 import { parseCardList } from '../engine/debugMode';
@@ -59,7 +59,7 @@ export function BattleDebugPanel({
         デバッグ（?debug=1）
       </strong>
       <div style={{ fontSize: 11, fontWeight: 700 }}>
-        乱数の種：{seed ?? '毎回変わる'}（URL に ?seed=数 で固定）・JS のエンジンで動いています
+        乱数の種：{seed ?? '毎回変わる'}（URL に ?seed=数 で固定）
       </div>
       {players.map((pid) => {
         const label = pid === me ? 'あなた' : pid;

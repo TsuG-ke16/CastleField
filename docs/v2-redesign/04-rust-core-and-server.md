@@ -203,8 +203,8 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 - **周回の上限**：Rust は `maxRounds: 0`（上限なし）でも1周目で決着していた。また、決着するときにターン数と手番を進めていて、勝つ人も城HPの多さだけで決めていた。JS どおり、その周回を全員が終えたら手番を進めずに、城HPの割合 → 城HP → 後ろの席で決める
 - **1手ずつ比べるテスト**：`rust/tests/js_vs_rust_stepwise.test.mjs`（83組＋見本デッキ12試合。`infantry+shield` のように混ぜた山札も。CI の rust.yml にも足した）。天候の呪文・サイコロも一致する。ステージのしかけ（属性の倍率・魔法の増加・溶岩・氷・砂漠）も入れて、ステージごとの組と、全カードから作った80組（6つのステージを順に使う）で比べる
 - **CPU の戦い方を比べるテスト**：`rust/tests/js_vs_rust_cpu.test.mjs`。Rust の CPU（`ai.rs`）は `js/game/strategies.js` を移したもの（random・aggro・smart・defensive・rush・pass・guard と、防御の返事・手札を捨てる・マリガン・強化の購入・合成・MP の補給。4陣営・スキルにしかない分岐は入れていない）。JS は `tests/sim/sim.js` と同じ動かし方、Rust は wasm の `cf_sim_step` で、同じ CPU の乱数（`cf_set_cpu_seed`）で1歩ずつ比べる。並べ替えは V8 の二分挿入ソートを写した `js_sort`（速さのない兵士の NaN の比べ方まで同じ）
-- **デバッグ用メソッド**：Rust のコアにも `debug_set_castle_hp`・`debug_set_hand`・`debug_set_deck`（CLAUDE.md「デバッグ用」と同じ。イベントは出さない・断る文も同じ）を足し、wasm から `cf_debug_set_castle_hp`・`cf_debug_set_hand`・`cf_debug_set_deck`（カード種類は JSON の配列）で呼べる。`rust/tests/js_vs_rust_debug.test.mjs` が、始める前に同じ手を入れて CPU 同士で決着まで JS と一致するかを確かめる。**画面（`web/src/engine/wasmAdapter.ts`）はまだ `?debug=1` で JS のエンジンに切り替えている**（Rust のまま使うのは UI 担当の変更）。カードID：JS は山札を作り直した時点で ID を振り、Rust は引いた時点で振るので、ID の数字は同じにならない（種類と並びは同じ）
-- **オンラインの Rust サーバーの CPU の強さ**：`POST /api/join` に `cpuLevel`（`"easy"` / `"normal"` / `"hard"`。`cpu: true` のときだけ使う）を足した。よわい＝defensive・ふつう＝rush・つよい＝smart（CLAUDE.md「ひとりで遊ぶ」と同じ）。省略すると `"hard"`（前からの動き。今の画面は送っていないので変わらない）。ほかの値は「CPU の強さは easy / normal / hard のどれかにしてください」で断る。「もう1回」でも同じ強さのまま。**画面（`web/src/engine/onlineClient.ts` の join）で選んだ強さを送るのは UI 担当の変更**
+- **デバッグ用メソッド**：Rust のコアにも `debug_set_castle_hp`・`debug_set_hand`・`debug_set_deck`（CLAUDE.md「デバッグ用」と同じ。イベントは出さない・断る文も同じ）を足し、wasm から `cf_debug_set_castle_hp`・`cf_debug_set_hand`・`cf_debug_set_deck`（カード種類は JSON の配列）で呼べる。`rust/tests/js_vs_rust_debug.test.mjs` が、始める前に同じ手を入れて CPU 同士で決着まで JS と一致するかを確かめる。画面（`web/src/engine/wasmAdapter.ts`）は `?debug=1` でも Rust（wasm）のまま、この3つを呼ぶ（`engineMode` の既定は `rust-wasm`）。カードID：JS は山札を作り直した時点で ID を振り、Rust は引いた時点で振るので、ID の数字は同じにならない（種類と並びは同じ）
+- **オンラインの Rust サーバーの CPU の強さ**：`POST /api/join` に `cpuLevel`（`"easy"` / `"normal"` / `"hard"`。`cpu: true` のときだけ使う）を足した。よわい＝defensive・ふつう＝rush・つよい＝smart（CLAUDE.md「ひとりで遊ぶ」と同じ）。省略すると `"hard"`（前からの動き）。ほかの値は「CPU の強さは easy / normal / hard のどれかにしてください」で断る。「もう1回」でも同じ強さのまま。v2 の画面には、オンラインで CPU と対戦する入り口がまだない（合言葉の部屋は `name` だけで join する）。入り口を作るときに、選んだ強さを送る
 - **JSON のキーの順**：Rust の JSON のオブジェクトは辞書順（BTreeMap）だったので、`data/decks.json` の見本デッキ（`{ 種類: 枚数 }` の書かれた順）から作る山札の並びが JS と違った。キーを書かれた順のまま持つ `JsonMap` にし、`DeckDef.cards` も書かれた順の配列にした（同じキーは元の位置で値だけ替わる・比べるときは順を見ない、は JSON.parse・BTreeMap と同じ）
 - **data の順**：`GameConfig` のマップ（cards・monsters・decks など）も、書かれた順のまま持つ `OrderedMap`（`ordered.rs`。API は BTreeMap と同じ）にした。JS は `Object.keys(cardDefs)` の順で乱数を使う（ごほうびのカード・魔物の種類など）ので、辞書順だと同じ種でも選ばれるものが変わる
 - **魔物**：JS どおり、魔物の種類は重み（後半ほど強い魔物）で選び、出る道は2人の間のレーンからランダム、倒したあとは2人の間ごとに間隔をあける。放置すると育ち（HP・攻撃・ごほうびのレアリティ）、城への攻撃は攻めるたびに重くなる（夜は上乗せ）。倒したら、ごほうび（ラッキーなら1つ上）のカードを cards.json の順・重みで選び、魔物のカード（`monster`）も手に入る。兵士との戦いは属性も効き、魔物を倒すのは兵士が受けたあと（`monsterClashed`・`monsterEvolved` も出す）
@@ -232,7 +232,7 @@ CLAUDE.md の「チャットとスタンプ」のうち、文字のチャット�
 前は Rust のサーバーが、合言葉が空でないことしか確かめていなかった（長い合言葉・長い表示名をそのまま受けていた）。
 
 - 合言葉：前後を取って1〜32文字。33文字以上・改行などの制御文字は 400「合言葉は1〜32文字にしてください（改行などは使えません）」
-- 表示名：**断らずに整える**（制御文字は空白、前後を取り、16文字で切る。空なら「プレイヤーN」）。ゲストを作るときの名前と同じ扱い（`ranked::trim_name`）。断らないのは、画面（`web/src/App.tsx`）の表示名の入力欄が18文字まで打てるため（判断。入力欄を16にするのは UI 担当）
+- 表示名：**断らずに整える**（制御文字は空白、前後を取り、16文字で切る。空なら「プレイヤーN」）。ゲストを作るときの名前と同じ扱い（`ranked::trim_name`）。画面（`web/src/App.tsx`）の入力欄も16文字までにし、保存のときに同じ整え方をする（`web/src/engine/nameRules.ts`）
 - テスト：`tests/online_tests.rs` の `passphrase_and_name_lengths_follow_the_spec`
 
 ## スタンプは一覧にあるものだけ（CLAUDE.md「チャットとスタンプ」）
