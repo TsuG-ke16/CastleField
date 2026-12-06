@@ -4,6 +4,7 @@ import { joinOnlineRoom, OnlineRoomSocket, sendOnlineAction, type PlayableEntry,
 import { forgetOnlineRoom, loadOnlineRoom, shareRecord, storeMarks } from './onlineResume';
 import {
   ROOM_GONE_CONFIRMATIONS,
+  afterActionResponse,
   confirmRecord,
   nextRoomGoneCount,
   resumeLastSeq,
@@ -240,15 +241,30 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
       }
       if (this.disposed) return;
       this.goneCount = nextRoomGoneCount(this.goneCount, roomProbeVerdict(resp));
-      if (this.goneCount < ROOM_GONE_CONFIRMATIONS) return;
-      this.roomGone = true;
-      this.socket?.dispose();
-      this.socket = null;
-      forgetOnlineRoom(this.token);
-      this.onStatus?.('gone');
+      if (this.goneCount >= ROOM_GONE_CONFIRMATIONS) this.markRoomGone();
     } finally {
       this.probing = false;
     }
+  }
+
+  /** 部屋がないと確かめた：つなぎ直しをやめ、覚えている部屋を忘れて、画面に 'gone' を知らせる */
+  private markRoomGone(): void {
+    if (this.roomGone || this.disposed) return;
+    this.roomGone = true;
+    this.socket?.dispose();
+    this.socket = null;
+    forgetOnlineRoom(this.token);
+    this.onStatus?.('gone');
+  }
+
+  /** 操作の返事から、部屋が消えていないかを見る（WebSocket が開いたままでも消えることがある）。
+   *  1回の返事につき getState での確かめは多くて1回（probeRoom は同時に2つ走らない） */
+  private noteActionResponse(resp: Awaited<ReturnType<typeof sendOnlineAction>>): void {
+    if (this.roomGone || this.disposed) return;
+    const next = afterActionResponse(this.goneCount, resp);
+    this.goneCount = next.count;
+    if (next.gone) this.markRoomGone();
+    else if (next.probe) void this.probeRoom();
   }
 
   /** 部屋がサーバーからなくなったと確かめた */
@@ -406,6 +422,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         // 断られたとき：ふつうは result に、部屋・席の確かめで断られたときは一番上に ok:false と理由が入る
         const r = readActionResult(resp);
         if (!r.ok) this.onRejected?.(r.reason || 'できませんでした');
+        this.noteActionResponse(resp);
       })
       .catch(() => {
         // 回線が切れた：盤面はつなぎ直したときに届く
@@ -480,6 +497,7 @@ export class OnlineEngineAdapter implements GameEngineAdapter {
         this.setPlayable(resp.playable, resp.upgrades);
         this.emitState(resp.state);
       }
+      this.noteActionResponse(resp);
       return readActionResult(resp);
     } catch {
       return { ok: false, reason: 'つながりませんでした。もう一度押してください' };

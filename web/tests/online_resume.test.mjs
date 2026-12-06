@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   RESUME_FINISHED_WINDOW_MS,
   ROOM_GONE_CONFIRMATIONS,
+  afterActionResponse,
   nextRoomGoneCount,
   roomProbeVerdict,
   SHARED_RECORD_LIMIT,
@@ -390,4 +391,25 @@ test('部屋がなくなった：続けて「ない」と言われたときだ�
   assert.equal(run(['unknown', 'unknown', 'unknown', 'unknown', 'unknown']), false);
   // 通信の失敗をはさんでも、「ない」が続けばやめる
   assert.equal(run(['gone', 'unknown', 'gone']), true);
+});
+
+test('ソケットが開いたままでも：操作の返事が「部屋がない」なら、getState で1回だけ確かめ、続けて「ない」ならやめる', () => {
+  const gone403 = { ok: false, reason: '部屋に入っていません', httpStatus: 403 };
+  const alive = { result: { ok: true }, state: { phase: 'main' }, httpStatus: 200 };
+  // 操作が 403 → 1回と数え、getState で確かめる
+  let s = afterActionResponse(0, gone403);
+  assert.deepEqual(s, { count: 1, gone: false, probe: true });
+  // 確かめても 403 → やめる（probeRoom 側は nextRoomGoneCount で数える）
+  assert.equal(nextRoomGoneCount(s.count, roomProbeVerdict({ ok: false, httpStatus: 403 })) >= ROOM_GONE_CONFIRMATIONS, true);
+  // 確かめで盤面が返った → 数え直し（ふつうの断りだった）
+  assert.equal(nextRoomGoneCount(s.count, roomProbeVerdict(alive)), 0);
+  // 確かめの最中にもう1つの操作も 403 → それで2回目。確かめを重ねずにやめる
+  s = afterActionResponse(1, { ok: false, httpStatus: 404 });
+  assert.deepEqual(s, { count: 2, gone: true, probe: false });
+  // ふつうの断り（200 で result.ok:false。「いまは防御できません」など）・盤面つきの返事では確かめない
+  assert.deepEqual(afterActionResponse(0, { ok: false, reason: 'いまは防御できません', httpStatus: 200 }), { count: 0, gone: false, probe: false });
+  assert.deepEqual(afterActionResponse(1, alive), { count: 0, gone: false, probe: false });
+  // 通信の失敗・5xx では数えも確かめもしない
+  assert.deepEqual(afterActionResponse(1, { ok: false, httpStatus: 502 }), { count: 1, gone: false, probe: false });
+  assert.deepEqual(afterActionResponse(0, null), { count: 0, gone: false, probe: false });
 });
